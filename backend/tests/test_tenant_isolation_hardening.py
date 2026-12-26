@@ -128,6 +128,10 @@ def test_attendance_reports_use_actor_school_context(monkeypatch):
     app = FastAPI()
     app.include_router(attendance.router)
     app.dependency_overrides[attendance.get_tenant_context] = lambda: TenantContext(school_id=SCHOOL_A)
+    # Each attendance screen checks its own permission; reports need attendance.reports.
+    app.dependency_overrides[attendance.get_authenticated_user] = lambda: SimpleNamespace(
+        role=UserRole.VIEWER, role_key="teacher", user_type="staff", permissions="attendance.reports", metadata={}
+    )
     captured: dict[str, object] = {}
 
     async def fake_collect_student_report_records(school_id, class_name, section, batch_names, date_from, date_to):

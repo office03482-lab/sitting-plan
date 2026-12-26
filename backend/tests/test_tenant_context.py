@@ -242,8 +242,8 @@ def test_is_anonymous_path_covers_allowlist():
     assert is_anonymous_path("/docs")
     assert is_anonymous_path("/redoc")
     assert is_anonymous_path("/openapi.json")
-    assert is_anonymous_path("/api/auth/login-password")
-    assert is_anonymous_path("/api/auth/refresh")
+    assert not is_anonymous_path("/api/auth/login-password")
+    assert not is_anonymous_path("/api/auth/refresh")
     assert is_anonymous_path("/api/account-security/sign-in")
     assert not is_anonymous_path("/api/account-security/resolve-login")
     assert not is_anonymous_path("/api/ai/test")
@@ -254,8 +254,8 @@ def test_is_anonymous_path_covers_allowlist():
 
 
 def test_anonymous_request_normalizes_duplicate_slashes_and_trailing_slashes():
-    assert normalize_request_path("//api//auth//login-password//") == "/api/auth/login-password"
-    assert is_anonymous_request("GET", "//api//auth//login-password//")
+    assert normalize_request_path("//api//account-security//sign-in//") == "/api/account-security/sign-in"
+    assert is_anonymous_request("POST", "//api//account-security//sign-in//")
     assert is_anonymous_request("GET", "/health/")
 
 

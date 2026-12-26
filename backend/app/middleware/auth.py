@@ -98,6 +98,25 @@ def _normalize_role_key(role_key: str | None) -> str:
     return str(role_key or "").strip().lower()
 
 
+# Students and parents sign in with a password only; every other role also enters a code from an
+# authenticator app (Supabase MFA, token claim aal = "aal2"). See app.services.two_step.
+TWO_STEP_FREE_ROLES = frozenset({"student", "parent"})
+
+
+class TwoStepRequired(HTTPException):
+    def __init__(self) -> None:
+        super().__init__(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Two-step sign-in is required for this account. Please sign in again.",
+        )
+
+
+def role_needs_two_step(role_key: str | None) -> bool:
+    if not settings.staff_two_step_required:
+        return False
+    return _normalize_role_key(role_key) not in TWO_STEP_FREE_ROLES
+
+
 def _map_supabase_role_to_legacy_role(role_key: str | None, role_metadata: dict[str, Any] | None = None) -> UserRole:
     """The legacy role of an effective role key (see app.utils.roles): one rule, no second opinion from metadata."""
     del role_metadata
@@ -453,6 +472,8 @@ def _resolve_request_principal(
             auth_source = principal.get("auth_source") or "supabase"
             role_key = str(principal.get("role_key") or "")
             membership_id = str(principal.get("membership_id") or "")
+            if role_needs_two_step(role_key) and str(payload.get("aal") or "") != "aal2":
+                raise TwoStepRequired()
             # The school is the one of the membership the principal stands on (a token's school
             # claim only chooses among the user's own memberships, in _load_supabase_principal).
             school_id = _normalize_school_id(principal.get("school_id"))
@@ -779,6 +800,8 @@ def get_authenticated_actor_context(
             for key in ("role", "name", "email", "username", "user_id", "profile_id", "school_id", "membership_id", "auth_source"):
                 if resolved_actor.get(key):
                     actor[key] = str(resolved_actor.get(key))
+        except TwoStepRequired:
+            raise
         except HTTPException:
             # Keep JWT-derived actor context available for routes that only need claims.
             pass

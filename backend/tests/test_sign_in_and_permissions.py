@@ -109,6 +109,7 @@ def sign_in_client(monkeypatch):
     monkeypatch.setattr(account_security, "record_auth_event", lambda *a, **k: None)
     monkeypatch.setattr(account_security, "resolve_public_school_id", lambda **k: SCHOOL_A)
     monkeypatch.setattr(account_security.settings, "supabase_url", "https://example.supabase.co")
+    monkeypatch.setattr(account_security, "_needs_two_step", lambda body: False)
     return TestClient(app), events
 
 
@@ -207,3 +208,89 @@ def test_parent_with_no_linked_child_gets_no_one_elses_data(monkeypatch):
     with pytest.raises(HTTPException) as exc:
         _call_parent_portal(monkeypatch, _parent_scope([]))
     assert exc.value.status_code == 404
+
+
+# ---------------------------------------------------------------- two-step sign-in (TOTP)
+
+from app.middleware import auth as auth_middleware  # noqa: E402
+from app.services import two_step  # noqa: E402
+
+
+def test_only_students_and_parents_skip_the_code(monkeypatch):
+    monkeypatch.setattr(auth_middleware.settings, "staff_two_step_required", True)
+    assert not auth_middleware.role_needs_two_step("student")
+    assert not auth_middleware.role_needs_two_step("parent")
+    for role in ("teacher", "school_admin", "platform_admin", "accountant", ""):
+        assert auth_middleware.role_needs_two_step(role), role
+
+
+def test_staff_password_step_returns_a_ticket_not_a_session(sign_in_client, monkeypatch):
+    client, _ = sign_in_client
+    monkeypatch.setattr(account_security, "_needs_two_step", lambda body: True)
+    monkeypatch.setattr(account_security, "find_login_email", lambda *a, **k: "kushal@school.in")
+    monkeypatch.setattr(
+        account_security.httpx,
+        "post",
+        lambda *a, **k: SimpleNamespace(status_code=200, json=lambda: {"access_token": "aal1-token", "refresh_token": "r1", "user": {"id": "u1"}}),
+    )
+    monkeypatch.setattr(two_step, "start", lambda token, account_label: {"factor_id": "f1", "setup": {"qr_code": "data:x", "secret": "ABC", "account": account_label}})
+    response = client.post("/api/account-security/sign-in", json={"identifier": "kushal@school.in", "password": "x"})
+    body = response.json()
+    assert response.status_code == 200
+    assert body["two_step"] is True and body["setup"]["secret"] == "ABC"
+    assert "aal1-token" not in response.text and "r1" not in response.text
+    assert two_step.read_ticket(body["ticket"])["factor_id"] == "f1"
+
+
+def test_wrong_code_is_refused_and_counted(sign_in_client, monkeypatch):
+    client, events = sign_in_client
+    ticket = two_step.make_ticket({"access_token": "aal1", "factor_id": "f1", "identifier": "kushal"})
+    monkeypatch.setattr(two_step, "verify", lambda token, factor, code: None)
+    response = client.post("/api/account-security/sign-in/verify-code", json={"ticket": ticket, "code": "123456"})
+    assert response.status_code == 401
+    assert events["failures"] == 1
+
+
+def test_right_code_returns_the_verified_session(sign_in_client, monkeypatch):
+    client, _ = sign_in_client
+    ticket = two_step.make_ticket({"access_token": "aal1", "factor_id": "f1", "identifier": "kushal"})
+    seen = {}
+    monkeypatch.setattr(two_step, "verify", lambda token, factor, code: seen.update(token=token, factor=factor, code=code) or {"access_token": "aal2", "refresh_token": "r2"})
+    response = client.post("/api/account-security/sign-in/verify-code", json={"ticket": ticket, "code": "654321"})
+    assert response.status_code == 200
+    assert response.json()["access_token"] == "aal2"
+    assert seen == {"token": "aal1", "factor": "f1", "code": "654321"}
+
+
+def test_a_forged_ticket_is_refused(sign_in_client):
+    client, _ = sign_in_client
+    response = client.post("/api/account-security/sign-in/verify-code", json={"ticket": "not-a-ticket", "code": "123456"})
+    assert response.status_code == 401
+
+
+def _principal_for(monkeypatch, role_key):
+    monkeypatch.setattr(auth_middleware.settings, "staff_two_step_required", True)
+    monkeypatch.setattr(
+        auth_middleware,
+        "_fetch_supabase_principal",
+        lambda payload: {"profile_id": "u1", "email": "a@b.in", "role_key": role_key, "school_id": SCHOOL_A, "membership_id": "m1", "auth_source": "supabase"},
+    )
+    monkeypatch.setattr(auth_middleware, "_build_synthetic_user_from_supabase", lambda principal: SimpleNamespace(id="u1", role=UserRole.VIEWER, role_key=role_key, email="a@b.in", username="a", full_name="A", profile_id="u1", is_active=True))
+
+
+def _resolve(payload):
+    request = SimpleNamespace(state=SimpleNamespace())
+    return auth_middleware._resolve_request_principal(request, payload, db=None)
+
+
+def test_staff_token_without_the_code_is_refused_on_every_request(monkeypatch):
+    _principal_for(monkeypatch, "teacher")
+    with pytest.raises(auth_middleware.TwoStepRequired):
+        _resolve({"sub": "u1", "_token_source": "supabase", "aal": "aal1"})
+
+
+def test_staff_token_with_the_code_and_student_token_pass(monkeypatch):
+    _principal_for(monkeypatch, "teacher")
+    assert _resolve({"sub": "u1", "_token_source": "supabase", "aal": "aal2"})["user"].id == "u1"
+    _principal_for(monkeypatch, "student")
+    assert _resolve({"sub": "u1", "_token_source": "supabase", "aal": "aal1"})["user"].id == "u1"

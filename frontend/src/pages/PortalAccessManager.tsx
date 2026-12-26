@@ -1962,6 +1962,17 @@ export default function PortalAccessManager() {
                 <LogOut className="h-4 w-4" />
                 Logout All Devices
               </button>
+              {!['student', 'parent'].includes(String(accountSummary.selected_role || accountSummary.role || '').toLowerCase()) ? (
+                <button
+                  type="button"
+                  title="For a lost or new phone: at the next sign-in they scan a new QR code in their authenticator app."
+                  onClick={() => accountSummary.profile_id && void withAction(`drawer-two-step-${accountSummary.profile_id}`, async () => { await apiService.resetTwoStep(accountSummary.profile_id); setMessage('Authenticator removed. They will set it up again at their next sign-in.'); })}
+                  className={BUTTON_SECONDARY}
+                >
+                  <KeyRound className="h-4 w-4" />
+                  Reset Authenticator
+                </button>
+              ) : null}
             </div>
             <div>
               <p className="text-sm font-semibold text-slate-900">Account History</p>

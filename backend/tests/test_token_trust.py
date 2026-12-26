@@ -72,6 +72,7 @@ def test_a_supabase_login_is_never_matched_to_a_local_user_and_its_school_comes_
     request = SimpleNamespace(state=SimpleNamespace())
     payload = {
         "_token_source": "supabase",
+        "aal": "aal2",  # signed in with the authenticator code (staff need it)
         "sub": "p-1",
         "email": "admin@example.com",
         "role": "platform_admin",

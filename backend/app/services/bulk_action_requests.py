@@ -38,7 +38,11 @@ def can_request_bulk_action(user: User | None, module_name: str) -> bool:
 
     normalized_module = str(module_name or "").strip().lower()
     if normalized_module in {"attendance", "leaves"}:
-        return user_has_permission(user, "attendance")
+        # Any attendance part may ask (a part no longer passes a check for the whole module).
+        return any(
+            user_has_permission(user, key)
+            for key in ("attendance", "attendance.student", "attendance.staff", "attendance.leaves")
+        )
     if normalized_module == "students":
         return user_has_permission(user, "admin_office.students")
     if normalized_module == "staff":

@@ -28,16 +28,45 @@ def require_platform_admin(user: User = Depends(get_authenticated_user)) -> User
     return user
 
 
+def _is_platform_admin(user: User) -> bool:
+    return str(getattr(user, "role_key", "") or "").strip().lower() == "platform_admin"
+
+
+def _check_owner(record: dict[str, Any] | None, *, user: User, actor: dict[str, Any], what: str) -> None:
+    """A school's billing record is open to that school's own staff (and the platform admin) only.
+    A record with no school (an external student's own purchase) is open to its buyer only.
+    Anything else answers "not found", so ids of other schools' records cannot be probed."""
+    if not record:
+        raise HTTPException(status_code=404, detail=f"{what} not found")
+    if _is_platform_admin(user):
+        return
+    record_school = str(record.get("school_id") or "").strip()
+    if record_school:
+        if record_school == str(actor.get("school_id") or "").strip():
+            return
+    elif str(record.get("profile_id") or "").strip() == str(actor.get("profile_id") or "").strip():
+        return
+    raise HTTPException(status_code=404, detail=f"{what} not found")
+
+
 @router.post("/orders", response_model=PaymentOrderCreateResponse)
 def create_payment_order(
     payload: PaymentOrderCreateRequest,
     actor: dict[str, Any] = Depends(get_authenticated_actor_context),
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
-    _: User = Depends(require_permissions("edupay.commerce", "edupay.payments")),
+    user: User = Depends(require_permissions("edupay.commerce", "edupay.payments")),
 ):
+    order_payload = payload.model_dump(exclude_none=True)
+    if not _is_platform_admin(user):
+        # A school buys for itself: the school and the buyer come from the login, never the body.
+        school_id = str(actor.get("school_id") or "").strip()
+        if not school_id:
+            raise HTTPException(status_code=403, detail="No active school for this login")
+        order_payload["school_id"] = school_id
+        order_payload["profile_id"] = str(actor.get("profile_id") or "").strip() or None
     return {
         "data": payment_service.create_order(
-            payload.model_dump(exclude_none=True),
+            order_payload,
             actor_profile_id=str(actor.get("profile_id") or "").strip() or None,
             idempotency_key=idempotency_key,
         )
@@ -49,8 +78,9 @@ def verify_payment_order(
     payload: PaymentVerifyRequest,
     actor: dict[str, Any] = Depends(get_authenticated_actor_context),
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
-    _: User = Depends(require_permissions("edupay.payments", "edupay.commerce")),
+    user: User = Depends(require_permissions("edupay.payments", "edupay.commerce")),
 ):
+    _check_owner(payment_service.repository.get_order(payload.order_id), user=user, actor=actor, what="Order")
     return {
         "data": payment_service.verify_payment(
             provider_key=payload.provider_key,
@@ -92,8 +122,9 @@ def cancel_payment_order(
     payload: PaymentCancelRequest,
     actor: dict[str, Any] = Depends(get_authenticated_actor_context),
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
-    _: User = Depends(require_permissions("edupay.payments", "edupay.commerce")),
+    user: User = Depends(require_permissions("edupay.payments", "edupay.commerce")),
 ):
+    _check_owner(payment_service.repository.get_order(order_id), user=user, actor=actor, what="Order")
     return {
         "data": payment_service.cancel_payment(
             provider_key=payload.provider_key,
@@ -109,9 +140,12 @@ def cancel_payment_order(
 @router.get("/invoices/{invoice_id}", response_model=BillingInvoiceResponse)
 def get_invoice(
     invoice_id: str,
-    _: User = Depends(require_permissions("edupay.revenue", "edupay.payments")),
+    actor: dict[str, Any] = Depends(get_authenticated_actor_context),
+    user: User = Depends(require_permissions("edupay.revenue", "edupay.payments")),
 ):
-    return {"data": payment_service.get_invoice(invoice_id)}
+    invoice = payment_service.repository.get_invoice(invoice_id)
+    _check_owner(invoice, user=user, actor=actor, what="Invoice")
+    return {"data": invoice}
 
 
 @router.post("/webhooks/razorpay", response_model=BillingWebhookResponse)

@@ -6,17 +6,32 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
 from pydantic import BaseModel
 
-from app.middleware.auth import get_authenticated_user
+from app.middleware.auth import get_authenticated_user, user_has_permission
 from app.middleware.tenant_context import TenantContext, get_tenant_context
 from app.models import User
 from app.services.approved_exam_ai import generate_question_preview
 from app.services.exam_ocr_import import generate_exam_import_preview
 from app.services import supabase_question_bank as qb_service
 
-router = APIRouter(prefix="/api/question-bank", tags=["Question Bank"])
+
+def require_question_bank_access(request: Request, user: User = Depends(get_authenticated_user)) -> User:
+    """The bank holds every answer key: only people who build tests may open it.
+
+    Reading: online test or offline exam managers (the offline exam page picks questions from it).
+    Changing: online test managers (the Question Bank page). A student attempting tests never gets in.
+    """
+    if request.method == "OPTIONS":
+        return user
+    allowed = ("online_tests.manage", "offline_exams.manage") if request.method == "GET" else ("online_tests.manage",)
+    if any(user_has_permission(user, key) for key in allowed):
+        return user
+    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You do not have access to the Question Bank")
+
+
+router = APIRouter(prefix="/api/question-bank", tags=["Question Bank"], dependencies=[Depends(require_question_bank_access)])
 
 
 def _school_id(tenant: TenantContext) -> str:

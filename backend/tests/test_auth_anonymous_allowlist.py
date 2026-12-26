@@ -34,11 +34,7 @@ def test_anonymous_allowlist_inventory_is_explicit():
         "/api/school-self-service/public-branding",
         "/api/billing/webhooks/razorpay",
         "/api/ai/health",
-        "/api/auth/send-otp",
-        "/api/auth/verify-otp",
-        "/api/auth/login-password",
-        "/api/auth/refresh",
-        "/api/auth/logout",
+        "/api/account-security/sign-in/verify-code",
     }
     assert ANONYMOUS_EXACT_PATHS == expected_exact
     assert ANONYMOUS_PATH_PREFIXES == ("/static/",)
@@ -53,8 +49,9 @@ def test_public_endpoints_allow_anonymous_access():
         readyz = client.get("/readyz")
         assert readyz.status_code == 200
 
-        logout = client.post("/api/auth/logout")
-        assert logout.status_code == 200
+        # The old local login endpoints are gone: the browser signs in through the server sign-in.
+        for path in ("/api/auth/login-password", "/api/auth/send-otp", "/api/auth/verify-otp", "/api/auth/refresh", "/api/auth/logout"):
+            assert client.post(path).status_code in {401, 404, 405}, path
 
         preflight = client.options(
             "/api/students",
@@ -78,7 +75,6 @@ def test_protected_endpoints_reject_anonymous_access():
         ("GET", "/api/offline-exams"),
         ("GET", "/api/question-bank/questions"),
         ("GET", "/api/inventory/dashboard"),
-        ("POST", "/api/teacher-ai/question-paper"),
     ]
 
     client = TestClient(app)
@@ -104,9 +100,9 @@ def test_path_normalization_does_not_mark_malformed_protected_paths_as_anonymous
 
 
 def test_path_normalization_keeps_intended_public_routes_public():
-    assert normalize_request_path("//api//auth//login-password//") == "/api/auth/login-password"
+    assert normalize_request_path("//api//account-security//sign-in//") == "/api/account-security/sign-in"
     assert normalize_request_path("/api/school-self-service/./public-branding/") == "/api/school-self-service/public-branding"
-    assert is_anonymous_request("GET", "//api//auth//login-password//")
+    assert is_anonymous_request("POST", "//api//account-security//sign-in//")
     assert is_anonymous_request("GET", "/api/school-self-service/./public-branding/")
 
 

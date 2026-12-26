@@ -1,11 +1,27 @@
-import { FormEvent, useEffect, useMemo, useState } from 'react';
+import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
-import { Eye, EyeOff, GraduationCap, Lock, Mail, Monitor, MoveRight, School, ShieldCheck, Users } from 'lucide-react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Copy,
+  Eye,
+  EyeOff,
+  GraduationCap,
+  KeyRound,
+  Lock,
+  Monitor,
+  School,
+  ShieldCheck,
+  Smartphone,
+  User,
+  Users,
+} from 'lucide-react';
 
 import bhavyaAxisLogo from '@/assets/bhavya-axis-logo-removebg-preview.png';
 import InteractiveCompass from '@components/login/InteractiveCompass';
 import { useAuth } from '@/contexts/AuthProvider';
 import { apiService } from '@services/api';
+import type { TwoStepChallenge } from '@services/api';
 import type { PortalIntent, SchoolPublicBranding } from '@types';
 
 const DEFAULT_BRANDING: SchoolPublicBranding = {
@@ -16,84 +32,108 @@ const DEFAULT_BRANDING: SchoolPublicBranding = {
   banner_url: '',
   favicon_url: '',
   background_image_url: '',
-  welcome_message: 'Welcome Back!',
+  welcome_message: 'Welcome back',
   footer_text: 'Use the account provided by your school',
-  primary_color: '#091a45',
-  secondary_color: '#0f2f77',
+  primary_color: '#0b1f4d',
+  secondary_color: '#163a8a',
   accent_color: '#f5b41f',
   theme: 'auto',
 };
 
-const SCHOOL_CONTEXT_REQUIRED_HINT = 'School context is required for username login';
-const SCHOOL_CONTEXT_MESSAGE = 'Please select a school before using a username. Alternatively, log in with your email.';
+const SCHOOL_CONTEXT_MESSAGE = 'Open your school’s own login link to sign in with a username, or sign in with your email.';
 
-const TABS: { key: PortalIntent; label: string; Icon: typeof School | typeof GraduationCap | typeof Users | typeof Monitor }[] = [
-  { key: 'school_erp', label: 'School ERP', Icon: School },
-  { key: 'student_portal', label: 'Student', Icon: GraduationCap },
-  { key: 'parent_portal', label: 'Parent', Icon: Users },
-  { key: 'platform_admin', label: 'Admin', Icon: Monitor },
-];
-
-const PORTAL_DETAILS: Record<
-  PortalIntent,
-  {
-    heading: string;
-    subtitle: string;
-    buttonText: string;
-    helperText: string;
-  }
-> = {
-  school_erp: {
-    heading: 'School ERP',
-    subtitle: 'Login to your school workspace',
-    buttonText: 'Login to School ERP',
-    helperText: 'Use the account provided by your school',
-  },
-  student_portal: {
-    heading: 'Student Portal',
-    subtitle: 'Login to your student workspace',
-    buttonText: 'Login to Student Portal',
-    helperText: 'Use the credentials shared by your school',
-  },
-  parent_portal: {
-    heading: 'Parent Portal',
-    subtitle: 'Login to your parent workspace',
-    buttonText: 'Login to Parent Portal',
-    helperText: 'Use the credentials linked with your child',
-  },
-  platform_admin: {
-    heading: 'Admin Portal',
-    subtitle: 'Login to platform administration',
-    buttonText: 'Login as Admin',
-    helperText: 'Restricted access for authorized administrators',
-  },
+type PortalOption = {
+  key: PortalIntent;
+  label: string;
+  hint: string;
+  Icon: typeof School;
+  idLabel: string;
+  idPlaceholder: string;
+  twoStep: boolean;
 };
+
+// Staff and admins enter a code from an authenticator app after the password; students and
+// parents sign in with the username and password their school gave them.
+const PORTALS: PortalOption[] = [
+  {
+    key: 'school_erp',
+    label: 'Staff',
+    hint: 'Teachers, office staff and school admins',
+    Icon: School,
+    idLabel: 'Email or username',
+    idPlaceholder: 'you@school.in or your username',
+    twoStep: true,
+  },
+  {
+    key: 'student_portal',
+    label: 'Student',
+    hint: 'Use the username and password from your school',
+    Icon: GraduationCap,
+    idLabel: 'Username',
+    idPlaceholder: 'Your student username',
+    twoStep: false,
+  },
+  {
+    key: 'parent_portal',
+    label: 'Parent',
+    hint: 'Use the username and password from your child’s school',
+    Icon: Users,
+    idLabel: 'Username',
+    idPlaceholder: 'Your parent username',
+    twoStep: false,
+  },
+  {
+    key: 'platform_admin',
+    label: 'Platform',
+    hint: 'Platform administrators only',
+    Icon: Monitor,
+    idLabel: 'Email',
+    idPlaceholder: 'admin@company.com',
+    twoStep: true,
+  },
+];
 
 function looksLikeEmail(value: string): boolean {
   return /\S+@\S+\.\S+/.test(value.trim());
 }
 
-function toFriendlyLoginError(raw: string): string {
-  if (raw.includes(SCHOOL_CONTEXT_REQUIRED_HINT)) {
-    return SCHOOL_CONTEXT_MESSAGE;
-  }
-  return raw;
+/** Supabase gives the QR code as an SVG data URL that is not URL-encoded; encode it for <img>. */
+function qrImageSource(qr: string): string {
+  const match = /^data:image\/svg\+xml;[^,]*,(.*)$/s.exec(qr);
+  if (!match) return qr;
+  const svg = match[1].trim().startsWith('<') ? match[1] : decodeURIComponent(match[1]);
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+
+function errorText(requestError: any, fallback: string): string {
+  return String(
+    requestError?.conflict?.message ||
+      requestError?.response?.data?.detail ||
+      requestError?.message ||
+      requestError?.error_description ||
+      fallback,
+  );
 }
 
 export default function Login() {
-  const { signIn, user, authError, getDefaultRoute } = useAuth();
+  const { signIn, completeTwoStepSignIn, user, authError, getDefaultRoute } = useAuth();
   const location = useLocation();
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [sessionConflict, setSessionConflict] = useState<any | null>(null);
   const [branding, setBranding] = useState<SchoolPublicBranding>(DEFAULT_BRANDING);
   const [portalIntent, setPortalIntent] = useState<PortalIntent>('school_erp');
-  const [rememberMe, setRememberMe] = useState(true);
+  const [challenge, setChallenge] = useState<TwoStepChallenge | null>(null);
+  const [code, setCode] = useState('');
+  const codeInputRef = useRef<HTMLInputElement | null>(null);
 
-  const portalDetail = PORTAL_DETAILS[portalIntent];
+  const portal = PORTALS.find((item) => item.key === portalIntent) || PORTALS[0];
+  const primary = branding.primary_color || DEFAULT_BRANDING.primary_color;
+  const accent = branding.accent_color || DEFAULT_BRANDING.accent_color;
 
   const schoolHint = useMemo(() => {
     const params = new URLSearchParams(location.search);
@@ -111,7 +151,7 @@ export default function Login() {
     (async () => {
       try {
         const response = await apiService.getPublicSchoolBranding(schoolHint ? { school: schoolHint } : {});
-        if (active) setBranding(response.data);
+        if (active) setBranding({ ...DEFAULT_BRANDING, ...response.data });
       } catch {
         if (active) setBranding(DEFAULT_BRANDING);
       }
@@ -123,7 +163,7 @@ export default function Login() {
 
   useEffect(() => {
     if (typeof document !== 'undefined') {
-      document.title = branding.school_name || branding.portal_name || 'Sign In';
+      document.title = branding.school_name || branding.portal_name || 'Sign in';
     }
     const faviconUrl = branding.favicon_url;
     if (!faviconUrl || typeof document === 'undefined') return;
@@ -136,12 +176,23 @@ export default function Login() {
     favicon.href = faviconUrl;
   }, [branding.favicon_url, branding.portal_name, branding.school_name]);
 
+  useEffect(() => {
+    if (challenge) codeInputRef.current?.focus();
+  }, [challenge]);
+
   if (user) return <Navigate to={getDefaultRoute(user)} replace />;
 
-  const submitLogin = async (options?: { forceTakeover?: boolean }) => {
+  const choosePortal = (key: PortalIntent) => {
+    setPortalIntent(key);
+    setError(null);
+    setNotice(null);
+    setSessionConflict(null);
+  };
+
+  const submitPassword = async () => {
     const trimmedIdentifier = identifier.trim();
     if (!trimmedIdentifier || !password) {
-      setError('Please enter both email/username and password.');
+      setError(`Please enter your ${portal.idLabel.toLowerCase()} and password.`);
       return;
     }
     if (portalIntent === 'school_erp' && !looksLikeEmail(trimmedIdentifier) && !schoolHint) {
@@ -151,21 +202,48 @@ export default function Login() {
 
     setLoading(true);
     setError(null);
+    setNotice(null);
     setSessionConflict(null);
     try {
-      await signIn(identifier, password, { ...options, portalIntent, schoolHint });
+      const next = await signIn(trimmedIdentifier, password, { portalIntent, schoolHint });
+      if (next) {
+        setChallenge(next);
+        setCode('');
+        setPassword('');
+      }
     } catch (requestError: any) {
       if (requestError?.code === 'session_limit_exceeded') {
         setSessionConflict(requestError?.conflict || null);
         return;
       }
-      const rawMessage =
-        requestError?.conflict?.message ||
-        requestError?.response?.data?.detail ||
-        requestError?.message ||
-        requestError?.error_description ||
-        'Login failed';
-      setError(toFriendlyLoginError(String(rawMessage)));
+      setError(errorText(requestError, 'Sign-in failed. Please try again.'));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const submitCode = async () => {
+    if (!challenge) return;
+    if (!/^\d{6}$/.test(code)) {
+      setError('Enter the 6-digit code shown in your authenticator app.');
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    setSessionConflict(null);
+    try {
+      await completeTwoStepSignIn(challenge.ticket, code);
+    } catch (requestError: any) {
+      if (requestError?.code === 'session_limit_exceeded') {
+        setSessionConflict(requestError?.conflict || null);
+        return;
+      }
+      const message = errorText(requestError, 'That code is not right.');
+      if (message.toLowerCase().includes('expired')) {
+        setChallenge(null);
+      }
+      setCode('');
+      setError(message);
     } finally {
       setLoading(false);
     }
@@ -173,697 +251,443 @@ export default function Login() {
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    await submitLogin();
+    if (challenge) await submitCode();
+    else await submitPassword();
   };
 
-  const message = error || authError || null;
+  const backToPassword = () => {
+    setChallenge(null);
+    setCode('');
+    setError(null);
+    setSessionConflict(null);
+  };
+
+  const copySecret = async () => {
+    if (!challenge?.setup?.secret) return;
+    try {
+      await navigator.clipboard.writeText(challenge.setup.secret);
+      setNotice('Setup key copied.');
+    } catch {
+      setNotice('Select the key and copy it by hand.');
+    }
+  };
+
+  const message = error || (!challenge ? authError : null) || null;
+  const setup = challenge?.setup || null;
 
   return (
-    <div className="login-page">
-      <div className="login-page__backdrop" />
-
-      <div className="login-shell">
-        <section className="auth-side">
-          <div
-            className="auth-card"
-            style={
-              branding.background_image_url
-                ? {
-                    backgroundImage: `radial-gradient(circle at 18% 8%, rgba(72, 103, 255, 0.28) 0%, transparent 32%), linear-gradient(180deg, rgba(9, 24, 67, 0.97) 0%, rgba(7, 18, 50, 0.99) 100%), url(${branding.background_image_url})`,
-                  }
-                : undefined
-            }
-          >
-            <div className="auth-card__border" />
-
-            <div className="auth-logo-wrap">
-              <img src={branding.logo_url || bhavyaAxisLogo} alt={branding.school_name || 'School logo'} className="auth-logo" />
+    <div className="lp" style={{ ['--lp-primary' as any]: primary, ['--lp-accent' as any]: accent }}>
+      <div className="lp-shell">
+        <section className="lp-form-side">
+          <header className="lp-brand">
+            <img src={branding.logo_url || bhavyaAxisLogo} alt="" className="lp-brand__logo" />
+            <div>
+              <p className="lp-brand__name">{branding.school_name || branding.portal_name}</p>
+              {branding.tagline ? <p className="lp-brand__tagline">{branding.tagline}</p> : null}
             </div>
+          </header>
 
-            <div className="portal-header">
-              <span className="portal-header__line" />
-              <p className="portal-header__label">Choose Your Portal</p>
-              <span className="portal-header__line" />
-            </div>
+          {!challenge ? (
+            <>
+              <h1 className="lp-title">{branding.welcome_message || 'Welcome back'}</h1>
+              <p className="lp-subtitle">Choose who you are, then sign in.</p>
 
-            <div className="portal-tabs" role="tablist">
-              {TABS.map(({ key, label, Icon }) => {
-                const active = portalIntent === key;
-                return (
+              <div className="lp-portals" role="tablist" aria-label="Who is signing in">
+                {PORTALS.map(({ key, label, Icon }) => (
                   <button
                     key={key}
                     type="button"
                     role="tab"
-                    aria-selected={active}
-                    onClick={() => {
-                      setPortalIntent(key);
-                      setError(null);
-                      setSessionConflict(null);
-                    }}
-                    className={`portal-tab ${active ? 'portal-tab--active' : ''}`}
+                    aria-selected={portalIntent === key}
+                    className={`lp-portal ${portalIntent === key ? 'lp-portal--active' : ''}`}
+                    onClick={() => choosePortal(key)}
                   >
-                    <span className="portal-tab__icon"><Icon className="portal-tab__icon-svg" /></span>
-                    <span className="portal-tab__label">{label}</span>
+                    <Icon className="lp-portal__icon" aria-hidden />
+                    <span>{label}</span>
                   </button>
-                );
-              })}
-            </div>
-
-            <h1 className="auth-title">{portalDetail.heading}</h1>
-            <p className="auth-subtitle">{portalDetail.subtitle}</p>
-
-            <form onSubmit={handleSubmit} className="auth-form">
-              <div className="auth-field">
-                <label className="auth-field__label">{portalIntent === 'school_erp' ? 'Email' : 'Email or Username'}</label>
-                <div className="auth-input-wrap">
-                  <Mail className="auth-input__icon" />
-                  <input
-                    type="text"
-                    value={identifier}
-                    onChange={(event) => setIdentifier(event.target.value)}
-                    placeholder={portalIntent === 'school_erp' ? 'Enter your email' : 'Enter your email or username'}
-                    className="auth-input"
-                  />
-                </div>
+                ))}
               </div>
+              <p className="lp-portal-hint">{portal.hint}</p>
+            </>
+          ) : (
+            <>
+              <button type="button" className="lp-back" onClick={backToPassword} disabled={loading}>
+                <ArrowLeft className="lp-back__icon" aria-hidden /> Back
+              </button>
+              <h1 className="lp-title">{setup ? 'Set up two-step sign-in' : 'Enter your code'}</h1>
+              <p className="lp-subtitle">
+                {setup
+                  ? 'Your account needs a code from an authenticator app each time you sign in. This takes a minute, once.'
+                  : 'Open your authenticator app and enter the 6-digit code for this account.'}
+              </p>
+            </>
+          )}
 
-              <div className="auth-field">
-                <label className="auth-field__label">Password</label>
-                <div className="auth-input-wrap">
-                  <Lock className="auth-input__icon" />
-                  <input
-                    type={showPassword ? 'text' : 'password'}
-                    value={password}
-                    onChange={(event) => setPassword(event.target.value)}
-                    placeholder="Enter your password"
-                    className="auth-input"
-                  />
-                  <button
-                    type="button"
-                    className="auth-password-toggle"
-                    aria-label={showPassword ? 'Hide password' : 'Show password'}
-                    onClick={() => setShowPassword((current) => !current)}
-                  >
-                    {showPassword ? <EyeOff className="auth-input__icon" /> : <Eye className="auth-input__icon" />}
-                  </button>
-                </div>
-              </div>
-
-              <div className="auth-utility-row">
-                <label className="auth-checkbox">
-                  <input type="checkbox" checked={rememberMe} onChange={() => setRememberMe((current) => !current)} />
-                  <span>Remember me</span>
+          <form onSubmit={handleSubmit} className="lp-form" noValidate>
+            {!challenge ? (
+              <>
+                <label className="lp-field">
+                  <span className="lp-field__label">{portal.idLabel}</span>
+                  <span className="lp-input">
+                    <User className="lp-input__icon" aria-hidden />
+                    <input
+                      type="text"
+                      value={identifier}
+                      autoComplete="username"
+                      onChange={(event) => setIdentifier(event.target.value)}
+                      placeholder={portal.idPlaceholder}
+                    />
+                  </span>
                 </label>
-                <button
-                  type="button"
-                  className="auth-link-btn"
-                  onClick={() => setError('Forgot password flow abhi configured nahi hai. Admin se temporary password le sakte ho.')}
-                >
-                  Forgot Password?
-                </button>
-              </div>
 
-              <div className="auth-message-zone" aria-live="polite">
-                {sessionConflict ? (
-                  <div className="auth-session-conflict">
-                    <div className="auth-session-conflict__info">
-                      <p className="auth-session-conflict__title">Existing session detected.</p>
-                      <p className="auth-session-conflict__detail">
-                        {sessionConflict?.current_session?.device_name || 'Another device'} | {sessionConflict?.current_session?.browser || 'Browser'}
-                      </p>
-                    </div>
+                <label className="lp-field">
+                  <span className="lp-field__label">Password</span>
+                  <span className="lp-input">
+                    <Lock className="lp-input__icon" aria-hidden />
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      value={password}
+                      autoComplete="current-password"
+                      onChange={(event) => setPassword(event.target.value)}
+                      placeholder="Your password"
+                    />
                     <button
                       type="button"
-                      disabled={loading}
-                      onClick={() => void submitLogin({ forceTakeover: true })}
-                      className="auth-session-conflict__btn"
+                      className="lp-input__toggle"
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      onClick={() => setShowPassword((current) => !current)}
                     >
-                      Continue Here
+                      {showPassword ? <EyeOff className="lp-input__icon" /> : <Eye className="lp-input__icon" />}
                     </button>
-                  </div>
-                ) : message ? (
-                  <div className="auth-error-box" role="alert">
-                    <p className="auth-error-box__text">
-                      {message.includes('Session registration timeout') || message.includes('session registration')
-                        ? 'Login verified, but application session setup could not complete. Please try again.'
-                        : message}
+                  </span>
+                </label>
+
+                <div className="lp-row">
+                  {portal.twoStep ? (
+                    <span className="lp-badge">
+                      <ShieldCheck className="lp-badge__icon" aria-hidden /> Code from authenticator app needed
+                    </span>
+                  ) : (
+                    <span />
+                  )}
+                  <button
+                    type="button"
+                    className="lp-link"
+                    onClick={() => setNotice('Ask your school admin to reset your password. They will give you a new one.')}
+                  >
+                    Forgot password?
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                {setup ? (
+                  <ol className="lp-steps">
+                    <li>
+                      <Smartphone className="lp-steps__icon" aria-hidden />
+                      <span>
+                        Install <b>Google Authenticator</b> or <b>Microsoft Authenticator</b> on your phone.
+                      </span>
+                    </li>
+                    <li>
+                      <KeyRound className="lp-steps__icon" aria-hidden />
+                      <span>In the app, add an account and scan this QR code.</span>
+                    </li>
+                    <li className="lp-qr">
+                      <img src={qrImageSource(setup.qr_code)} alt="QR code for your authenticator app" />
+                      <div className="lp-qr__manual">
+                        <p>Can’t scan? Enter this key in the app:</p>
+                        <code>{setup.secret}</code>
+                        <button type="button" className="lp-link" onClick={() => void copySecret()}>
+                          <Copy className="lp-link__icon" aria-hidden /> Copy key
+                        </button>
+                      </div>
+                    </li>
+                  </ol>
+                ) : null}
+
+                <label className="lp-field">
+                  <span className="lp-field__label">{setup ? 'Enter the 6-digit code the app shows' : '6-digit code'}</span>
+                  <span className="lp-input lp-input--code">
+                    <input
+                      ref={codeInputRef}
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      maxLength={6}
+                      value={code}
+                      onChange={(event) => setCode(event.target.value.replace(/\D/g, '').slice(0, 6))}
+                      placeholder="000000"
+                      aria-label="6-digit code"
+                    />
+                  </span>
+                </label>
+              </>
+            )}
+
+            <div className="lp-messages" aria-live="polite">
+              {sessionConflict ? (
+                <div className="lp-conflict">
+                  <div>
+                    <p className="lp-conflict__title">You are signed in on another device.</p>
+                    <p className="lp-conflict__detail">
+                      {sessionConflict?.current_session?.device_name || 'Another device'} · {sessionConflict?.current_session?.browser || 'Browser'}
                     </p>
                   </div>
-                ) : null}
-              </div>
+                  <button type="button" disabled={loading} onClick={() => void (challenge ? submitCode() : submitPassword())} className="lp-conflict__btn">
+                    Continue here
+                  </button>
+                </div>
+              ) : message ? (
+                <p className="lp-error" role="alert">
+                  {message.toLowerCase().includes('session registration')
+                    ? 'You are signed in, but the session could not be set up. Please try again.'
+                    : message}
+                </p>
+              ) : notice ? (
+                <p className="lp-notice">{notice}</p>
+              ) : null}
+            </div>
 
-              <button type="submit" disabled={loading} className="auth-submit-btn">
-                {loading ? (
-                  <span className="auth-submit-btn__loading">
-                    <svg className="auth-spinner" viewBox="0 0 24 24" fill="none">
-                      <circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeDasharray="31.4 31.4" />
-                    </svg>
-                    Signing In...
-                  </span>
-                ) : (
-                  <>
-                    <MoveRight className="auth-submit-btn__icon" />
-                    <span>{portalDetail.buttonText}</span>
-                  </>
-                )}
-              </button>
+            <button type="submit" disabled={loading} className="lp-submit">
+              {loading ? (
+                <span className="lp-spinner" aria-hidden />
+              ) : null}
+              <span>{loading ? 'Please wait…' : challenge ? (setup ? 'Verify and sign in' : 'Verify') : 'Sign in'}</span>
+              {!loading ? <ArrowRight className="lp-submit__icon" aria-hidden /> : null}
+            </button>
+          </form>
 
-              <p className="auth-helper">{portalDetail.helperText}</p>
-            </form>
-
-            {(branding.footer_text || DEFAULT_BRANDING.footer_text) !== portalDetail.helperText ? (
-              <footer className="auth-footer">
-                <ShieldCheck className="auth-footer__icon" />
-                <span>{branding.footer_text || DEFAULT_BRANDING.footer_text}</span>
-              </footer>
-            ) : null}
-          </div>
+          <footer className="lp-footer">
+            <ShieldCheck className="lp-footer__icon" aria-hidden />
+            <span>{branding.footer_text || DEFAULT_BRANDING.footer_text}</span>
+          </footer>
         </section>
 
-        <section className="hero-side">
-          <div className="hero-side__glow hero-side__glow--one" />
-          <div className="hero-side__glow hero-side__glow--two" />
-          <div className="hero-compass-wrap">
+        <section className="lp-hero" aria-hidden>
+          <div className="lp-hero__glow lp-hero__glow--one" />
+          <div className="lp-hero__glow lp-hero__glow--two" />
+          <div className="lp-hero__compass">
             <InteractiveCompass activePortal={portalIntent} />
           </div>
+          <ul className="lp-hero__points">
+            <li>Exam seating &amp; invigilation</li>
+            <li>Attendance &amp; timetable</li>
+            <li>Students, staff &amp; hostel</li>
+          </ul>
         </section>
       </div>
 
       <style>{`
-        .login-page {
-          position: relative;
+        .lp {
+          --lp-ink: #0f172a;
+          --lp-muted: #5b6477;
+          --lp-line: #dfe4ee;
           min-height: 100dvh;
           display: flex;
           align-items: center;
           justify-content: center;
-          padding: 16px;
-          overflow: hidden;
-          background: #06142f;
-          font-family: 'Nunito', 'DM Sans', sans-serif;
+          padding: 20px;
           box-sizing: border-box;
-        }
-
-        .login-page__backdrop {
-          position: absolute;
-          inset: 0;
+          font-family: 'Nunito', 'DM Sans', system-ui, sans-serif;
           background:
-            radial-gradient(circle at 18% 12%, rgba(56, 101, 255, 0.24) 0%, transparent 26%),
-            radial-gradient(circle at 84% 84%, rgba(38, 180, 255, 0.12) 0%, transparent 22%),
-            linear-gradient(135deg, #07142d 0%, #0b1c43 48%, #081632 100%);
+            radial-gradient(1200px 600px at 10% -10%, color-mix(in srgb, var(--lp-accent) 22%, transparent), transparent 60%),
+            radial-gradient(900px 500px at 110% 110%, color-mix(in srgb, var(--lp-primary) 30%, transparent), transparent 60%),
+            #eef2f9;
         }
+        .lp *, .lp *::before, .lp *::after { box-sizing: border-box; }
 
-        .login-shell {
-          position: relative;
-          z-index: 1;
+        .lp-shell {
           display: grid;
-          grid-template-columns: minmax(420px, 560px) minmax(720px, 1fr);
+          grid-template-columns: minmax(360px, 480px) minmax(0, 1fr);
           width: 100%;
-          max-width: 1400px;
-          height: min(780px, calc(100dvh - 24px));
-          max-height: calc(100dvh - 24px);
-          border-radius: 38px;
-          border: 1px solid rgba(224, 176, 67, 0.5);
-          background: linear-gradient(180deg, rgba(7, 19, 47, 0.94) 0%, rgba(6, 16, 40, 0.94) 100%);
-          box-shadow:
-            0 34px 90px rgba(0, 0, 0, 0.42),
-            inset 0 1px 0 rgba(255, 255, 255, 0.04);
+          max-width: 1180px;
+          min-height: min(720px, calc(100dvh - 40px));
+          background: #ffffff;
+          border-radius: 28px;
           overflow: hidden;
+          box-shadow: 0 30px 80px rgba(15, 23, 42, 0.16), 0 2px 6px rgba(15, 23, 42, 0.06);
         }
 
-        .auth-side {
-          padding: 16px;
-          min-height: 0;
-        }
-
-        .auth-card {
-          position: relative;
-          height: 100%;
-          min-height: 0;
-          border-radius: 30px;
-          padding: 16px 24px 18px;
+        .lp-form-side {
           display: flex;
           flex-direction: column;
-          background:
-            radial-gradient(circle at 18% 8%, rgba(72, 103, 255, 0.28) 0%, transparent 32%),
-            linear-gradient(180deg, rgba(9, 24, 67, 0.97) 0%, rgba(7, 18, 50, 0.99) 100%);
-          border: 1px solid rgba(221, 181, 79, 0.25);
-          box-shadow:
-            inset 0 1px 0 rgba(255, 255, 255, 0.05),
-            0 24px 44px rgba(0, 0, 0, 0.26);
-          color: #ffffff;
-          background-size: cover;
-          background-position: center;
-          overflow: hidden;
+          padding: 36px 40px 28px;
+          color: var(--lp-ink);
+          overflow-y: auto;
         }
 
-        .auth-card__border {
-          position: absolute;
-          inset: -10px;
-          border-radius: 34px;
-          border: 2px solid rgba(245, 190, 72, 0.22);
-          pointer-events: none;
-        }
+        .lp-brand { display: flex; align-items: center; gap: 12px; margin-bottom: 28px; }
+        .lp-brand__logo { width: 48px; height: 48px; object-fit: contain; border-radius: 12px; background: #f5f7fb; padding: 4px; }
+        .lp-brand__name { margin: 0; font-weight: 800; font-size: 17px; line-height: 1.2; }
+        .lp-brand__tagline { margin: 2px 0 0; font-size: 13px; color: var(--lp-muted); }
 
-        .auth-logo-wrap {
-          display: flex;
-          justify-content: center;
-          margin-bottom: 14px;
-        }
+        .lp-title { margin: 0; font-size: 28px; font-weight: 800; letter-spacing: -0.01em; }
+        .lp-subtitle { margin: 6px 0 20px; color: var(--lp-muted); font-size: 14.5px; line-height: 1.5; }
 
-        .auth-logo {
-          width: auto;
-          max-height: 70px;
-          object-fit: contain;
-          filter: drop-shadow(0 10px 18px rgba(0, 0, 0, 0.28));
-        }
-
-        .portal-header {
-          display: flex;
-          align-items: center;
-          gap: 12px;
-          margin-bottom: 10px;
-        }
-
-        .portal-header__line {
-          flex: 1;
-          height: 1px;
-          background: linear-gradient(90deg, transparent 0%, rgba(247, 194, 82, 0.85) 100%);
-        }
-
-        .portal-header__line:last-child {
-          background: linear-gradient(90deg, rgba(247, 194, 82, 0.85) 0%, transparent 100%);
-        }
-
-        .portal-header__label {
-          margin: 0;
-          white-space: nowrap;
-          text-transform: uppercase;
-          letter-spacing: 0.12em;
-          font-size: 12px;
-          font-weight: 800;
-          color: #ffc950;
-        }
-
-        .portal-tabs {
+        .lp-portals {
           display: grid;
-          grid-template-columns: repeat(4, 1fr);
-          gap: 8px;
-          padding: 8px;
-          border-radius: 22px;
-          margin-bottom: 16px;
-          background: linear-gradient(180deg, rgba(255,255,255,0.1) 0%, rgba(255,255,255,0.05) 100%);
-          border: 1px solid rgba(255, 204, 97, 0.12);
-        }
-
-        .portal-tab {
-          display: flex;
-          flex-direction: column;
-          align-items: center;
-          justify-content: center;
-          gap: 8px;
-          min-height: 76px;
-          padding: 8px 6px;
+          grid-template-columns: repeat(4, minmax(0, 1fr));
+          gap: 6px;
+          padding: 5px;
           border-radius: 16px;
-          border: 1px solid transparent;
-          background: transparent;
-          color: #c8d6f2;
-          cursor: pointer;
-          transition: transform 0.2s ease, border-color 0.2s ease, background 0.2s ease;
+          background: #f1f4f9;
         }
-
-        .portal-tab:hover {
-          transform: translateY(-1px);
-          background: rgba(255, 255, 255, 0.03);
-        }
-
-        .portal-tab--active {
-          background: linear-gradient(180deg, rgba(12, 31, 84, 1) 0%, rgba(7, 19, 56, 1) 100%);
-          border-color: rgba(255, 200, 72, 0.72);
-          color: #ffc950;
-          box-shadow: 0 14px 24px rgba(0, 0, 0, 0.22);
-        }
-
-        .portal-tab__icon {
-          display: inline-flex;
-          align-items: center;
-          justify-content: center;
-          width: 34px;
-          height: 34px;
-          border-radius: 0;
-          background: transparent;
-        }
-
-        .portal-tab--active .portal-tab__icon {
-          background: transparent;
-        }
-
-        .portal-tab__icon-svg {
-          width: 18px;
-          height: 18px;
-        }
-
-        .portal-tab__label {
-          font-size: 11px;
-          font-weight: 800;
-          line-height: 1.2;
-          text-align: center;
-        }
-
-        .portal-tab--active .portal-tab__label {
-          color: #ffc950;
-        }
-
-        .auth-title {
-          margin: 0;
-          text-align: center;
-          font-size: 25px;
-          line-height: 1.1;
-          font-weight: 900;
-          color: #f8fbff;
-        }
-
-        .auth-subtitle {
-          margin: 6px 0 14px;
-          text-align: center;
-          font-size: 13px;
-          font-weight: 600;
-          color: #b4c3e1;
-        }
-
-        .auth-form {
+        .lp-portal {
           display: flex;
           flex-direction: column;
-          flex: 1;
-        }
-
-        .auth-field {
-          margin-bottom: 12px;
-        }
-
-        .auth-field__label {
-          display: block;
-          margin-bottom: 5px;
-          font-size: 12px;
-          font-weight: 800;
-          color: #ffc950;
-        }
-
-        .auth-input-wrap {
-          display: flex;
           align-items: center;
-          gap: 10px;
-          min-height: 48px;
-          padding: 0 16px;
-          border-radius: 14px;
-          border: 1px solid rgba(255, 210, 104, 0.16);
-          background: linear-gradient(180deg, rgba(15, 31, 78, 0.98) 0%, rgba(9, 23, 62, 0.98) 100%);
-          box-shadow: inset 0 1px 0 rgba(255,255,255,0.04);
-          overflow: hidden;
-        }
-
-        .auth-input-wrap:focus-within {
-          border-color: rgba(255, 205, 92, 0.75);
-          box-shadow:
-            0 0 0 4px rgba(245, 180, 31, 0.1),
-            inset 0 1px 0 rgba(255,255,255,0.05);
-        }
-
-        .auth-input__icon {
-          width: 18px;
-          height: 18px;
-          color: #d2def2;
-          flex-shrink: 0;
-        }
-
-        .auth-input {
-          flex: 1;
-          width: 100%;
-          height: 46px;
-          min-width: 0;
-          margin: 0;
-          border: none;
-          outline: none;
+          gap: 4px;
+          padding: 10px 4px;
+          border: 0;
+          border-radius: 12px;
           background: transparent;
-          box-shadow: none;
-          appearance: none;
-          -webkit-appearance: none;
-          color: #ffffff;
+          color: var(--lp-muted);
+          font: inherit;
           font-size: 13px;
-          font-weight: 600;
-          line-height: 46px;
-          padding: 0;
-          font-family: 'Nunito', 'DM Sans', sans-serif;
-          border-radius: 0;
-          vertical-align: middle;
-        }
-
-        .auth-input::placeholder {
-          color: #a8badc;
-          line-height: 46px;
-        }
-
-        .auth-input:-webkit-autofill,
-        .auth-input:-webkit-autofill:hover,
-        .auth-input:-webkit-autofill:focus,
-        .auth-input:-webkit-autofill:active {
-          -webkit-text-fill-color: #ffffff;
-          -webkit-box-shadow: 0 0 0 1000px rgba(10, 24, 64, 0.98) inset;
-          box-shadow: 0 0 0 1000px rgba(10, 24, 64, 0.98) inset;
-          transition: background-color 9999s ease-out 0s;
-          caret-color: #ffffff;
-          border: none;
-        }
-
-        .auth-password-toggle {
-          border: none;
-          background: transparent;
-          padding: 0;
-          cursor: pointer;
-          color: #d2def2;
-        }
-
-        .auth-utility-row {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          gap: 12px;
-          margin-bottom: 10px;
-        }
-
-        .auth-checkbox {
-          display: inline-flex;
-          align-items: center;
-          gap: 10px;
-          font-size: 12px;
           font-weight: 700;
-          color: #eef4ff;
           cursor: pointer;
+          transition: background 0.15s, color 0.15s, box-shadow 0.15s;
+        }
+        .lp-portal:hover { color: var(--lp-ink); }
+        .lp-portal--active {
+          background: #ffffff;
+          color: var(--lp-primary);
+          box-shadow: 0 4px 14px rgba(15, 23, 42, 0.1);
+        }
+        .lp-portal__icon { width: 20px; height: 20px; }
+        .lp-portal-hint { margin: 10px 2px 18px; font-size: 13px; color: var(--lp-muted); }
+
+        .lp-back {
+          align-self: flex-start;
+          display: inline-flex; align-items: center; gap: 6px;
+          margin: -8px 0 14px; padding: 6px 10px 6px 6px;
+          border: 0; border-radius: 10px; background: transparent;
+          color: var(--lp-muted); font: inherit; font-weight: 700; cursor: pointer;
+        }
+        .lp-back:hover { background: #f1f4f9; color: var(--lp-ink); }
+        .lp-back__icon { width: 18px; height: 18px; }
+
+        .lp-form { display: flex; flex-direction: column; gap: 14px; }
+        .lp-field { display: flex; flex-direction: column; gap: 6px; }
+        .lp-field__label { font-size: 13.5px; font-weight: 700; }
+        .lp-input {
+          display: flex; align-items: center; gap: 10px;
+          height: 50px; padding: 0 14px;
+          border: 1.5px solid var(--lp-line); border-radius: 14px; background: #fbfcfe;
+          transition: border-color 0.15s, box-shadow 0.15s, background 0.15s;
+        }
+        .lp-input:focus-within {
+          border-color: var(--lp-primary);
+          background: #ffffff;
+          box-shadow: 0 0 0 4px color-mix(in srgb, var(--lp-primary) 14%, transparent);
+        }
+        .lp-input input {
+          flex: 1; min-width: 0; height: 100%;
+          border: 0; outline: 0; background: transparent;
+          font: inherit; font-size: 15px; color: var(--lp-ink);
+        }
+        .lp-input__icon { width: 18px; height: 18px; color: #8a93a6; flex: none; }
+        .lp-input__toggle { display: flex; border: 0; background: transparent; padding: 4px; cursor: pointer; border-radius: 8px; }
+        .lp-input--code { height: 60px; }
+        .lp-input--code input { text-align: center; font-size: 28px; font-weight: 800; letter-spacing: 0.5em; padding-left: 0.5em; }
+
+        .lp-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+        .lp-badge {
+          display: inline-flex; align-items: center; gap: 6px;
+          padding: 5px 10px; border-radius: 999px;
+          background: color-mix(in srgb, var(--lp-accent) 18%, #ffffff);
+          color: #6b4a00; font-size: 12.5px; font-weight: 700;
+        }
+        .lp-badge__icon { width: 15px; height: 15px; }
+        .lp-link {
+          display: inline-flex; align-items: center; gap: 5px;
+          border: 0; background: transparent; padding: 0;
+          color: var(--lp-primary); font: inherit; font-size: 13.5px; font-weight: 700; cursor: pointer;
+        }
+        .lp-link:hover { text-decoration: underline; }
+        .lp-link__icon { width: 14px; height: 14px; }
+
+        .lp-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; font-size: 14px; }
+        .lp-steps li { display: flex; gap: 10px; align-items: flex-start; }
+        .lp-steps__icon { width: 18px; height: 18px; color: var(--lp-primary); flex: none; margin-top: 1px; }
+        .lp-qr {
+          display: flex; gap: 14px; align-items: center;
+          padding: 12px; border: 1.5px dashed var(--lp-line); border-radius: 16px; background: #fbfcfe;
+        }
+        .lp-qr img { width: 150px; height: 150px; background: #ffffff; border-radius: 10px; padding: 6px; flex: none; }
+        .lp-qr__manual { display: flex; flex-direction: column; gap: 6px; min-width: 0; font-size: 13px; color: var(--lp-muted); }
+        .lp-qr__manual p { margin: 0; }
+        .lp-qr__manual code {
+          display: block; padding: 6px 8px; border-radius: 8px; background: #eef2f9;
+          color: var(--lp-ink); font-size: 12.5px; word-break: break-all; user-select: all;
         }
 
-        .auth-checkbox input {
-          width: 16px;
-          height: 16px;
-          accent-color: #f5b41f;
+        .lp-messages { min-height: 4px; }
+        .lp-error, .lp-notice { margin: 0; padding: 10px 12px; border-radius: 12px; font-size: 13.5px; line-height: 1.45; }
+        .lp-error { background: #fdecec; color: #a12121; border: 1px solid #f6c9c9; }
+        .lp-notice { background: #eaf3ff; color: #1d4f91; border: 1px solid #cfe2fb; }
+        .lp-conflict {
+          display: flex; align-items: center; justify-content: space-between; gap: 12px;
+          padding: 10px 12px; border-radius: 12px; background: #fff7e6; border: 1px solid #f3dca8;
+        }
+        .lp-conflict__title { margin: 0; font-weight: 800; font-size: 13.5px; }
+        .lp-conflict__detail { margin: 2px 0 0; font-size: 12.5px; color: var(--lp-muted); }
+        .lp-conflict__btn {
+          border: 0; border-radius: 10px; padding: 8px 12px; cursor: pointer;
+          background: var(--lp-primary); color: #ffffff; font: inherit; font-weight: 700; font-size: 13px; white-space: nowrap;
         }
 
-        .auth-link-btn {
-          border: none;
-          background: transparent;
-          padding: 0;
-          cursor: pointer;
-          font-size: 12px;
-          font-weight: 800;
-          color: #ffc950;
+        .lp-submit {
+          display: flex; align-items: center; justify-content: center; gap: 8px;
+          height: 52px; border: 0; border-radius: 14px; cursor: pointer;
+          background: linear-gradient(135deg, var(--lp-primary), color-mix(in srgb, var(--lp-primary) 70%, #3b82f6));
+          color: #ffffff; font: inherit; font-size: 16px; font-weight: 800;
+          box-shadow: 0 10px 24px color-mix(in srgb, var(--lp-primary) 30%, transparent);
+          transition: transform 0.12s, box-shadow 0.12s, opacity 0.12s;
         }
-
-        .auth-message-zone {
-          min-height: 36px;
-          margin-bottom: 10px;
-          display: flex;
-          align-items: center;
+        .lp-submit:hover:not(:disabled) { transform: translateY(-1px); }
+        .lp-submit:disabled { opacity: 0.75; cursor: progress; }
+        .lp-submit__icon { width: 18px; height: 18px; }
+        .lp-spinner {
+          width: 18px; height: 18px; border-radius: 50%;
+          border: 2.5px solid rgba(255, 255, 255, 0.35); border-top-color: #ffffff;
+          animation: lp-spin 0.8s linear infinite;
         }
+        @keyframes lp-spin { to { transform: rotate(360deg); } }
 
-        .auth-error-box,
-        .auth-session-conflict {
-          width: 100%;
-          border-radius: 14px;
-          padding: 12px 14px;
+        .lp-footer {
+          display: flex; align-items: center; gap: 8px;
+          margin-top: auto; padding-top: 24px;
+          font-size: 12.5px; color: var(--lp-muted);
         }
+        .lp-footer__icon { width: 16px; height: 16px; color: #16a34a; flex: none; }
 
-        .auth-error-box {
-          border: 1px solid rgba(255, 137, 137, 0.36);
-          background: rgba(99, 19, 31, 0.42);
-          color: #ffd6d6;
-        }
-
-        .auth-error-box__text {
-          margin: 0;
-          font-size: 12px;
-          line-height: 1.5;
-          font-weight: 700;
-        }
-
-        .auth-session-conflict {
-          display: flex;
-          align-items: center;
-          gap: 12px;
-          border: 1px solid rgba(255, 205, 92, 0.34);
-          background: rgba(80, 54, 7, 0.34);
-          color: #fff2ca;
-        }
-
-        .auth-session-conflict__info {
-          flex: 1;
-          min-width: 0;
-        }
-
-        .auth-session-conflict__title {
-          margin: 0 0 2px;
-          font-size: 12px;
-          font-weight: 800;
-        }
-
-        .auth-session-conflict__detail {
-          margin: 0;
-          font-size: 11px;
-          opacity: 0.9;
-          white-space: nowrap;
-          overflow: hidden;
-          text-overflow: ellipsis;
-        }
-
-        .auth-session-conflict__btn {
-          flex-shrink: 0;
-          border: none;
-          border-radius: 999px;
-          padding: 10px 14px;
-          background: linear-gradient(180deg, #ffd05a 0%, #d69306 100%);
-          color: #12264f;
-          font-size: 11px;
-          font-weight: 900;
-          cursor: pointer;
-        }
-
-        .auth-submit-btn {
-          width: 100%;
-          min-height: 50px;
-          border-radius: 999px;
-          border: 1px solid rgba(255, 197, 78, 0.84);
-          background: transparent;
-          color: #ffc950;
-          font-size: 14px;
-          font-weight: 900;
-          display: inline-flex;
-          align-items: center;
-          justify-content: center;
-          gap: 12px;
-          cursor: pointer;
-          box-shadow: inset 0 1px 0 rgba(255,255,255,0.04);
-          transition: transform 0.2s ease, box-shadow 0.2s ease;
-        }
-
-        .auth-submit-btn:hover:not(:disabled) {
-          transform: translateY(-1px);
-          box-shadow:
-            0 14px 24px rgba(0, 0, 0, 0.22),
-            inset 0 1px 0 rgba(255,255,255,0.04);
-        }
-
-        .auth-submit-btn:disabled {
-          opacity: 0.7;
-          cursor: not-allowed;
-        }
-
-        .auth-submit-btn__icon {
-          width: 18px;
-          height: 18px;
-        }
-
-        .auth-submit-btn__loading {
-          display: inline-flex;
-          align-items: center;
-          gap: 8px;
-        }
-
-        .auth-spinner {
-          width: 18px;
-          height: 18px;
-          animation: auth-spin 0.8s linear infinite;
-        }
-
-        .auth-helper {
-          margin: 10px 0 0;
-          text-align: center;
-          font-size: 12px;
-          line-height: 1.55;
-          color: #9fb1d8;
-        }
-
-        .auth-footer {
-          display: flex;
-          align-items: center;
-          gap: 10px;
-          margin-top: auto;
-          padding-top: 10px;
-          border-top: 1px solid rgba(255, 205, 92, 0.12);
-          color: #eef5ff;
-          font-size: 12px;
-          font-weight: 700;
-        }
-
-        .auth-footer__icon {
-          width: 18px;
-          height: 18px;
-          color: #ffc950;
-          flex-shrink: 0;
-        }
-
-        .hero-side {
+        .lp-hero {
           position: relative;
-          display: flex;
-          align-items: center;
-          justify-content: center;
+          display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px;
+          padding: 28px;
           overflow: hidden;
-          padding: 18px 24px;
-          min-height: 0;
+          background:
+            radial-gradient(circle at 20% 10%, rgba(255, 255, 255, 0.10), transparent 40%),
+            linear-gradient(150deg, var(--lp-primary) 0%, color-mix(in srgb, var(--lp-primary) 75%, #000000) 100%);
+          color: #ffffff;
+        }
+        .lp-hero__glow { position: absolute; border-radius: 50%; filter: blur(30px); pointer-events: none; }
+        .lp-hero__glow--one { width: 260px; height: 260px; right: 6%; top: 8%; background: rgba(59, 130, 246, 0.25); }
+        .lp-hero__glow--two { width: 220px; height: 220px; left: 8%; bottom: 6%; background: color-mix(in srgb, var(--lp-accent) 30%, transparent); }
+        .lp-hero__compass { position: relative; width: 100%; max-width: 560px; display: flex; justify-content: center; }
+        .lp-hero__points {
+          position: relative; list-style: none; margin: 0; padding: 0;
+          display: flex; flex-wrap: wrap; justify-content: center; gap: 8px;
+        }
+        .lp-hero__points li {
+          padding: 7px 14px; border-radius: 999px;
+          background: rgba(255, 255, 255, 0.10); border: 1px solid rgba(255, 255, 255, 0.18);
+          font-size: 13px; font-weight: 700;
         }
 
-        .hero-side__glow {
-          position: absolute;
-          border-radius: 50%;
-          filter: blur(22px);
-          pointer-events: none;
-          opacity: 0.55;
-        }
-
-        .hero-side__glow--one {
-          width: 220px;
-          height: 220px;
-          right: 90px;
-          top: 110px;
-          background: rgba(51, 170, 255, 0.16);
-        }
-
-        .hero-side__glow--two {
-          width: 180px;
-          height: 180px;
-          left: 120px;
-          bottom: 80px;
-          background: rgba(255, 197, 78, 0.08);
-        }
-
-        .hero-compass-wrap {
-          position: relative;
-          z-index: 1;
-          width: 100%;
-          max-width: 760px;
-          height: 100%;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          min-height: 0;
-        }
-
+        /* The compass (components/login/InteractiveCompass) */
         .compass-shell {
           display: flex;
           flex-direction: column;
@@ -878,7 +702,7 @@ export default function Login() {
         }
 
         .compass-stage {
-          width: min(100%, 690px, calc(100dvh - 130px));
+          width: min(100%, 520px, calc(100dvh - 200px));
           max-width: 100%;
           max-height: 100%;
           aspect-ratio: 1;
@@ -1003,116 +827,16 @@ export default function Login() {
             0 0 24px rgba(249, 115, 22, 0.12) !important;
         }
 
-        @keyframes auth-spin {
-          to {
-            transform: rotate(360deg);
-          }
+
+        @media (max-width: 960px) {
+          .lp { padding: 0; align-items: stretch; }
+          .lp-shell { grid-template-columns: 1fr; border-radius: 0; min-height: 100dvh; box-shadow: none; }
+          .lp-hero { display: none; }
+          .lp-form-side { padding: 28px 22px 22px; max-width: 520px; width: 100%; margin: 0 auto; }
         }
-
-        @media (max-width: 1180px) {
-          .login-shell {
-            grid-template-columns: 1fr;
-            max-width: 680px;
-            height: auto;
-            max-height: calc(100dvh - 24px);
-            overflow: auto;
-          }
-
-          .hero-side {
-            min-height: 340px;
-            padding-top: 8px;
-          }
-
-          .compass-stage {
-            width: min(100%, 540px, calc(100dvh - 220px));
-          }
-        }
-
-        @media (max-width: 768px) {
-          .login-page {
-            padding: 12px;
-            overflow: auto;
-          }
-
-          .login-shell {
-            border-radius: 24px;
-            height: auto;
-            max-height: none;
-          }
-
-          .auth-side,
-          .hero-side {
-            padding: 12px;
-          }
-
-          .auth-card {
-            padding: 20px 18px 18px;
-          }
-
-          .auth-card__border {
-            inset: -6px;
-          }
-
-          .portal-tabs {
-            grid-template-columns: repeat(2, 1fr);
-          }
-
-          .portal-tab {
-            min-height: 86px;
-          }
-
-          .auth-title {
-            font-size: 28px;
-          }
-
-          .auth-utility-row {
-            flex-direction: column;
-            align-items: flex-start;
-          }
-
-          .auth-session-conflict {
-            flex-direction: column;
-            align-items: flex-start;
-          }
-
-          .auth-session-conflict__btn {
-            width: 100%;
-          }
-
-          .hero-side {
-            min-height: 300px;
-          }
-
-          .compass-stage {
-            width: min(100%, 400px, calc(100dvh - 360px));
-          }
-        }
-
-        @media (max-width: 480px) {
-          .login-page {
-            padding: 8px;
-          }
-
-          .portal-tab__label {
-            font-size: 12px;
-          }
-
-          .auth-title {
-            font-size: 24px;
-          }
-
-          .auth-subtitle,
-          .auth-helper {
-            font-size: 12px;
-          }
-
-          .compass-stage {
-            width: min(100%, 300px, calc(100dvh - 420px));
-          }
-
-          .compass-ball-label {
-            font-size: 10px;
-          }
+        @media (max-width: 420px) {
+          .lp-portal { font-size: 12px; padding: 9px 2px; }
+          .lp-qr { flex-direction: column; align-items: flex-start; }
         }
       `}</style>
     </div>

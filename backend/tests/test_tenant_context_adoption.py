@@ -442,6 +442,10 @@ def test_question_bank_router_uses_tenant_context_school_id(monkeypatch):
     app = FastAPI()
     app.include_router(question_bank.router)
     app.dependency_overrides[question_bank.get_tenant_context] = lambda: TenantContext(school_id=SCHOOL_ID)
+    # The bank is for test managers only.
+    app.dependency_overrides[question_bank.get_authenticated_user] = lambda: SimpleNamespace(
+        role="viewer", role_key="teacher", user_type="staff", permissions="online_tests.manage", metadata={}
+    )
 
     captured: dict[str, object] = {}
     monkeypatch.setattr(

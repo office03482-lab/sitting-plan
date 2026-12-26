@@ -360,7 +360,7 @@ app.include_router(
 
 app.include_router(
     question_bank.router,
-    dependencies=[Depends(get_authenticated_user), Depends(require_permissions(*permission_family("online_tests")))],
+    dependencies=[Depends(get_authenticated_user), Depends(require_permissions(*permission_family("online_tests"), "offline_exams.manage"))],
 )
 
 app.include_router(
@@ -433,7 +433,9 @@ app.include_router(
     dashboard.router,
     prefix=f"{settings.api_prefix}",
     tags=["Dashboard"],
-    dependencies=[Depends(get_authenticated_user)],
+    # The school-wide numbers (students, staff, fees) are for the office: the same people the
+    # Dashboard page shows its detailed view to (admin, or any Admin Office permission).
+    dependencies=[Depends(get_authenticated_user), Depends(require_permissions(*permission_family("admin_office")))],
 )
 app.include_router(
     admin_office.router,

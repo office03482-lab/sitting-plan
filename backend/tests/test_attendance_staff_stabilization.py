@@ -24,6 +24,7 @@ def _build_attendance_app() -> FastAPI:
         role=attendance.UserRole.ADMIN,
         role_key="school_admin",
         user_type="staff",
+        permissions="",
     )
     return app
 

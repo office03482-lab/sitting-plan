@@ -1,7 +1,7 @@
 import axios, { AxiosInstance } from 'axios';
 import { runtimeConfig } from '@lib/runtimeConfig';
 import type {
-  Student, Room, SeatingPlan, RoomLayout, LoginCredentials, Exam,
+  Student, Room, SeatingPlan, RoomLayout, Exam,
   Teacher, TimetableEntry, TimetableView, DayOfWeek, Invigilator, RoomInvigilator,
   BulkActionRequest, PlatformAuditLogListResponse, PlatformDashboardSummary, PlatformWorkflowRequestDetail,
   PlatformAnalyticsOverview, PlatformAuditCenterResponse, PlatformGlobalSearchResponse, PlatformHealthDashboardResponse, PlatformNotification, PlatformNotificationListResponse, PlatformOnboardingResponse, PlatformSchoolListResponse, PlatformSchoolSummary, PlatformSubscriptionSummary, PlatformSupportActionResponse, PlatformUsageDashboardResponse,
@@ -332,6 +332,11 @@ function isSafeRetryableRequest(error: any): boolean {
   return SAFE_RETRY_STATUS_CODES.has(status);
 }
 
+export type SignInSession = { access_token: string; refresh_token: string; expires_in?: number };
+export type TwoStepSetup = { qr_code: string; secret: string; account: string };
+export type TwoStepChallenge = { two_step: true; ticket: string; setup: TwoStepSetup | null };
+export type SignInResult = SignInSession | TwoStepChallenge;
+
 class ApiService {
   private api: AxiosInstance;
 
@@ -441,19 +446,6 @@ class ApiService {
   }
 
   // ==================== Authentication ====================
-
-  async sendOTP(email: string) {
-    return this.api.post('/auth/send-otp', { email });
-  }
-
-  async verifyOTP(credentials: LoginCredentials) {
-    return this.api.post('/auth/verify-otp', credentials);
-  }
-
-  async logout() {
-    localStorage.removeItem('auth_token');
-    return this.api.post('/auth/logout');
-  }
 
   // ==================== Students ====================
 
@@ -749,8 +741,18 @@ class ApiService {
   }
 
   /** Sign-in on the server: a username is matched there, never turned into an email in the browser. */
+  /** Second step for staff and admins: the 6-digit code from the authenticator app. */
+  async verifySignInCode(ticket: string, code: string) {
+    return this.api.post<SignInSession>('/account-security/sign-in/verify-code', { ticket, code });
+  }
+
+  /** Access Control: remove a staff member's authenticator (lost phone); they set it up again at the next sign-in. */
+  async resetTwoStep(profileId: string) {
+    return this.api.post<{ ok: boolean; removed: number }>(`/account-security/two-step/reset/${profileId}`);
+  }
+
   async signInOnServer(identifier: string, password: string, portalIntent?: string, schoolHint?: string) {
-    return this.api.post<{ access_token: string; refresh_token: string; expires_in: number }>('/account-security/sign-in', {
+    return this.api.post<SignInResult>('/account-security/sign-in', {
       identifier,
       password,
       portal_intent: portalIntent,

@@ -60,16 +60,20 @@ def list_bulk_action_requests_endpoint(
     tenant: TenantContext = Depends(get_tenant_context),
     status_filter: Optional[str] = Query(default=None, alias="status"),
     module_name: Optional[str] = Query(default=None),
+    actor: dict = Depends(get_authenticated_actor_context),
+    user: User = Depends(get_authenticated_user),
 ):
+    """The Super Admin queue sees every request of the school; anyone else sees only their own."""
     school_id = tenant.school_id
-    return [
-        BulkActionRequestResponse(**row)
-        for row in list_bulk_action_requests(
-            school_id,
-            status_filter=status_filter,
-            module_name=module_name,
-        )
-    ]
+    rows = list_bulk_action_requests(
+        school_id,
+        status_filter=status_filter,
+        module_name=module_name,
+    )
+    if not is_platform_admin_user(user):
+        own_profile_id = _require_profile_id(actor)
+        rows = [row for row in rows if str(row.get("requested_by_profile_id") or "").strip() == own_profile_id]
+    return [BulkActionRequestResponse(**row) for row in rows]
 
 
 @router.post("/{request_id}/approve", response_model=BulkActionRequestResponse)

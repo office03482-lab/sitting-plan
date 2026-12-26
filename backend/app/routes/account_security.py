@@ -15,8 +15,16 @@ from app.config import settings
 from app.database import get_db
 from app.services.auth_security import assert_not_rate_limited, record_auth_event, register_failure, reset_failures
 from app.services.school_self_service import resolve_public_school_id
+from app.services import two_step
 
-from app.middleware.auth import get_authenticated_actor_context, get_authenticated_user, require_permissions
+from app.middleware.auth import (
+    _fetch_supabase_principal,
+    get_authenticated_actor_context,
+    get_authenticated_user,
+    require_permissions,
+    role_needs_two_step,
+)
+from app.services.supabase_admin import get_supabase_admin_client
 from app.middleware.tenant_context import TenantContext, get_tenant_context
 from app.models import User
 from app.services.supabase_account_security import (
@@ -82,6 +90,33 @@ class SignInRequest(BaseModel):
     school_hint: str | None = Field(default=None, max_length=200)
 
 
+class SignInCodeRequest(BaseModel):
+    ticket: str = Field(min_length=1, max_length=8000)
+    code: str = Field(min_length=6, max_length=6, pattern=r"^[0-9]{6}$")
+
+
+def _session_out(body: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "access_token": body.get("access_token"),
+        "refresh_token": body.get("refresh_token"),
+        "expires_in": body.get("expires_in"),
+        "token_type": body.get("token_type", "bearer"),
+    }
+
+
+def _needs_two_step(body: dict[str, Any]) -> bool:
+    """Staff and admins enter a code from their authenticator app; students and parents do not.
+    The same rule (by the person's role) is enforced on every request in middleware.auth."""
+    account = body.get("user") or {}
+    try:
+        principal = _fetch_supabase_principal({"sub": account.get("id"), "email": account.get("email")})
+    except HTTPException:
+        principal = None
+    if not principal:
+        return False  # no active membership: the app refuses this login anyway
+    return role_needs_two_step(principal.get("role_key"))
+
+
 @router.post("/sign-in")
 def api_sign_in(payload: SignInRequest, request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
     """Sign-in on the server, so a username never has to be turned into an email in the browser.
@@ -119,14 +154,72 @@ def api_sign_in(payload: SignInRequest, request: Request, db: Session = Depends(
         raise fail()
     body = response.json()
     reset_failures(db, action="sign_in", email=identifier, request=request)
+    if _needs_two_step(body):
+        step = two_step.start(body.get("access_token") or "", account_label=email)
+        record_auth_event(db, event_type="sign_in", outcome="password_ok", email=identifier, request=request)
+        db.commit()
+        return {
+            "two_step": True,
+            "ticket": two_step.make_ticket(
+                {"access_token": body.get("access_token"), "factor_id": step["factor_id"], "identifier": identifier}
+            ),
+            "setup": step["setup"],
+        }
     record_auth_event(db, event_type="sign_in", outcome="success", email=identifier, request=request)
     db.commit()
-    return {
-        "access_token": body.get("access_token"),
-        "refresh_token": body.get("refresh_token"),
-        "expires_in": body.get("expires_in"),
-        "token_type": body.get("token_type", "bearer"),
-    }
+    return _session_out(body)
+
+
+@router.post("/sign-in/verify-code")
+def api_sign_in_verify_code(payload: SignInCodeRequest, request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Second step for staff and admins: the 6-digit code from the authenticator app.
+    Wrong codes count towards the same lockout as wrong passwords."""
+    ticket = two_step.read_ticket(payload.ticket)
+    identifier = str(ticket.get("identifier") or "")
+    assert_not_rate_limited(db, action="sign_in_code", email=identifier, request=request)
+    session = two_step.verify(str(ticket.get("access_token") or ""), str(ticket.get("factor_id") or ""), payload.code)
+    if not session:
+        register_failure(db, action="sign_in_code", email=identifier, request=request, email_max_attempts=settings.login_max_attempts, ip_max_attempts=settings.login_ip_max_attempts)
+        record_auth_event(db, event_type="sign_in_code", outcome="failed", email=identifier, request=request)
+        db.commit()
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="That code is not right. Use the latest 6-digit code from your authenticator app.")
+    reset_failures(db, action="sign_in_code", email=identifier, request=request)
+    record_auth_event(db, event_type="sign_in", outcome="success", email=identifier, request=request)
+    db.commit()
+    return _session_out(session)
+
+
+@router.post("/two-step/reset/{profile_id}")
+def api_reset_two_step(
+    profile_id: str,
+    tenant: TenantContext = Depends(get_tenant_context),
+    _: User = Depends(require_access_control_user),
+    actor: dict = Depends(get_authenticated_actor_context),
+) -> dict[str, Any]:
+    """For a staff member who lost their phone: removes their authenticator so that, at the next
+    sign-in, they scan a new QR code. Only for members of the caller's own school."""
+    admin = get_supabase_admin_client()
+    member = (
+        admin.table("school_memberships")
+        .select("profile_id")
+        .eq("school_id", tenant.school_id)
+        .eq("profile_id", profile_id)
+        .limit(1)
+        .execute()
+        .data
+    )
+    if not member:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="This person is not a member of your school")
+    headers = {"apikey": settings.supabase_service_role_key or "", "Authorization": f"Bearer {settings.supabase_service_role_key or ''}"}
+    base = f"{(settings.supabase_url or '').rstrip('/')}/auth/v1/admin/users/{profile_id}"
+    try:
+        factors = httpx.get(f"{base}/factors", headers=headers, timeout=15.0).json() or []
+        for factor in factors if isinstance(factors, list) else []:
+            httpx.delete(f"{base}/factors/{factor.get('id')}", headers=headers, timeout=15.0)
+    except httpx.HTTPError:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Supabase is not reachable right now")
+    force_logout_profile_sessions(tenant.school_id, profile_id, actor_profile_id=_actor_profile_id(actor), reason="two_step_reset")
+    return {"ok": True, "removed": len(factors) if isinstance(factors, list) else 0}
 
 
 @router.get("/templates")

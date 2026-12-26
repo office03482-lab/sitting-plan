@@ -167,8 +167,14 @@ def decode_token(token: str) -> Optional[dict]:
                 # it never decides a role or a school. Those come from the user's memberships.
                 app_metadata = user.get("app_metadata") or {}
                 user_metadata = user.get("user_metadata") or {}
+                try:
+                    # Supabase has just confirmed this token; its claims say how it was signed in.
+                    verified_claims = jwt.get_unverified_claims(token)
+                except JWTError:
+                    verified_claims = {}
                 payload = {
                     "_token_source": "supabase",
+                    "aal": str(verified_claims.get("aal") or ""),
                     "sub": str(user.get("id") or ""),
                     "email": str(user.get("email") or ""),
                     "role": "authenticated",

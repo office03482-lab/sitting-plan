@@ -11,6 +11,7 @@ import { effectiveRoleKey } from '../utils/roles';
 import type { AuthChangeEvent, Session } from '@supabase/supabase-js';
 
 import { apiService, getStoredActiveSessionKey, getStoredDeviceId, ACTIVE_SESSION_STORAGE_KEY, setRegisteredActiveSessionKey, getRegisteredActiveSessionKey, clearRegisteredActiveSessionKey } from '@services/api';
+import type { SignInResult, SignInSession, TwoStepChallenge } from '@services/api';
 import { supabase } from '@/lib/supabase';
 import { runtimeConfig } from '@/lib/runtimeConfig';
 import type { PortalIntent, User, UserRole, UserType } from '@types';
@@ -49,7 +50,9 @@ type AuthContextValue = {
   user: User | null;
   session: Session | null;
   authError: string | null;
-  signIn: (identifier: string, password: string, options?: { forceTakeover?: boolean; portalIntent?: PortalIntent; schoolHint?: string }) => Promise<void>;
+  /** Resolves to null when signed in, or to the code step for staff and admins (two-step sign-in). */
+  signIn: (identifier: string, password: string, options?: { forceTakeover?: boolean; portalIntent?: PortalIntent; schoolHint?: string }) => Promise<TwoStepChallenge | null>;
+  completeTwoStepSignIn: (ticket: string, code: string) => Promise<void>;
   signOut: () => Promise<void>;
   reloadUserProfile: () => Promise<void>;
   retrySessionRegistration: () => Promise<void>;
@@ -1378,6 +1381,52 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, [hydrate, logoutStore, setAuthLifecycle]);
 
+  /** Hands the server-issued session to Supabase and waits for the app start-up (profile, school, session). */
+  const startSignedInSession = async (tokens: SignInSession) => {
+    const { data, error } = await supabase.auth.setSession({
+      access_token: tokens.access_token,
+      refresh_token: tokens.refresh_token,
+    });
+    if (error) {
+      throw error;
+    }
+    if (!data.session?.access_token) {
+      throw new Error('Authenticated session not returned by Supabase.');
+    }
+
+    await AuthInitializationRegistry.readyPromise;
+
+    if (AuthInitializationRegistry.status !== 'AUTHENTICATED') {
+      const errorMessage = AuthInitializationRegistry.lastError || 'Authentication initialization failed.';
+      const initError = new Error(errorMessage) as Error & { code?: string };
+      initError.code = 'auth_init_failed';
+      throw initError;
+    }
+  };
+
+  const failSignIn = async (error: any): Promise<never> => {
+    if (error?.code === 'session_limit_exceeded') {
+      try {
+        await supabase.auth.signOut();
+      } catch {
+        // ignore sign-out cleanup failure
+      }
+      setLoading(false);
+      setAuthStatus('UNAUTHENTICATED');
+      AuthInitializationRegistry.fail(error, 'UNAUTHENTICATED');
+      throw await normalizeAuthError(error);
+    }
+    throw error;
+  };
+
+  /** The server refused the password or the code: nothing was started, the page stays on the form. */
+  const refuseSignIn = (message: string): never => {
+    setLoading(false);
+    setAuthStatus('UNAUTHENTICATED');
+    AuthInitializationRegistry.resolve('UNAUTHENTICATED');
+    throw new Error(message);
+  };
+
   const value = useMemo<AuthContextValue>(
     () => {
       const schoolContextReady = hasResolvedSchoolContext(storeUser, paActiveSchoolId);
@@ -1398,7 +1447,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       user: storeUser,
       session,
       authError,
-      async signIn(identifier: string, password: string, _options?: { forceTakeover?: boolean; portalIntent?: PortalIntent; schoolHint?: string }) {
+      async signIn(identifier: string, password: string, _options?: { forceTakeover?: boolean; portalIntent?: PortalIntent; schoolHint?: string }): Promise<TwoStepChallenge | null> {
         portalIntentRef.current = _options?.portalIntent || 'school_erp';
         if (typeof window !== 'undefined') {
           window.localStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY);
@@ -1415,45 +1464,40 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           }
           // The server checks the name and password (with lockout after repeated failures) and
           // hands back Supabase's own session; the rest of the start-up is unchanged.
-          let tokens: { access_token: string; refresh_token: string };
+          let result: SignInResult;
           try {
-            tokens = (await apiService.signInOnServer(trimmedIdentifier, password, portalIntentRef.current, _options?.schoolHint)).data;
+            result = (await apiService.signInOnServer(trimmedIdentifier, password, portalIntentRef.current, _options?.schoolHint)).data;
           } catch (signInError: any) {
-            throw new Error(signInError?.response?.data?.detail || 'Invalid login credentials');
+            return refuseSignIn(signInError?.response?.data?.detail || 'Invalid login credentials');
           }
-          const { data, error } = await supabase.auth.setSession({
-            access_token: tokens.access_token,
-            refresh_token: tokens.refresh_token,
-          });
-
-          if (error) {
-            throw error;
-          }
-          if (!data.session?.access_token) {
-            throw new Error('Authenticated session not returned by Supabase.');
-          }
-
-          await AuthInitializationRegistry.readyPromise;
-
-          if (AuthInitializationRegistry.status !== 'AUTHENTICATED') {
-            const errorMessage = AuthInitializationRegistry.lastError || 'Authentication initialization failed.';
-            const error = new Error(errorMessage) as Error & { code?: string };
-            error.code = 'auth_init_failed';
-            throw error;
-          }
-        } catch (error: any) {
-          if (error?.code === 'session_limit_exceeded') {
-            try {
-              await supabase.auth.signOut();
-            } catch {
-              // ignore sign-out cleanup failure
-            }
+          if ('two_step' in result && result.two_step) {
+            // Password is right; staff and admins now enter the code from their authenticator app.
             setLoading(false);
             setAuthStatus('UNAUTHENTICATED');
-            AuthInitializationRegistry.fail(error, 'UNAUTHENTICATED');
-            throw await normalizeAuthError(error);
+            AuthInitializationRegistry.resolve('UNAUTHENTICATED');
+            return result;
           }
-          throw error;
+          await startSignedInSession(result as SignInSession);
+          return null;
+        } catch (error: any) {
+          return await failSignIn(error);
+        }
+      },
+      async completeTwoStepSignIn(ticket: string, code: string) {
+        setLoading(true);
+        setAuthStatus('INITIALIZING');
+        AuthInitializationRegistry.reset('INITIALIZING');
+        setAuthError(null);
+        try {
+          let session: SignInSession;
+          try {
+            session = (await apiService.verifySignInCode(ticket, code)).data;
+          } catch (codeError: any) {
+            return refuseSignIn(codeError?.response?.data?.detail || 'That code is not right.');
+          }
+          await startSignedInSession(session);
+        } catch (error: any) {
+          await failSignIn(error);
         }
       },
       async signOut() {

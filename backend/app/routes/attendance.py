@@ -16,7 +16,7 @@ from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.platypus import SimpleDocTemplate, Spacer, Table, TableStyle
 
-from app.middleware.auth import get_authenticated_actor_context, get_authenticated_user, user_has_permission
+from app.middleware.auth import get_authenticated_actor_context, get_authenticated_user, require_permissions, user_has_permission
 from app.middleware.tenant_context import TenantContext, get_tenant_context
 from app.models import User, UserRole
 from app.schemas import (
@@ -632,6 +632,7 @@ async def collect_student_report_records(
 @router.get("/overview", response_model=AttendanceOverviewResponse)
 def get_overview(
     tenant: TenantContext = Depends(get_tenant_context),
+    _allowed: User = Depends(require_permissions("attendance.overview")),
 ):
     school_id = tenant.school_id
     return AttendanceOverviewResponse(**get_supabase_attendance_overview(school_id))
@@ -643,6 +644,7 @@ def list_students(
     skip: int = Query(default=0, ge=0),
     limit: int = Query(default=100, ge=1, le=500),
     search: Optional[str] = Query(default=None),
+    _allowed: User = Depends(require_permissions("attendance.student")),
 ):
     school_id = tenant.school_id
     return list_supabase_attendance_students(
@@ -673,6 +675,7 @@ def list_staff(
     limit: int = Query(default=100, ge=1, le=500),
     search: Optional[str] = Query(default=None),
     actor: Dict[str, str] = Depends(get_authenticated_actor_context),
+    _allowed: User = Depends(require_permissions("attendance.staff", "attendance.leaves")),
 ):
     school_id = tenant.school_id
     return list_supabase_attendance_staff(
@@ -699,6 +702,7 @@ def create_staff(
 @router.get("/subjects", response_model=List[AttendanceSubjectResponse])
 def list_subjects(
     tenant: TenantContext = Depends(get_tenant_context),
+    _allowed: User = Depends(require_permissions("attendance.student")),
 ):
     school_id = tenant.school_id
     return list_supabase_attendance_subjects(school_id)
@@ -720,6 +724,7 @@ def create_subject(
 @router.get("/settings", response_model=AttendanceSettingResponse)
 def get_settings(
     tenant: TenantContext = Depends(get_tenant_context),
+    _allowed: User = Depends(require_permissions("attendance.overview", "attendance.student", "attendance.staff", "attendance.leaves", "attendance.reports")),
 ):
     school_id = tenant.school_id
     return AttendanceSettingResponse(**get_attendance_settings(school_id))
@@ -751,6 +756,7 @@ def update_attendance_settings_endpoint(
 @router.get("/holidays", response_model=List[AttendanceHolidayResponse])
 def list_holidays(
     tenant: TenantContext = Depends(get_tenant_context),
+    _allowed: User = Depends(require_permissions("attendance.overview", "attendance.student", "attendance.staff", "attendance.leaves", "attendance.reports")),
 ):
     school_id = tenant.school_id
     return get_supabase_attendance_overview(school_id).get("holidays", [])
@@ -816,6 +822,7 @@ def get_teacher_current_class(
     current_time: Optional[str] = Query(default=None),
     tenant: TenantContext = Depends(get_tenant_context),
     actor: Dict[str, str] = Depends(get_authenticated_actor_context),
+    _allowed: User = Depends(require_permissions("attendance.student")),
 ):
     school_id = tenant.school_id
     try:
@@ -839,6 +846,7 @@ def get_batch_current_class(
     target_date: Optional[date] = Query(default=None),
     current_time: Optional[str] = Query(default=None),
     tenant: TenantContext = Depends(get_tenant_context),
+    _allowed: User = Depends(require_permissions("attendance.student")),
 ):
     school_id = tenant.school_id
     return TeacherAttendanceContextResponse(
@@ -861,6 +869,7 @@ def get_batch_day_classes(
     target_date: Optional[date] = Query(default=None),
     current_time: Optional[str] = Query(default=None),
     tenant: TenantContext = Depends(get_tenant_context),
+    _allowed: User = Depends(require_permissions("attendance.student")),
 ):
     school_id = tenant.school_id
     payload = list_batch_day_classes(
@@ -882,6 +891,7 @@ def get_student_marking(
     subject_id: Optional[str] = Query(default=None),
     search: Optional[str] = Query(default=None),
     tenant: TenantContext = Depends(get_tenant_context),
+    _allowed: User = Depends(require_permissions("attendance.student")),
 ):
     school_id = tenant.school_id
     try:
@@ -949,6 +959,7 @@ async def list_student_records(
     batch_name: Optional[str] = Query(default=None),
     skip: int = Query(default=0, ge=0),
     limit: int = Query(default=100, ge=1, le=500),
+    _allowed: User = Depends(require_permissions("attendance.student")),
 ):
     school_id = tenant.school_id
     batch_filters = None
@@ -980,6 +991,7 @@ def get_student_dashboard(
     class_name: Optional[str] = Query(default=None),
     batch_name: Optional[str] = Query(default=None),
     scope: Optional[str] = Query(default=None),
+    _allowed: User = Depends(require_permissions("attendance.student")),
 ):
     school_id = tenant.school_id
     return StudentAttendanceDashboardSummaryResponse(
@@ -1000,6 +1012,7 @@ async def get_student_calendar(
     batch_name: Optional[str] = Query(default=None),
     scope: Optional[str] = Query(default=None),
     tenant: TenantContext = Depends(get_tenant_context),
+    _allowed: User = Depends(require_permissions("attendance.student")),
 ):
     school_id = tenant.school_id
     return await get_supabase_student_calendar(
@@ -1066,6 +1079,7 @@ def delete_all_student_records_endpoint(
 def get_student_dashboard_by_id(
     student_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
+    _allowed: User = Depends(require_permissions("attendance.student")),
 ):
     school_id = tenant.school_id
     raise HTTPException(
@@ -1080,6 +1094,7 @@ def get_staff_marking(
     department: str = Query(...),
     search: Optional[str] = Query(default=None),
     tenant: TenantContext = Depends(get_tenant_context),
+    _allowed: User = Depends(require_permissions("attendance.staff")),
 ):
     school_id = tenant.school_id
     return StaffAttendanceMarkingResponse(
@@ -1140,6 +1155,7 @@ def list_staff_records(
     skip: int = Query(default=0, ge=0),
     limit: int = Query(default=100, ge=1, le=500),
     actor: Dict[str, str] = Depends(get_authenticated_actor_context),
+    _allowed: User = Depends(require_permissions("attendance.staff")),
 ):
     school_id = tenant.school_id
     return list_supabase_staff_records(
@@ -1209,6 +1225,7 @@ async def get_staff_dashboard(
     date_from: Optional[date] = Query(default=None),
     date_to: Optional[date] = Query(default=None),
     actor: Dict[str, str] = Depends(get_authenticated_actor_context),
+    _allowed: User = Depends(require_permissions("attendance.staff", "attendance.overview")),
 ):
     school_id = tenant.school_id
     del actor
@@ -1235,6 +1252,7 @@ def list_leaves(
     tenant: TenantContext = Depends(get_tenant_context),
     status_filter: Optional[str] = Query(default=None, alias="status"),
     actor: Dict[str, str] = Depends(get_authenticated_actor_context),
+    _allowed: User = Depends(require_permissions("attendance.leaves", "attendance.staff", "attendance.reports")),
 ):
     school_id = tenant.school_id
     return list_supabase_attendance_leaves(
@@ -1334,6 +1352,7 @@ def delete_all_leaves(
 @router.get("/notifications", response_model=List[AttendanceNotificationResponse])
 def list_notifications_endpoint(
     tenant: TenantContext = Depends(get_tenant_context),
+    _allowed: User = Depends(require_permissions("attendance.overview", "attendance.student", "attendance.staff", "attendance.leaves", "attendance.reports")),
 ):
     school_id = tenant.school_id
     return list_notifications(school_id, limit=50)
@@ -1380,6 +1399,7 @@ async def get_report_data(
     department: Optional[str] = Query(default=None),
     date_from: Optional[date] = Query(default=None),
     date_to: Optional[date] = Query(default=None),
+    _allowed: User = Depends(require_permissions("attendance.reports")),
 ):
     school_id = tenant.school_id
     student_records = (
@@ -1428,6 +1448,7 @@ async def export_report(
     department: Optional[str] = Query(default=None),
     date_from: Optional[date] = Query(default=None),
     date_to: Optional[date] = Query(default=None),
+    _allowed: User = Depends(require_permissions("attendance.reports")),
 ):
     school_id = tenant.school_id
     student_records = (
@@ -1503,6 +1524,7 @@ def list_integrated_students(
     limit: int = Query(default=100, ge=1, le=500),
     search: Optional[str] = Query(default=None),
     batch: Optional[str] = Query(default=None),
+    _allowed: User = Depends(require_permissions("attendance.student")),
 ):
     """List students directly from Student Management"""
     school_id = tenant.school_id
@@ -1525,6 +1547,7 @@ def list_integrated_staff(
     source: Optional[str] = Query(
         default="all", alias="source"
     ),
+    _allowed: User = Depends(require_permissions("attendance.staff", "attendance.leaves")),
 ):
     """List staff directly from Teacher and Invigilator Management"""
     school_id = tenant.school_id
@@ -1541,6 +1564,7 @@ def list_integrated_staff(
 @router.get("/integrated-overview")
 def get_integrated_overview(
     tenant: TenantContext = Depends(get_tenant_context),
+    _allowed: User = Depends(require_permissions("attendance.overview")),
 ):
     """Get attendance overview using integrated Student and Teacher/Invigilator data"""
     school_id = tenant.school_id

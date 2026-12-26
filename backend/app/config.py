@@ -93,6 +93,8 @@ class Settings(BaseSettings):
     refresh_token_expiration_days: int = 14
     otp_expiration_minutes: int = 10
     login_max_attempts: int = 5
+    # Staff and admins enter a code from an authenticator app after the password (TOTP).
+    staff_two_step_required: bool = True
     login_ip_max_attempts: int = 12
     otp_send_max_attempts: int = 5
     otp_verify_max_attempts: int = 5
