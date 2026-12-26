@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import re
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any
@@ -462,49 +464,58 @@ def _load_school_row(school_id: str) -> dict[str, Any]:
     return dict(rows[0])
 
 
-def _fetch_all(table_name: str, *, select_cols: str = "*", filters: dict[str, Any] | None = None) -> list[dict[str, Any]]:
-    """Paginate through Supabase results using .range() to bypass the 1000-row default cap."""
-    PAGE_SIZE = 1000
-    all_rows: list[dict[str, Any]] = []
-    offset = 0
-    while True:
-        query = _public_table(table_name).select(select_cols)
-        if filters:
-            for col, val in (filters or {}).items():
-                if isinstance(val, list):
-                    query = query.in_(col, val)
-                else:
-                    query = query.eq(col, val)
-        page = query.range(offset, offset + PAGE_SIZE - 1).execute().data or []
-        all_rows.extend(page)
-        if len(page) < PAGE_SIZE:
-            break
-        offset += PAGE_SIZE
-    return all_rows
+def _count_rows(table_name: str, school_id: str, *, teaching_only: bool = False) -> int:
+    """Number of active rows of a school (the database counts; no rows are downloaded)."""
+    query = _public_table(table_name).select("id", count="exact").eq("school_id", school_id).eq("is_active", True)
+    if teaching_only:
+        query = query.ilike("staff_type", "teaching")
+    return int(query.limit(1).execute().count or 0)
 
 
 def _resolve_counts(school_ids: list[str]) -> dict[str, dict[str, int]]:
-    counters: dict[str, dict[str, int]] = {school_id: {"students": 0, "teachers": 0, "staff": 0} for school_id in school_ids}
-    student_rows = _fetch_all("students", select_cols="school_id", filters={"school_id": school_ids, "is_active": True})
-    for row in student_rows:
-        school_id = _normalize(row.get("school_id"))
-        if school_id in counters:
-            counters[school_id]["students"] += 1
+    """Active students, teachers (staff_type "teaching") and other staff per school.
+    Same numbers as before, counted by the database in parallel instead of reading every row."""
+    jobs = [(school_id, kind) for school_id in school_ids for kind in ("students", "staff_total", "teachers")]
 
-    staff_rows = _fetch_all("staff_members", select_cols="school_id,staff_type", filters={"school_id": school_ids, "is_active": True})
-    for row in staff_rows:
-        school_id = _normalize(row.get("school_id"))
-        if school_id not in counters:
-            continue
-        staff_type = _normalize(row.get("staff_type")).lower()
-        if staff_type == "teaching":
-            counters[school_id]["teachers"] += 1
-        else:
-            counters[school_id]["staff"] += 1
+    def run(job: tuple[str, str]) -> int:
+        school_id, kind = job
+        if kind == "students":
+            return _count_rows("students", school_id)
+        return _count_rows("staff_members", school_id, teaching_only=kind == "teachers")
+
+    with ThreadPoolExecutor(max_workers=min(8, max(1, len(jobs)))) as pool:
+        results = dict(zip(jobs, pool.map(run, jobs)))
+    counters: dict[str, dict[str, int]] = {}
+    for school_id in school_ids:
+        teachers = results[(school_id, "teachers")]
+        counters[school_id] = {
+            "students": results[(school_id, "students")],
+            "teachers": teachers,
+            "staff": max(results[(school_id, "staff_total")] - teachers, 0),
+        }
     return counters
 
 
+# The school list is read on most screens of a platform admin; keep it for a short while.
+_SCHOOL_LIST_CACHE: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}
+_SCHOOL_LIST_TTL_SECONDS = 30.0
+
+
+def _forget_school_list() -> None:
+    _SCHOOL_LIST_CACHE.clear()
+
+
 def list_schools(*, status: str | None = None, q: str | None = None) -> dict[str, Any]:
+    key = (_normalize(status), _normalize(q).casefold())
+    cached = _SCHOOL_LIST_CACHE.get(key)
+    if cached and time.monotonic() - cached[0] < _SCHOOL_LIST_TTL_SECONDS:
+        return cached[1]
+    result = _list_schools_uncached(status=status, q=q)
+    _SCHOOL_LIST_CACHE[key] = (time.monotonic(), result)
+    return result
+
+
+def _list_schools_uncached(*, status: str | None = None, q: str | None = None) -> dict[str, Any]:
     rows = [dict(row) for row in list(_public_table("schools").select("*").order("created_at", desc=False).execute().data or [])]
     normalized_q = _normalize(q).casefold()
     if normalized_q:
@@ -528,6 +539,7 @@ def list_schools(*, status: str | None = None, q: str | None = None) -> dict[str
 
 
 def create_school(payload: dict[str, Any], *, actor_profile_id: str | None) -> dict[str, Any]:
+    _forget_school_list()
     resolved_school_code = _resolve_school_code(payload)
     resolved_slug = _unique_slug(payload.get("slug") or resolved_school_code or payload.get("name") or "school")
     metadata = _merge_school_metadata(
@@ -570,6 +582,7 @@ def create_school(payload: dict[str, Any], *, actor_profile_id: str | None) -> d
 
 
 def update_school(school_id: str, payload: dict[str, Any], *, actor_profile_id: str | None) -> dict[str, Any]:
+    _forget_school_list()
     existing = _load_school_row(school_id)
     existing_metadata = existing.get("metadata") if isinstance(existing.get("metadata"), dict) else {}
     update_payload = {key: value for key, value in payload.items() if key in {"school_code", "slug", "name", "legal_name", "timezone", "contact_email", "contact_phone"} and value is not None}
@@ -596,6 +609,7 @@ def update_school(school_id: str, payload: dict[str, Any], *, actor_profile_id: 
 
 
 def set_school_status(school_id: str, status: str, *, actor_profile_id: str | None, reason: str | None = None) -> dict[str, Any]:
+    _forget_school_list()
     existing = _load_school_row(school_id)
     metadata = existing.get("metadata") if isinstance(existing.get("metadata"), dict) else {}
     metadata["platform_status"] = status

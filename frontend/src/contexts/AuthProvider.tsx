@@ -1343,7 +1343,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // refresh (session restore from storage). We only want to clear the
       // school context on a genuine fresh login, not on session restore.
       // If initializedRef is already true, this is a session restore — skip clearing.
-      if (event === 'SIGNED_IN' && !initializedRef.current) {
+      // A genuine fresh login happens after start-up, with nobody signed in yet. (This check was
+      // inverted: it cleared the chosen school on every refresh and every new tab.)
+      if (event === 'SIGNED_IN' && initializedRef.current && !storeUserRef.current) {
         usePlatformAdminSchoolStore.getState().clearActiveSchool();
       }
 
