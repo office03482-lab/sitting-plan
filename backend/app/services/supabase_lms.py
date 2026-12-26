@@ -1370,7 +1370,7 @@ def _recommended_test_titles(school_id: str, student: dict[str, Any]) -> list[st
         return []
 
 
-def _build_ai_insights(school_id: str, student: dict[str, Any], enrolled_courses: list[dict[str, Any]], progress_items: list[dict[str, Any]]) -> dict[str, Any]:
+def _build_insights(school_id: str, student: dict[str, Any], enrolled_courses: list[dict[str, Any]], progress_items: list[dict[str, Any]]) -> dict[str, Any]:
     weak_chapters: list[str] = []
     revision_suggestions: list[str] = []
     try:
@@ -1685,7 +1685,7 @@ def get_progress_dashboard(
 ) -> dict[str, Any]:
     target_students = [student] if student is not None else list(parent_students or [])
     if not target_students:
-        return {"progress_items": [], "enrolled_courses": [], "ai_insights": {"weak_chapters": [], "recommended_lessons": [], "recommended_tests": [], "revision_suggestions": []}}
+        return {"progress_items": [], "enrolled_courses": [], "insights": {"weak_chapters": [], "recommended_lessons": [], "recommended_tests": [], "revision_suggestions": []}}
     student_ids = [_normalize(item.get("id")) for item in target_students]
     progress_rows = list(
         _table("student_progress")
@@ -1701,20 +1701,20 @@ def get_progress_dashboard(
     progress_items = [_serialize_progress(dict(row)) for row in progress_rows]
     if student is not None:
         enrolled_courses = [get_course(school_id, item.get("id"), student=student) for item in list_courses(school_id, student=student)]
-        ai_insights = _build_ai_insights(school_id, student, enrolled_courses, progress_items)
+        insights = _build_insights(school_id, student, enrolled_courses, progress_items)
     else:
         enrolled_courses = []
         for linked_student in target_students:
             for item in list_courses(school_id, student=linked_student):
                 if not any(existing.get("id") == item.get("id") for existing in enrolled_courses):
                     enrolled_courses.append(get_course(school_id, item.get("id"), student=linked_student))
-        ai_insights = {
+        insights = {
             "weak_chapters": [],
             "recommended_lessons": [str(course.get("title") or "").strip() for course in enrolled_courses[:3]],
             "recommended_tests": [],
             "revision_suggestions": ["Track your child’s incomplete lessons and upcoming assignments from My Learning"],
         }
-    return {"progress_items": progress_items, "enrolled_courses": enrolled_courses, "ai_insights": ai_insights}
+    return {"progress_items": progress_items, "enrolled_courses": enrolled_courses, "insights": insights}
 
 
 def get_student_success_dashboard(
@@ -1730,7 +1730,7 @@ def get_student_success_dashboard(
             "viewer_mode": "student",
             "progress_items": [],
             "enrolled_courses": [],
-            "ai_insights": {"weak_chapters": [], "recommended_lessons": [], "recommended_tests": [], "revision_suggestions": []},
+            "insights": {"weak_chapters": [], "recommended_lessons": [], "recommended_tests": [], "revision_suggestions": []},
             "student_dashboard": None,
             "child_dashboards": [],
         }
@@ -1749,7 +1749,7 @@ def get_student_success_dashboard(
     progress_items = [_serialize_progress(dict(row)) for row in progress_rows]
     if student is not None:
         enrolled_courses = [get_course(school_id, item.get("id"), student=student) for item in list_courses(school_id, student=student)]
-        ai_insights = _build_ai_insights(school_id, student, enrolled_courses, progress_items)
+        insights = _build_insights(school_id, student, enrolled_courses, progress_items)
         student_dashboard = _build_student_success_dashboard(school_id, student, progress_items, enrolled_courses)
         viewer_mode = viewer_mode_override or "student"
         child_dashboards: list[dict[str, Any]] = []
@@ -1767,7 +1767,7 @@ def get_student_success_dashboard(
             child_dashboards.append(_to_parent_child_overview(child_dashboard))
             if len(target_students) == 1:
                 student_dashboard = child_dashboard
-        ai_insights = {
+        insights = {
             "weak_chapters": [],
             "recommended_lessons": [str(course.get("title") or "").strip() for course in enrolled_courses[:3]],
             "recommended_tests": [],
@@ -1778,7 +1778,7 @@ def get_student_success_dashboard(
         "viewer_mode": viewer_mode,
         "progress_items": progress_items,
         "enrolled_courses": enrolled_courses,
-        "ai_insights": ai_insights,
+        "insights": insights,
         "student_dashboard": student_dashboard,
         "child_dashboards": child_dashboards,
     }

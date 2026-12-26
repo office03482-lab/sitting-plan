@@ -2355,7 +2355,7 @@ export interface LmsProgressItem {
   updated_at?: string | null;
 }
 
-export interface LmsAiInsights {
+export interface LmsInsights {
   weak_chapters: string[];
   recommended_lessons: string[];
   recommended_tests: string[];
@@ -2446,7 +2446,7 @@ export interface LmsProgressDashboard {
   viewer_mode: string;
   progress_items: LmsProgressItem[];
   enrolled_courses: LmsCourse[];
-  ai_insights: LmsAiInsights;
+  insights: LmsInsights;
   student_dashboard?: LmsStudentSuccessDashboard | null;
   child_dashboards: LmsParentChildOverview[];
 }

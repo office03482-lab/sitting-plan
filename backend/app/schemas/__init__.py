@@ -2858,7 +2858,7 @@ class LmsProgressResponse(BaseModel):
     updated_at: Optional[datetime] = None
 
 
-class LmsAiInsightsResponse(BaseModel):
+class LmsInsightsResponse(BaseModel):
     weak_chapters: List[str] = Field(default_factory=list)
     recommended_lessons: List[str] = Field(default_factory=list)
     recommended_tests: List[str] = Field(default_factory=list)
@@ -2956,7 +2956,7 @@ class LmsProgressDashboardResponse(BaseModel):
     viewer_mode: str = "student"
     progress_items: List[LmsProgressResponse] = Field(default_factory=list)
     enrolled_courses: List[LmsCourseResponse] = Field(default_factory=list)
-    ai_insights: LmsAiInsightsResponse = Field(default_factory=LmsAiInsightsResponse)
+    insights: LmsInsightsResponse = Field(default_factory=LmsInsightsResponse)
     student_dashboard: Optional[LmsStudentSuccessDashboardResponse] = None
     child_dashboards: List[LmsParentChildOverviewResponse] = Field(default_factory=list)
 

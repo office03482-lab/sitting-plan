@@ -48,9 +48,6 @@ export const QUESTION_SOURCES = [
   { id: 'dc_pandey', label: 'DC Pandey' },
   { id: 'ms_chauhan', label: 'MS Chauhan' },
   { id: 'previous_year', label: 'Previous Year Paper' },
-  { id: 'ai_generated', label: 'AI Generated' },
-  { id: 'imported_pdf', label: 'Imported PDF' },
-  { id: 'ocr', label: 'OCR Scanned' },
 ] as const;
 
 export const QUESTION_TAGS = [

@@ -440,7 +440,7 @@ export default function MyLearning() {
           <div className={cardClass}>
             <h2 className="text-lg font-semibold text-slate-900">Today's Tasks</h2>
             <div className="mt-4 space-y-3">
-              {(studentDashboard.today_tasks.length ? studentDashboard.today_tasks : dashboard?.ai_insights.revision_suggestions || []).map((task) => (
+              {(studentDashboard.today_tasks.length ? studentDashboard.today_tasks : dashboard?.insights.revision_suggestions || []).map((task) => (
                 <div key={task} className="rounded-2xl bg-slate-50 p-4 text-sm text-slate-700">
                   {task}
                 </div>

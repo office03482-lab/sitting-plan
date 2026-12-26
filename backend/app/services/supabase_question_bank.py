@@ -22,7 +22,7 @@ def _normalize_search_fragment(value: Any) -> str:
     if not text:
         return ""
     # PostgREST `or(...)` filters break on reserved punctuation and wildcard-heavy
-    # AI/OCR output. Keep duplicate-search deterministic by reducing the search
+    # pasted text. Keep duplicate-search deterministic by reducing the search
     # term to a safe alphanumeric fragment.
     text = re.sub(r"[^0-9A-Za-z\s-]+", " ", text)
     text = re.sub(r"\s+", " ", text).strip()

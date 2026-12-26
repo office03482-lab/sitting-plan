@@ -496,7 +496,7 @@ class SchoolSubscriptionService:
                 continue
             item = grouped.setdefault(plan_tier, {"plan_tier": plan_tier, "limits": {}})
             resource_key = _normalize(row.get("resource_key"))
-            if resource_key and not resource_key.startswith("ai_"):  # AI credits are no longer offered
+            if resource_key and not resource_key.startswith("ai_"):  # retired credit rules are not offered
                 value = _to_decimal(row.get("max_count"))
                 item["limits"][resource_key] = str(value) if value != int(value) else int(value)
         return [grouped[key] for key in sorted(grouped.keys())]
