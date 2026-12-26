@@ -54,7 +54,6 @@ class SchoolPlanModel:
     teacher_limit: int = 10
     parent_limit: int = 50
     storage_limit_gb: Decimal = Decimal("5")
-    ai_credit_limit: int = 500
     test_limit: int = 20
     lms_limit: int = 10
     effective_from: date | None = None
@@ -94,7 +93,6 @@ class UsageSnapshotModel:
     teachers_used: int = 0
     parents_used: int = 0
     storage_used: Decimal = Decimal("0")
-    ai_credits_used: int = 0
     tests_used: int = 0
     lms_usage: int = 0
     created_by: str | None = None

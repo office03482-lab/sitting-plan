@@ -49,7 +49,6 @@ class SchoolPlanBase(BaseModel):
     teacher_limit: int = 10
     parent_limit: int = 50
     storage_limit_gb: Decimal = Decimal("5")
-    ai_credit_limit: int = 500
     test_limit: int = 20
     lms_limit: int = 10
     effective_from: date | None = None
@@ -69,7 +68,6 @@ class SchoolPlanUpdate(BaseModel):
     teacher_limit: int | None = None
     parent_limit: int | None = None
     storage_limit_gb: Decimal | None = None
-    ai_credit_limit: int | None = None
     test_limit: int | None = None
     lms_limit: int | None = None
     effective_from: date | None = None
@@ -131,7 +129,6 @@ class UsageSnapshotBase(BaseModel):
     teachers_used: int = 0
     parents_used: int = 0
     storage_used: Decimal = Decimal("0")
-    ai_credits_used: int = 0
     tests_used: int = 0
     lms_usage: int = 0
 
@@ -145,7 +142,6 @@ class UsageSnapshotUpdate(BaseModel):
     teachers_used: int | None = None
     parents_used: int | None = None
     storage_used: Decimal | None = None
-    ai_credits_used: int | None = None
     tests_used: int | None = None
     lms_usage: int | None = None
     updated_by: str | None = None

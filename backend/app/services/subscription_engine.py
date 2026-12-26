@@ -36,7 +36,6 @@ PLAN_LIMIT_FIELDS = {
     "teachers_used": "teacher_limit",
     "parents_used": "parent_limit",
     "storage_used": "storage_limit_gb",
-    "ai_credits_used": "ai_credit_limit",
     "tests_used": "test_limit",
     "lms_usage": "lms_limit",
 }
@@ -470,7 +469,6 @@ class SchoolSubscriptionService:
             "teacher_limit": _safe_int(rules.get("teachers_used"), 10),
             "parent_limit": _safe_int(rules.get("parents_used"), 50),
             "storage_limit_gb": rules.get("storage_used", Decimal("5")),
-            "ai_credit_limit": _safe_int(rules.get("ai_credits_used"), 500),
             "test_limit": _safe_int(rules.get("tests_used"), 20),
             "lms_limit": _safe_int(rules.get("lms_usage"), 10),
         }
@@ -498,7 +496,7 @@ class SchoolSubscriptionService:
                 continue
             item = grouped.setdefault(plan_tier, {"plan_tier": plan_tier, "limits": {}})
             resource_key = _normalize(row.get("resource_key"))
-            if resource_key:
+            if resource_key and not resource_key.startswith("ai_"):  # AI credits are no longer offered
                 value = _to_decimal(row.get("max_count"))
                 item["limits"][resource_key] = str(value) if value != int(value) else int(value)
         return [grouped[key] for key in sorted(grouped.keys())]
@@ -511,7 +509,6 @@ class SchoolSubscriptionService:
             "teachers_used": _safe_int(plan.get("teacher_limit"), 10),
             "parents_used": _safe_int(plan.get("parent_limit"), 50),
             "storage_used": _to_decimal(plan.get("storage_limit_gb") or 5),
-            "ai_credits_used": _safe_int(plan.get("ai_credit_limit"), 500),
             "tests_used": _safe_int(plan.get("test_limit"), 20),
             "lms_usage": _safe_int(plan.get("lms_limit"), 10),
         }

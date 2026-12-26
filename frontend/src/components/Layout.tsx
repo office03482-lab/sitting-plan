@@ -302,11 +302,6 @@ export default function Layout({ children }: LayoutProps) {
       icon: FileQuestion,
       children: [
         {
-          name: 'Dashboard',
-          path: '/online-tests',
-          permission: ['online_tests', 'online_tests.view', 'online_tests.manage', 'online_tests.attempt', 'online_tests.grade', 'online_tests.reports'],
-        },
-        {
           name: 'Question Bank',
           path: '/question-bank',
           permission: ['online_tests', 'online_tests.manage'],

@@ -23,7 +23,6 @@ class FakeSchoolPlanRepository:
             "teacher_limit": 10,
             "parent_limit": 50,
             "storage_limit_gb": "5",
-            "ai_credit_limit": 500,
             "test_limit": 20,
             "lms_limit": 10,
             "metadata": {},
@@ -97,7 +96,6 @@ def test_activate_plan_creates_paid_subscription_and_updates_limits(monkeypatch)
         "teachers_used": 50,
         "parents_used": 200,
         "storage_used": 25,
-        "ai_credits_used": 5000,
         "tests_used": 100,
         "lms_usage": 50,
     })

@@ -201,12 +201,10 @@ export interface PortalOverviewRecord extends PortalAccessStatus {
   teacher_limit?: number | null;
   parent_limit?: number | null;
   storage_limit_gb?: number | null;
-  ai_credit_limit?: number | null;
   students_used?: number;
   teachers_used?: number;
   parents_used?: number;
   storage_used?: number;
-  ai_credits_used?: number;
 }
 
 export interface PortalOverviewResponse {

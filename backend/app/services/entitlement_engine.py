@@ -46,8 +46,6 @@ RESOURCE_TO_USAGE_FIELD = {
     "storage": "storage_used",
     "storage_gb": "storage_used",
     "storage_used": "storage_used",
-    "ai_credits": "ai_credits_used",
-    "ai_credits_used": "ai_credits_used",
     "tests": "tests_used",
     "online_tests": "tests_used",
     "tests_used": "tests_used",
@@ -61,7 +59,6 @@ USAGE_FIELD_DEFAULTS: dict[str, Any] = {
     "teachers_used": 0,
     "parents_used": 0,
     "storage_used": Decimal("0"),
-    "ai_credits_used": 0,
     "tests_used": 0,
     "lms_usage": 0,
 }

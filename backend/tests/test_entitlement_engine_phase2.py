@@ -40,7 +40,6 @@ class FakeUsageSnapshotService:
             teachers_used=0,
             parents_used=0,
             storage_used=Decimal("0"),
-            ai_credits_used=0,
             tests_used=0,
             lms_usage=0,
         )
@@ -154,7 +153,6 @@ def test_check_entitlement_and_limits(monkeypatch):
             "teachers_used": 5,
             "parents_used": 20,
             "storage_used": Decimal("2"),
-            "ai_credits_used": 15,
             "tests_used": 3,
             "lms_usage": 2,
         },
@@ -172,7 +170,6 @@ def test_check_entitlement_and_limits(monkeypatch):
                 "teachers_used": 10,
                 "parents_used": 50,
                 "storage_used": "5",
-                "ai_credits_used": 100,
                 "tests_used": 10,
                 "lms_usage": 10,
             },
