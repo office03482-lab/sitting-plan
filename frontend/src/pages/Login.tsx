@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
-import { Navigate, useLocation } from 'react-router-dom';
+import { Navigate, useLocation, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
   ArrowRight,
@@ -44,7 +44,8 @@ const DEFAULT_BRANDING: SchoolPublicBranding = {
  *   /login        Staff    mobile number + authenticator code (first time: mobile + password, then QR)
  *                 Student  username + password given by the school
  *                 Parent   username + password given by the school
- *   /admin-login  Admin    mobile number (or email) + password + authenticator code
+ *   /a/<key>      Admin    mobile number (or email) + password + authenticator code. The key is
+ *                          ADMIN_LOGIN_KEY on the server; with a wrong key this page is just /login.
  */
 type Tab = 'staff' | 'student' | 'parent';
 
@@ -156,6 +157,9 @@ function CodeBoxes({ value, onChange, autoFocus }: { value: string; onChange: (n
 export default function Login({ admin = false }: { admin?: boolean }) {
   const { signIn, staffSignInWithCode, completeTwoStepSignIn, user, authError, getDefaultRoute } = useAuth();
   const location = useLocation();
+  const { adminKey = '' } = useParams();
+  // Hidden admin login: the page shows only after the server says the link's key is right.
+  const [adminGate, setAdminGate] = useState<'checking' | 'open' | 'closed'>(admin ? 'checking' : 'open');
   const [tab, setTab] = useState<Tab>('staff');
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
@@ -188,6 +192,18 @@ export default function Login({ admin = false }: { admin?: boolean }) {
   }, [location.search]);
 
   useEffect(() => {
+    if (!admin) return;
+    let active = true;
+    apiService
+      .checkAdminGate(adminKey)
+      .then(() => active && setAdminGate('open'))
+      .catch(() => active && setAdminGate('closed'));
+    return () => {
+      active = false;
+    };
+  }, [admin, adminKey]);
+
+  useEffect(() => {
     let active = true;
     (async () => {
       try {
@@ -204,7 +220,7 @@ export default function Login({ admin = false }: { admin?: boolean }) {
 
   useEffect(() => {
     if (typeof document !== 'undefined') {
-      document.title = admin ? 'Admin login' : branding.school_name || branding.portal_name || 'Sign in';
+      document.title = admin ? 'Sign in' : branding.school_name || branding.portal_name || 'Sign in';
     }
     const faviconUrl = branding.favicon_url;
     if (!faviconUrl || typeof document === 'undefined') return;
@@ -218,6 +234,8 @@ export default function Login({ admin = false }: { admin?: boolean }) {
   }, [admin, branding.favicon_url, branding.portal_name, branding.school_name]);
 
   if (user) return <Navigate to={getDefaultRoute(user)} replace />;
+  if (admin && adminGate === 'closed') return <Navigate to="/login" replace />;
+  if (admin && adminGate === 'checking') return null;
 
   const resetMessages = () => {
     setError(null);
@@ -254,7 +272,7 @@ export default function Login({ admin = false }: { admin?: boolean }) {
     setLoading(true);
     resetMessages();
     try {
-      const next = await signIn(name, password, { portalIntent, schoolHint });
+      const next = await signIn(name, password, { portalIntent, schoolHint, adminKey: admin ? adminKey : undefined });
       if (next) {
         setChallenge(next);
         setCode('');
@@ -390,7 +408,7 @@ export default function Login({ admin = false }: { admin?: boolean }) {
             <img src={branding.logo_url || bhavyaAxisLogo} alt="" className="lp-brand__logo" />
             <div>
               <p className="lp-brand__name">{branding.school_name || branding.portal_name}</p>
-              {admin ? <p className="lp-brand__tagline">Administrators only</p> : branding.tagline ? <p className="lp-brand__tagline">{branding.tagline}</p> : null}
+              {branding.tagline ? <p className="lp-brand__tagline">{branding.tagline}</p> : null}
             </div>
           </header>
 
@@ -528,7 +546,7 @@ export default function Login({ admin = false }: { admin?: boolean }) {
                         staffCodeMode
                           ? 'Lost your phone? Ask your school admin to reset your authenticator, then use “First time or new phone?”.'
                           : admin
-                            ? 'Lost your password or phone? Ask another platform admin to reset it.'
+                            ? 'Lost your password or phone? Another platform admin can reset it.'
                             : 'Ask your school admin to reset your password. They will give you a new one.',
                       )
                     }

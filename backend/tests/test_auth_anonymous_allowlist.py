@@ -36,6 +36,7 @@ def test_anonymous_allowlist_inventory_is_explicit():
         "/api/ai/health",
         "/api/account-security/sign-in/verify-code",
         "/api/account-security/sign-in/staff-code",
+        "/api/account-security/admin-gate",
     }
     assert ANONYMOUS_EXACT_PATHS == expected_exact
     assert ANONYMOUS_PATH_PREFIXES == ("/static/",)

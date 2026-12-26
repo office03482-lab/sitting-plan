@@ -761,13 +761,19 @@ class ApiService {
     return this.api.post<{ ok: boolean; removed: number }>(`/account-security/two-step/reset/${profileId}`);
   }
 
-  async signInOnServer(identifier: string, password: string, portalIntent?: string, schoolHint?: string) {
+  async signInOnServer(identifier: string, password: string, portalIntent?: string, schoolHint?: string, adminKey?: string) {
     return this.api.post<SignInResult>('/account-security/sign-in', {
       identifier,
       password,
       portal_intent: portalIntent,
       school_hint: schoolHint,
+      admin_key: adminKey,
     });
+  }
+
+  /** Whether the hidden admin login link's key is right (a wrong key answers 404). */
+  async checkAdminGate(key: string) {
+    return this.api.post<{ ok: boolean }>('/account-security/admin-gate', { key });
   }
 
   async setSchoolStatus(schoolId: string, status: 'active' | 'suspended' | 'archived', reason?: string) {

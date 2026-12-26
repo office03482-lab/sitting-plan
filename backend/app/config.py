@@ -95,6 +95,9 @@ class Settings(BaseSettings):
     login_max_attempts: int = 5
     # Staff and admins enter a code from an authenticator app after the password (TOTP).
     staff_two_step_required: bool = True
+    # The admin login lives at /a/<ADMIN_LOGIN_KEY> and the server refuses admin sign-in without it.
+    # Keep it long and random (e.g. 32+ characters); empty = no hidden link (admin login open at /a/).
+    admin_login_key: str = ""
     login_ip_max_attempts: int = 12
     otp_send_max_attempts: int = 5
     otp_verify_max_attempts: int = 5

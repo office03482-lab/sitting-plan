@@ -51,7 +51,7 @@ type AuthContextValue = {
   session: Session | null;
   authError: string | null;
   /** Resolves to null when signed in, or to the code step for staff and admins (two-step sign-in). */
-  signIn: (identifier: string, password: string, options?: { forceTakeover?: boolean; portalIntent?: PortalIntent; schoolHint?: string }) => Promise<TwoStepChallenge | null>;
+  signIn: (identifier: string, password: string, options?: { forceTakeover?: boolean; portalIntent?: PortalIntent; schoolHint?: string; adminKey?: string }) => Promise<TwoStepChallenge | null>;
   completeTwoStepSignIn: (ticket: string, code: string) => Promise<void>;
   /** Staff with the authenticator set up: mobile number and the app's code (not admins). */
   staffSignInWithCode: (mobile: string, code: string, options?: { schoolHint?: string }) => Promise<void>;
@@ -1454,7 +1454,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       user: storeUser,
       session,
       authError,
-      async signIn(identifier: string, password: string, _options?: { forceTakeover?: boolean; portalIntent?: PortalIntent; schoolHint?: string }): Promise<TwoStepChallenge | null> {
+      async signIn(identifier: string, password: string, _options?: { forceTakeover?: boolean; portalIntent?: PortalIntent; schoolHint?: string; adminKey?: string }): Promise<TwoStepChallenge | null> {
         portalIntentRef.current = _options?.portalIntent || 'school_erp';
         if (typeof window !== 'undefined') {
           window.localStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY);
@@ -1473,7 +1473,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           // hands back Supabase's own session; the rest of the start-up is unchanged.
           let result: SignInResult;
           try {
-            result = (await apiService.signInOnServer(trimmedIdentifier, password, portalIntentRef.current, _options?.schoolHint)).data;
+            result = (await apiService.signInOnServer(trimmedIdentifier, password, portalIntentRef.current, _options?.schoolHint, _options?.adminKey)).data;
           } catch (signInError: any) {
             return refuseSignIn(signInError?.response?.data?.detail || 'Invalid login credentials');
           }

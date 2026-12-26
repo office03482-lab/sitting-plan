@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hmac
 import logging
 import time
 from typing import Any
@@ -88,6 +89,28 @@ class SignInRequest(BaseModel):
     password: str = Field(min_length=1, max_length=200)
     portal_intent: str | None = Field(default=None, max_length=40)
     school_hint: str | None = Field(default=None, max_length=200)
+    admin_key: str | None = Field(default=None, max_length=200)
+
+
+def admin_key_is_right(value: str | None) -> bool:
+    """The hidden admin login's key (ADMIN_LOGIN_KEY). Compared in constant time."""
+    expected = (settings.admin_login_key or "").strip()
+    return hmac.compare_digest((value or "").strip().encode("utf-8"), expected.encode("utf-8"))
+
+
+class AdminGateRequest(BaseModel):
+    key: str = Field(default="", max_length=200)
+
+
+@router.post("/admin-gate")
+def api_admin_gate(payload: AdminGateRequest, request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Whether a hidden admin login link is real. A wrong key looks like any missing page."""
+    assert_not_rate_limited(db, action="admin_gate", email=None, request=request)
+    if admin_key_is_right(payload.key):
+        return {"ok": True}
+    register_failure(db, action="admin_gate", email=None, request=request, email_max_attempts=settings.login_max_attempts, ip_max_attempts=settings.login_ip_max_attempts)
+    db.commit()
+    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not Found")
 
 
 class SignInCodeRequest(BaseModel):
@@ -164,8 +187,9 @@ def app_portal_for_role(role: str | None) -> str:
 
 def _wrong_portal(expected: str | None) -> HTTPException:
     if expected == "platform_admin":
-        hint = "Admins sign in at the admin login page."
-    elif expected in PORTAL_NAMES:
+        # Never point anyone to the hidden admin login: same answer as a wrong password.
+        return HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=WRONG_SIGN_IN)
+    if expected in PORTAL_NAMES:
         hint = f"Use the {PORTAL_NAMES[expected]} login."
     else:
         hint = "This account has no active school access. Ask your school admin."
@@ -182,6 +206,10 @@ def api_sign_in(payload: SignInRequest, request: Request, db: Session = Depends(
     """
     identifier = payload.identifier.strip().lower()
     assert_not_rate_limited(db, action="sign_in", email=identifier, request=request)
+    if payload.portal_intent == "platform_admin" and not admin_key_is_right(payload.admin_key):
+        register_failure(db, action="sign_in", email=identifier, request=request, email_max_attempts=settings.login_max_attempts, ip_max_attempts=settings.login_ip_max_attempts)
+        db.commit()
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=WRONG_SIGN_IN)
     school_id = None
     if "@" not in identifier and payload.portal_intent not in ("platform_admin", "student_portal", "parent_portal"):
         school_id = resolve_public_school_id(school_hint=payload.school_hint, hostname=request.headers.get("x-forwarded-host") or request.headers.get("host")) or None
