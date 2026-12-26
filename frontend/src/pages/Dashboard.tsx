@@ -4,14 +4,12 @@ import { useNavigate } from 'react-router-dom';
 import {
   ArrowRight,
   Bell,
-  Briefcase,
   Building,
   Calendar,
   ClipboardCheck,
   FileText,
   GraduationCap,
   Landmark,
-  LogOut,
   Package,
   Settings,
   ShieldCheck,
@@ -113,55 +111,6 @@ function clampPercent(value: number) {
   return Math.max(0, Math.min(100, value));
 }
 
-function MetricTile({
-  title,
-  primaryLabel,
-  primaryValue,
-  secondaryLabel,
-  secondaryValue,
-  tone,
-  Icon,
-  loading = false,
-}: {
-  title: string;
-  primaryLabel: string;
-  primaryValue: string | number;
-  secondaryLabel: string;
-  secondaryValue: string | number;
-  tone: Tone;
-  Icon: typeof Users;
-  loading?: boolean;
-}) {
-  const colors = toneMap[tone];
-
-  return (
-    <div className={`grid overflow-hidden rounded-[1.2rem] bg-gradient-to-r ${colors.surface} text-white shadow-[0_18px_45px_-24px_rgba(15,23,42,0.75)] md:grid-cols-[1.05fr_0.95fr]`}>
-      <div className="flex min-h-[88px] flex-col justify-between p-3">
-        <div className="flex items-center justify-between">
-          <p className="text-base font-semibold">{title}</p>
-          <div className="rounded-xl bg-white/18 p-2">
-            <Icon className="h-4 w-4" />
-          </div>
-        </div>
-        <div className="flex items-center gap-2 text-xs text-white/90">
-          <div className="h-2 w-2 rounded-full bg-white/80" />
-          <span>Live snapshot</span>
-        </div>
-      </div>
-      <div className="flex flex-col justify-center gap-2 bg-slate-950/10 p-3 backdrop-blur-sm">
-        <div>
-          <p className="text-[10px] uppercase tracking-[0.18em] text-white/70">{primaryLabel}</p>
-          {loading ? <div className="mt-1 h-6 w-24 animate-pulse rounded bg-white/25" /> : <p className="mt-0.5 text-xl font-bold">{primaryValue}</p>}
-        </div>
-        <div>
-          <p className="text-[10px] uppercase tracking-[0.18em] text-white/70">{secondaryLabel}</p>
-          {loading ? <div className="mt-1 h-5 w-20 animate-pulse rounded bg-white/20" /> : <p className="mt-0.5 text-base font-semibold">{secondaryValue}</p>}
-        </div>
-      </div>
-    </div>
-  );
-}
-
 function SectionCard({
   title,
   action,
@@ -174,9 +123,9 @@ function SectionCard({
   className?: string;
 }) {
   return (
-    <section className={`rounded-[1.2rem] border border-slate-200/80 bg-white p-3.5 shadow-[0_20px_45px_-30px_rgba(15,23,42,0.5)] md:p-4 ${className}`}>
+    <section className={`rounded-2xl border border-slate-200/80 bg-white p-4 shadow-[0_12px_30px_-24px_rgba(15,23,42,0.45)] md:p-5 ${className}`}>
       <div className="mb-3 flex items-center justify-between gap-4">
-        <h3 className="text-lg font-bold text-slate-900">{title}</h3>
+        <h3 className="text-base font-bold text-slate-900">{title}</h3>
         {action ? (
           <button className="rounded-full border border-amber-300 bg-amber-50 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-amber-700 transition hover:bg-amber-100">
             {action}
@@ -192,7 +141,7 @@ export default function Dashboard() {
   const navigate = useNavigate();
   const user = useAuthStore((state) => state.user);
   const hasPermission = useAuthStore((state) => state.hasPermission);
-  const { signOut, authReady, sessionReady, schoolContextReady, initialized: authInitialized, loading: authLoading, session } = useAuth();
+  const { authReady, sessionReady, schoolContextReady, initialized: authInitialized, loading: authLoading, session } = useAuth();
   const isAdmin = user?.role === 'admin';
 
   const canViewAdminOffice = isAdmin || hasPermission('admin_office');
@@ -699,19 +648,12 @@ export default function Dashboard() {
 
   const todaysCollection = eduPaySummary.todayCollection;
   const pendingFees = eduPaySummary.pendingAmount;
-  const feeDueProgress = clampPercent(
-    incomeAmount > 0 ? (pendingFees / incomeAmount) * 100 : 0
-  );
   const feeSnapshotBars = [
     { label: 'Students', value: Number(eduPayDashboardData?.total_students || 0), color: 'bg-red-500' },
     { label: 'Structures', value: Number(eduPayDashboardData?.active_fee_structures || 0), color: 'bg-teal-500' },
     { label: 'Upcoming', value: Number(eduPayDashboardData?.upcoming_dues || 0), color: 'bg-amber-500' },
     { label: 'Reminders', value: Number(eduPayDashboardData?.reminders_queued || 0), color: 'bg-violet-600' },
   ];
-  const feeSnapshotMaxValue = Math.max(
-    ...feeSnapshotBars.map((item) => item.value),
-    1,
-  );
   const trendValues = Array.isArray(eduPayDashboardData?.collection_trend) ? eduPayDashboardData.collection_trend : [];
   const trendMax = Math.max(...trendValues.map((item: any) => Number(item?.amount || 0)), 1);
   const rawGreetingName =
@@ -788,396 +730,277 @@ export default function Dashboard() {
     );
   }
 
-  return (
-    <div className="min-h-screen bg-[#edf3fb] text-slate-900">
-      <main className="mx-auto max-w-[1480px] p-3 md:p-4 lg:p-5">
-        <section className="rounded-[1.25rem] border border-white/70 bg-white/95 p-3 shadow-[0_24px_60px_-35px_rgba(15,23,42,0.45)] backdrop-blur">
-          <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
-            <div>
-              <div className="mb-2 flex flex-wrap items-center gap-2">
-                <div className="rounded-full bg-slate-100 px-3 py-1.5 text-[11px] font-semibold text-slate-700">
-                  {user?.full_name || 'User'}
-                </div>
-                <div className="rounded-full bg-sky-100 px-3 py-1.5 text-[10px] font-bold uppercase tracking-[0.14em] text-sky-700">
-                  {user?.role || 'viewer'}
-                </div>
-                <button
-                  onClick={async () => {
-                    await signOut();
-                    navigate('/login');
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-rose-200 bg-rose-50 px-3 py-1.5 text-[11px] font-semibold text-rose-700 transition hover:bg-rose-100"
-                >
-                  <LogOut className="h-3.5 w-3.5" />
-                  <span>Logout</span>
-                </button>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="rounded-xl bg-[#0f3554] px-2.5 py-1.5 text-[10px] font-bold uppercase tracking-[0.24em] text-white">
-                  DG
-                </div>
-                <p className="text-xs font-medium uppercase tracking-[0.22em] text-slate-500">Institute Dashboard</p>
-              </div>
-              <h1 className="mt-2 text-2xl font-bold text-slate-900 md:text-3xl">Hi {greetingName}, welcome back</h1>
-              <p className="mt-1 text-xs text-slate-500 md:text-sm">
-                Centralized dashboard for exam operations, institute summary, fee tracking, and daily activity.
-              </p>
-            </div>
+  // The academic year runs April to March: worked out from today's date (was a fixed text).
+  const today = new Date();
+  const academicStartYear = today.getMonth() >= 3 ? today.getFullYear() : today.getFullYear() - 1;
+  const academicYearLabel = `Apr ${academicStartYear} - Mar ${academicStartYear + 1}`;
+  const recentUpdates = Array.from(new Set(stats.recentActivity.map((item) => String(item || '').trim()).filter(Boolean)));
+  const quickActions = [...adminOfficeActions, ...utilityActions];
+  const hasTrend = trendValues.some((item: any) => Number(item?.amount || 0) > 0);
+  const studentPct = (value: number) => (stats.totalStudents ? clampPercent((value / stats.totalStudents) * 100) : 0);
+  const staffPct = (value: number) => (stats.totalTeachers ? clampPercent((value / stats.totalTeachers) * 100) : 0);
+  const unavailable = 'Data temporarily unavailable';
 
-            <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-end">
-              <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
-                <p className="text-[10px] uppercase tracking-[0.16em] text-slate-500">Academic Year</p>
-                <p className="mt-0.5 text-sm font-semibold text-slate-900">Apr 2026 - Mar 2027</p>
+  const StatCard = ({
+    label,
+    value,
+    hint,
+    Icon,
+    tone,
+    loading,
+  }: {
+    label: string;
+    value: string | number;
+    hint?: string;
+    Icon: typeof Users;
+    tone: Tone;
+    loading?: boolean;
+  }) => (
+    <div className="flex items-center gap-3 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-[0_12px_30px_-24px_rgba(15,23,42,0.45)]">
+      <div className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${toneMap[tone].soft}`}>
+        <Icon className="h-5 w-5" />
+      </div>
+      <div className="min-w-0">
+        <p className="text-[12px] font-medium text-slate-500">{label}</p>
+        {loading ? (
+          <div className="mt-1 h-6 w-16 animate-pulse rounded bg-slate-200" />
+        ) : (
+          <p className={`truncate font-bold text-slate-900 ${typeof value === 'string' && value.length > 14 ? 'text-sm' : 'text-2xl'}`}>{value}</p>
+        )}
+        {hint ? <p className="truncate text-[11px] text-slate-400">{hint}</p> : null}
+      </div>
+    </div>
+  );
+
+  const Bar = ({ parts, track = 'bg-slate-100' }: { parts: { pct: number; cls: string }[]; track?: string }) => (
+    <div className={`flex h-2.5 overflow-hidden rounded-full ${track}`}>
+      {parts.map((part, index) => (
+        <div key={index} className={part.cls} style={{ width: `${part.pct}%` }} />
+      ))}
+    </div>
+  );
+
+  return (
+    <div className="min-h-screen bg-[#f3f6fb] text-slate-900">
+      <main className="mx-auto max-w-[1400px] space-y-4 p-4 md:p-6">
+        {/* Greeting */}
+        <section className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
+          <div>
+            <p className="text-[12px] font-semibold uppercase tracking-[0.18em] text-slate-400">Institute dashboard</p>
+            <h1 className="mt-1 text-2xl font-bold text-slate-900 md:text-[28px]">Hi {greetingName}, welcome back</h1>
+            <p className="mt-1 text-sm text-slate-500">Exam operations, students, attendance and fees at a glance.</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2">
+              <Calendar className="h-4 w-4 text-slate-400" />
+              <div>
+                <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">Academic year</p>
+                <p className="text-sm font-semibold text-slate-900">{academicYearLabel}</p>
               </div>
-              <button
-                onClick={() => navigate('/attendance-management#overview')}
-                className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
-              >
-                <Bell className="h-4 w-4" />
-                <span>Notifications</span>
-              </button>
-              <button
-                onClick={async () => {
-                  await signOut();
-                  navigate('/login');
-                }}
-                className="inline-flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-semibold text-rose-700 transition hover:bg-rose-100"
-              >
-                <LogOut className="h-4 w-4" />
-                <span>Logout</span>
-              </button>
             </div>
+            <button
+              onClick={() => navigate('/attendance-management#overview')}
+              className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
+            >
+              <Bell className="h-4 w-4" />
+              Notifications
+            </button>
           </div>
         </section>
 
         {loadError ? (
-          <section className="mt-3 rounded-[1rem] border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900">
-            {loadError}
+          <section className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-sm font-medium text-amber-900">{loadError}</section>
+        ) : null}
+
+        {/* Key numbers */}
+        <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <StatCard label="Students" value={studentsUnavailable ? unavailable : stats.totalStudents} hint="Active students" Icon={Users} tone="sky" loading={widgetLoading.metrics} />
+          <StatCard label="Staff" value={teachersUnavailable ? unavailable : stats.totalTeachers} hint="Teaching and non-teaching" Icon={GraduationCap} tone="violet" loading={widgetLoading.metrics} />
+          <StatCard
+            label="Rooms"
+            value={roomsUnavailable ? unavailable : stats.totalRooms}
+            hint={roomsUnavailable ? undefined : `Utilization ${formatPercent(stats.roomUtilization)}`}
+            Icon={Building}
+            tone="teal"
+            loading={widgetLoading.metrics}
+          />
+          <StatCard label="Today's fee collection" value={formatCompactCurrency(todaysCollection)} hint={`Pending due ${formatCompactCurrency(pendingFees)}`} Icon={Wallet} tone="amber" loading={widgetLoading.edupay} />
+        </section>
+
+        {adminOfficeMetricsUnavailable ? (
+          <section className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+            <b>Admin-office metrics are temporarily unavailable.</b> Attendance, fee and other sections remain available.
           </section>
         ) : null}
 
-        <section className="mt-3 grid gap-3 xl:grid-cols-4">
-          {adminOfficeMetricsUnavailable ? (
-            <section className="rounded-[1.2rem] border border-amber-200 bg-amber-50 p-3 shadow-[0_18px_45px_-28px_rgba(15,23,42,0.35)] xl:col-span-2">
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-amber-700">Admin Office</p>
-                  <h3 className="mt-1 text-lg font-bold text-slate-900">Admin-office metrics are temporarily unavailable</h3>
-                  <p className="mt-1.5 max-w-2xl text-xs text-slate-700 md:text-sm">
-                    Attendance, fee, and other native dashboard sections remain available.
-                  </p>
-                </div>
-                <div className="rounded-xl bg-white/80 p-2 text-amber-700">
-                  <Building className="h-4 w-4" />
-                </div>
-              </div>
-              <div className="mt-3 flex flex-wrap gap-2 text-[11px] font-medium text-amber-900">
-                <span className="rounded-full border border-amber-300 bg-white px-2.5 py-1">Teachers unavailable</span>
-                <span className="rounded-full border border-amber-300 bg-white px-2.5 py-1">Rooms unavailable</span>
-                <span className="rounded-full border border-amber-300 bg-white px-2.5 py-1">No placeholder zeros shown</span>
-              </div>
-            </section>
-          ) : (
-            <>
-              <MetricTile
-                title="Headcount"
-                primaryLabel="Students"
-                primaryValue={studentsUnavailable ? 'Data temporarily unavailable' : stats.totalStudents}
-                secondaryLabel="Staff"
-                secondaryValue={teachersUnavailable ? 'Data temporarily unavailable' : stats.totalTeachers}
-                tone="sky"
-                Icon={Users}
-                loading={widgetLoading.metrics}
-              />
-              <MetricTile
-                title="Accounts"
-                primaryLabel="Rooms"
-                primaryValue={roomsUnavailable ? 'Data temporarily unavailable' : stats.totalRooms}
-                secondaryLabel="Utilization"
-                secondaryValue={roomsUnavailable ? 'Data temporarily unavailable' : formatPercent(stats.roomUtilization)}
-                tone="teal"
-                Icon={Briefcase}
-                loading={widgetLoading.metrics}
-              />
-            </>
-          )}
-          <MetricTile
-            title="Fee"
-            primaryLabel="Today's Collection"
-            primaryValue={formatCompactCurrency(todaysCollection)}
-            secondaryLabel="Pending Due"
-            secondaryValue={formatCompactCurrency(pendingFees)}
-            tone="violet"
-            Icon={Wallet}
-            loading={widgetLoading.edupay}
-          />
-          <section className="rounded-[1.2rem] bg-[#f3e6f7] p-3 shadow-[0_18px_45px_-28px_rgba(15,23,42,0.55)]">
-            <div className="flex items-center justify-between gap-4">
-              <h3 className="text-lg font-bold text-slate-900">Today&apos;s Attendance</h3>
-              <ClipboardCheck className="h-4 w-4 text-slate-500" />
-            </div>
-            <div className="mt-3 space-y-2.5">
+        {/* Attendance + Fees */}
+        <section className="grid gap-4 xl:grid-cols-2">
+          <SectionCard title="Today's attendance">
+            <div className={`space-y-4 ${widgetLoading.attendance || widgetLoading.metrics ? 'animate-pulse' : ''}`}>
               <div>
-                <div className="mb-1.5 flex items-center justify-between text-xs font-medium text-slate-700">
-                  <span>Students</span>
-                  <span>{studentsUnavailable ? 'Data temporarily unavailable' : `${studentPresent}/${stats.totalStudents}`}</span>
+                <div className="mb-1.5 flex items-center justify-between text-sm">
+                  <span className="font-semibold text-slate-700">Students</span>
+                  <span className="font-semibold text-slate-900">
+                    {studentsUnavailable ? unavailable : `${studentPresent} present of ${stats.totalStudents}`}
+                  </span>
                 </div>
-                <div className="h-3.5 overflow-hidden rounded-full bg-rose-100">
-                  <div className="h-full rounded-full bg-rose-500" style={{ width: `${stats.totalStudents ? (studentPresent / stats.totalStudents) * 100 : 0}%` }} />
-                </div>
+                <Bar
+                  parts={[
+                    { pct: studentPct(studentPresent), cls: 'bg-emerald-500' },
+                    { pct: studentPct(attendanceToday.studentAbsent), cls: 'bg-rose-500' },
+                  ]}
+                />
+                {!studentsUnavailable ? (
+                  <div className="mt-2 flex flex-wrap gap-2 text-[12px]">
+                    <span className="rounded-full bg-emerald-50 px-2.5 py-1 font-medium text-emerald-700">Present {attendanceToday.studentPresent}</span>
+                    <span className="rounded-full bg-amber-50 px-2.5 py-1 font-medium text-amber-700">Late {attendanceToday.studentLate}</span>
+                    <span className="rounded-full bg-rose-50 px-2.5 py-1 font-medium text-rose-700">Absent {attendanceToday.studentAbsent}</span>
+                    <span className="rounded-full bg-slate-100 px-2.5 py-1 font-medium text-slate-600">Not marked {studentPending}</span>
+                  </div>
+                ) : null}
               </div>
               <div>
-                <div className="mb-1.5 flex items-center justify-between text-xs font-medium text-slate-700">
-                  <span>Staff</span>
-                  <span>{teachersUnavailable ? 'Data temporarily unavailable' : `${staffPresent}/${stats.totalTeachers}`}</span>
+                <div className="mb-1.5 flex items-center justify-between text-sm">
+                  <span className="font-semibold text-slate-700">Staff</span>
+                  <span className="font-semibold text-slate-900">
+                    {teachersUnavailable ? unavailable : `${staffPresent} present of ${stats.totalTeachers}`}
+                  </span>
                 </div>
-                <div className="h-3.5 overflow-hidden rounded-full bg-emerald-100">
-                  <div className="h-full rounded-full bg-emerald-500" style={{ width: `${stats.totalTeachers ? (staffPresent / stats.totalTeachers) * 100 : 0}%` }} />
-                </div>
-              </div>
-            </div>
-          </section>
-        </section>
-
-        <section className="mt-3 grid gap-3 xl:grid-cols-[1.15fr_1fr_0.9fr]">
-          <SectionCard title="Student Snapshot">
-            <div className={`space-y-3 ${widgetLoading.metrics ? 'animate-pulse' : ''}`}>
-              <div>
-                <div className="mb-1.5 flex items-center justify-between text-xs font-semibold text-slate-700">
-                  <span>{studentsUnavailable ? 'Students' : `Students (${stats.totalStudents})`}</span>
-                  <span>{studentsUnavailable ? 'Data temporarily unavailable' : formatPercent(100)}</span>
-                </div>
-                <div className="h-3 overflow-hidden rounded-full bg-slate-200">
-                  <div className="h-full rounded-full bg-teal-500" style={{ width: '100%' }} />
-                </div>
-              </div>
-              <div>
-                <div className="mb-1.5 flex items-center justify-between text-xs font-semibold text-slate-700">
-                  <span>Today&apos;s Student Attendance</span>
-                  <span>{studentsUnavailable ? 'Data temporarily unavailable' : `${attendanceToday.studentMarked}/${stats.totalStudents}`}</span>
-                </div>
-                <div className="flex h-3 overflow-hidden rounded-full bg-slate-200">
-                  <div className="bg-emerald-500" style={{ width: `${stats.totalStudents ? (studentPresent / stats.totalStudents) * 100 : 0}%` }} />
-                  <div className="bg-rose-500" style={{ width: `${stats.totalStudents ? (attendanceToday.studentAbsent / stats.totalStudents) * 100 : 0}%` }} />
-                  <div className="bg-slate-400" style={{ width: `${stats.totalStudents ? (studentPending / stats.totalStudents) * 100 : 0}%` }} />
-                </div>
-                <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-slate-600">
-                  {studentsUnavailable ? (
-                    <p>Data temporarily unavailable.</p>
-                  ) : (
-                    <>
-                      <p>Present {attendanceToday.studentPresent}</p>
-                      <p>Late {attendanceToday.studentLate}</p>
-                      <p>Absent {attendanceToday.studentAbsent}</p>
-                      <p>Pending {studentPending}</p>
-                    </>
-                  )}
-                </div>
-              </div>
-            </div>
-          </SectionCard>
-
-          <SectionCard title="Inventory Snapshot">
-            <div className={`grid gap-2.5 md:grid-cols-2 ${widgetLoading.metrics || widgetLoading.edupay ? 'animate-pulse' : ''}`}>
-              <div className="rounded-[1rem] bg-slate-50 p-2.5">
-                <div className="flex items-center gap-2">
-                  <div className="rounded-lg bg-amber-100 p-2 text-amber-700">
-                    <Package className="h-4 w-4" />
+                <Bar
+                  parts={[
+                    { pct: staffPct(staffPresent), cls: 'bg-emerald-500' },
+                    { pct: staffPct(attendanceToday.staffAbsent), cls: 'bg-rose-500' },
+                  ]}
+                />
+                {!teachersUnavailable ? (
+                  <div className="mt-2 flex flex-wrap gap-2 text-[12px]">
+                    <span className="rounded-full bg-emerald-50 px-2.5 py-1 font-medium text-emerald-700">Present {attendanceToday.staffPresent}</span>
+                    <span className="rounded-full bg-amber-50 px-2.5 py-1 font-medium text-amber-700">Late {attendanceToday.staffLate}</span>
+                    <span className="rounded-full bg-sky-50 px-2.5 py-1 font-medium text-sky-700">Half day {attendanceToday.staffHalfDay}</span>
+                    <span className="rounded-full bg-rose-50 px-2.5 py-1 font-medium text-rose-700">Absent {attendanceToday.staffAbsent}</span>
                   </div>
-                  <p className="text-sm font-semibold text-slate-900">Inventory</p>
-                </div>
-                <div className="mt-2.5 space-y-1.5 text-[11px]">
-                  <div className="flex justify-between"><span className="text-slate-600">Materials</span><span className="font-semibold">{inventorySnapshot?.total_materials_registered || 0}</span></div>
-                  <div className="flex justify-between"><span className="text-slate-600">Available Stock</span><span className="font-semibold">{inventoryUnavailable ? 'Data temporarily unavailable' : inventorySnapshot?.current_stock_available || 0}</span></div>
-                  <div className="flex justify-between"><span className="text-slate-600">Low Stock Alerts</span><span className="font-semibold text-rose-600">{inventoryUnavailable ? 'Data temporarily unavailable' : inventorySnapshot?.low_stock_alert_count || 0}</span></div>
-                </div>
-              </div>
-              <div className="rounded-[1rem] bg-slate-50 p-2.5">
-                <div className="flex items-center gap-2">
-                  <div className="rounded-lg bg-violet-100 p-2 text-violet-700">
-                    <Wallet className="h-4 w-4" />
-                  </div>
-                  <p className="text-sm font-semibold text-slate-900">Fees</p>
-                </div>
-                <div className="mt-2.5 space-y-1.5 text-[11px]">
-                  <div className="flex justify-between"><span className="text-slate-600">Collected</span><span className="font-semibold">{formatCompactCurrency(eduPaySummary.totalCollected)}</span></div>
-                  <div className="flex justify-between"><span className="text-slate-600">Pending</span><span className="font-semibold">{formatCompactCurrency(eduPaySummary.pendingAmount)}</span></div>
-                  <div className="flex justify-between"><span className="text-slate-600">Overdue</span><span className="font-semibold text-rose-600">{formatCompactCurrency(Number(eduPayDashboardData?.overdue_amount || 0))}</span></div>
-                </div>
-              </div>
-            </div>
-          </SectionCard>
-
-          <SectionCard title="Fee Snapshot" action="Live">
-            <div className={`grid grid-cols-4 items-end gap-2 pt-1 ${widgetLoading.edupay ? 'animate-pulse' : ''}`}>
-              {feeSnapshotBars.map((item, index) => {
-                const height = 20 + (clampPercent((item.value / feeSnapshotMaxValue) * 100) * 0.44);
-                return (
-                <div key={`${item.label}-${index}`} className="text-center">
-                  <div className="mx-auto flex h-16 items-end justify-center">
-                    <div
-                      className={`w-full max-w-[42px] rounded-t-lg ${item.color}`}
-                      style={{ height: `${height}px` }}
-                    />
-                  </div>
-                  <p className="mt-1 text-[11px] font-semibold text-slate-900">{item.value}</p>
-                  <p className="text-[9px] uppercase tracking-[0.08em] text-slate-500">{item.label}</p>
-                </div>
-                );
-              })}
-            </div>
-          </SectionCard>
-        </section>
-
-        <section className="mt-3 grid gap-3 xl:grid-cols-[1.4fr_0.9fr_1fr]">
-          <SectionCard title="Collection Trend">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold text-slate-700">
-              <span>Total Collected: {formatCompactCurrency(incomeAmount)}</span>
-              <span>Overdue: {formatCompactCurrency(Number(eduPayDashboardData?.overdue_amount || 0))}</span>
-            </div>
-            <div className={`mt-3 grid h-[110px] grid-cols-12 items-end gap-1 ${widgetLoading.edupay ? 'animate-pulse' : ''}`}>
-              {trendValues.map((value: any, index: number) => (
-                <div key={`${value?.month || 'month'}-${index}`} className="flex h-full flex-col items-center justify-end gap-1">
-                  <div className="flex h-full w-full items-end justify-center gap-0.5">
-                    <div className="w-3 rounded-full bg-amber-400" style={{ height: `${(Number(value?.amount || 0) / trendMax) * 100}%` }} />
-                  </div>
-                  <span className="text-[9px] text-slate-500">{value?.month || '-'}</span>
-                </div>
-              ))}
-            </div>
-          </SectionCard>
-
-          <SectionCard title="Fee Management">
-            <div className="space-y-2 text-[11px]">
-              <div className="rounded-[1rem] bg-slate-50 p-2.5">
-                <p className="text-slate-500">Today&apos;s Collection</p>
-                <p className="mt-1 text-base font-bold text-slate-900">{formatCompactCurrency(todaysCollection)}</p>
-              </div>
-              <div className="rounded-[1rem] bg-slate-50 p-2.5">
-                <div className="flex items-center justify-between font-semibold text-slate-700">
-                  <span>Due Amount</span>
-                  <span>{formatCompactCurrency(pendingFees)}</span>
-                </div>
-                <div className="mt-2 h-3 overflow-hidden rounded-full bg-rose-100">
-                  <div
-                    className="h-full rounded-full bg-rose-500"
-                    style={{ width: `${feeDueProgress}%` }}
-                  />
-                </div>
+                ) : null}
               </div>
               <button
-                onClick={() => navigate('/edupay')}
-                className="w-full rounded-full bg-amber-500 px-3 py-2 text-xs font-semibold text-white transition hover:bg-amber-600"
+                onClick={() => navigate('/attendance-management#overview')}
+                className="inline-flex items-center gap-1.5 text-sm font-semibold text-blue-600 hover:text-blue-700"
               >
-                Send Reminder
+                Open attendance <ArrowRight className="h-4 w-4" />
               </button>
             </div>
           </SectionCard>
 
-          <SectionCard title="Updates & Calendar">
-            <div className={`space-y-2 ${widgetLoading.metrics ? 'animate-pulse' : ''}`}>
-              <div className="grid gap-2">
-                {stats.recentActivity.slice(0, 2).map((activity, index) => (
-                  <div key={`${activity}-${index}`} className="flex items-start gap-2 rounded-xl bg-slate-50 p-2.5">
-                    <div className="rounded-lg bg-indigo-100 p-1.5 text-indigo-700">
-                      <Bell className="h-3 w-3" />
-                    </div>
-                    <p className="text-[11px] text-slate-700">{activity}</p>
+          <SectionCard title="Fees">
+            <div className={`space-y-4 ${widgetLoading.edupay ? 'animate-pulse' : ''}`}>
+              <div className="grid grid-cols-3 gap-2">
+                <div className="rounded-xl bg-emerald-50 p-3">
+                  <p className="text-[11px] font-medium text-emerald-700">Collected</p>
+                  <p className="mt-0.5 text-lg font-bold text-slate-900">{formatCompactCurrency(incomeAmount)}</p>
+                </div>
+                <div className="rounded-xl bg-amber-50 p-3">
+                  <p className="text-[11px] font-medium text-amber-700">Pending</p>
+                  <p className="mt-0.5 text-lg font-bold text-slate-900">{formatCompactCurrency(pendingFees)}</p>
+                </div>
+                <div className="rounded-xl bg-rose-50 p-3">
+                  <p className="text-[11px] font-medium text-rose-700">Overdue</p>
+                  <p className="mt-0.5 text-lg font-bold text-slate-900">{formatCompactCurrency(Number(eduPayDashboardData?.overdue_amount || 0))}</p>
+                </div>
+              </div>
+              <div>
+                <p className="mb-2 text-[12px] font-semibold text-slate-500">Collection trend</p>
+                {hasTrend ? (
+                  <div className="grid h-[96px] grid-cols-12 items-end gap-1">
+                    {trendValues.map((value: any, index: number) => (
+                      <div key={`${value?.month || 'month'}-${index}`} className="flex h-full flex-col items-center justify-end gap-1">
+                        <div className="w-full max-w-[18px] rounded-t-md bg-amber-400" style={{ height: `${(Number(value?.amount || 0) / trendMax) * 100}%` }} title={`${value?.month || ''}: ${formatCompactCurrency(Number(value?.amount || 0))}`} />
+                        <span className="text-[9px] text-slate-500">{value?.month || '-'}</span>
+                      </div>
+                    ))}
                   </div>
-                ))}
+                ) : (
+                  <p className="rounded-xl bg-slate-50 px-3 py-5 text-center text-sm text-slate-500">No fee collections recorded yet.</p>
+                )}
               </div>
-              <div className="rounded-[1rem] bg-slate-50 p-2.5">
-                <div className="mb-2 flex items-center justify-between text-[11px] text-slate-600">
-                  <span>Upcoming Holidays</span>
-                  <span>{attendanceToday.holidays.length}</span>
-                </div>
-                <div className="space-y-2 text-[11px] text-slate-600">
-                  {attendanceToday.holidays.slice(0, 4).map((holiday: any) => (
-                    <div key={holiday.id || holiday.holiday_date} className="flex items-center justify-between rounded-xl bg-white px-2.5 py-2">
-                      <span className="truncate">{holiday.title}</span>
-                      <span className="font-semibold text-slate-900">{String(holiday.holiday_date || '').slice(0, 10)}</span>
-                    </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
+                <div className="flex flex-wrap gap-2 text-[12px] text-slate-600">
+                  {feeSnapshotBars.map((item) => (
+                    <span key={item.label} className="rounded-full bg-slate-100 px-2.5 py-1">
+                      {item.label} <b className="text-slate-900">{item.value}</b>
+                    </span>
                   ))}
-                  {!attendanceToday.holidays.length ? (
-                    <p className="rounded-xl bg-white px-2.5 py-2 text-center">No holidays scheduled</p>
-                  ) : null}
                 </div>
+                <button
+                  onClick={() => navigate('/edupay')}
+                  className="rounded-xl bg-amber-500 px-4 py-2 text-sm font-semibold text-white transition hover:bg-amber-600"
+                >
+                  Send Reminder
+                </button>
               </div>
             </div>
           </SectionCard>
         </section>
 
-        <section className="mt-3 grid gap-3 xl:grid-cols-[1fr_1fr_1fr]">
-          <SectionCard title="Attendance" action="Approval">
-            <div className={`space-y-2 ${widgetLoading.attendance || widgetLoading.metrics ? 'animate-pulse' : ''}`}>
-              <div>
-                <div className="mb-1 flex items-center justify-between text-[11px] font-semibold text-slate-700">
-                  <span>Students</span>
-                  <span>{studentPresent}</span>
-                </div>
-                <div className="h-3 overflow-hidden rounded-full bg-slate-200">
-                  <div className="h-full rounded-full bg-slate-500" style={{ width: `${stats.totalStudents ? (studentPresent / stats.totalStudents) * 100 : 0}%` }} />
-                </div>
+        {/* Inventory, updates, shortcuts */}
+        <section className="grid gap-4 lg:grid-cols-3">
+          <SectionCard title="Inventory">
+            <div className={`space-y-2 text-sm ${widgetLoading.metrics ? 'animate-pulse' : ''}`}>
+              <div className="flex items-center justify-between rounded-xl bg-slate-50 px-3 py-2.5">
+                <span className="text-slate-600">Materials</span>
+                <b>{inventorySnapshot?.total_materials_registered || 0}</b>
               </div>
-              <div>
-                <div className="mb-1 flex items-center justify-between text-[11px] font-semibold text-slate-700">
-                  <span>Staff</span>
-                  <span>{staffPresent}</span>
-                </div>
-                <div className="h-3 overflow-hidden rounded-full bg-slate-200">
-                  <div className="h-full rounded-full bg-emerald-500" style={{ width: `${stats.totalTeachers ? (staffPresent / stats.totalTeachers) * 100 : 0}%` }} />
-                </div>
+              <div className="flex items-center justify-between rounded-xl bg-slate-50 px-3 py-2.5">
+                <span className="text-slate-600">Available stock</span>
+                <b>{inventoryUnavailable ? unavailable : inventorySnapshot?.current_stock_available || 0}</b>
+              </div>
+              <div className="flex items-center justify-between rounded-xl bg-rose-50 px-3 py-2.5">
+                <span className="text-rose-700">Low stock alerts</span>
+                <b className="text-rose-700">{inventoryUnavailable ? unavailable : inventorySnapshot?.low_stock_alert_count || 0}</b>
               </div>
             </div>
           </SectionCard>
 
-          <SectionCard title="Quick Access">
-            <div className="grid gap-2 sm:grid-cols-2">
-              {adminOfficeActions.slice(0, 4).map((action, index) => {
-                const Icon = action.icon;
-                const colorOrder: Tone[] = ['sky', 'violet', 'amber', 'teal'];
-                const colors = toneMap[colorOrder[index % colorOrder.length]];
-
-                return (
-                  <button
-                    key={action.key}
-                    onClick={() => navigate(action.path)}
-                    className="flex items-center gap-2 rounded-xl bg-slate-50 px-2.5 py-2 text-left transition hover:bg-slate-100"
-                  >
-                    <div className={`rounded-lg p-2 ${colors.soft}`}>
-                      <Icon className="h-3.5 w-3.5" />
-                    </div>
-                    <p className="truncate text-[11px] font-semibold text-slate-800">{action.label}</p>
-                  </button>
-                );
-              })}
+          <SectionCard title="Updates & holidays">
+            <div className={`space-y-2 ${widgetLoading.metrics ? 'animate-pulse' : ''}`}>
+              {recentUpdates.slice(0, 3).map((activity) => (
+                <div key={activity} className="flex items-start gap-2 rounded-xl bg-slate-50 px-3 py-2.5">
+                  <Bell className="mt-0.5 h-3.5 w-3.5 shrink-0 text-indigo-500" />
+                  <p className="text-[13px] text-slate-700">{activity}</p>
+                </div>
+              ))}
+              {!recentUpdates.length ? <p className="rounded-xl bg-slate-50 px-3 py-2.5 text-[13px] text-slate-500">No new updates.</p> : null}
+              <p className="pt-1 text-[12px] font-semibold text-slate-500">Upcoming holidays ({attendanceToday.holidays.length})</p>
+              {attendanceToday.holidays.slice(0, 4).map((holiday: any) => (
+                <div key={holiday.id || holiday.holiday_date} className="flex items-center justify-between rounded-xl bg-slate-50 px-3 py-2 text-[13px]">
+                  <span className="truncate text-slate-700">{holiday.title}</span>
+                  <span className="font-semibold text-slate-900">{String(holiday.holiday_date || '').slice(0, 10)}</span>
+                </div>
+              ))}
+              {!attendanceToday.holidays.length ? <p className="rounded-xl bg-slate-50 px-3 py-2 text-[13px] text-slate-500">No holidays scheduled.</p> : null}
             </div>
           </SectionCard>
 
-          <SectionCard title="Utilities">
-            <div className="grid gap-2 sm:grid-cols-2">
-              {utilityActions.slice(0, 4).map((action, index) => {
+          <SectionCard title="Quick actions">
+            <div className="grid grid-cols-2 gap-2">
+              {quickActions.map((action, index) => {
                 const Icon = action.icon;
-                const colorOrder: Tone[] = ['rose', 'sky', 'teal', 'amber'];
+                const colorOrder: Tone[] = ['sky', 'violet', 'amber', 'teal', 'rose'];
                 const colors = toneMap[colorOrder[index % colorOrder.length]];
-
                 return (
                   <button
-                    key={action.key}
+                    key={`${action.key}-${action.path}`}
                     onClick={() => navigate(action.path)}
-                    className="flex items-center gap-2 rounded-xl bg-slate-50 px-2.5 py-2 text-left transition hover:bg-slate-100"
+                    className="flex items-center gap-2 rounded-xl border border-slate-100 bg-slate-50 px-2.5 py-2.5 text-left transition hover:border-slate-200 hover:bg-white"
                   >
-                    <div className={`rounded-lg p-2 ${colors.soft}`}>
-                      <Icon className="h-3.5 w-3.5" />
+                    <div className={`rounded-lg p-1.5 ${colors.soft}`}>
+                      <Icon className="h-4 w-4" />
                     </div>
-                    <p className="truncate text-[11px] font-semibold text-slate-800">{action.label}</p>
+                    <p className="truncate text-[12px] font-semibold text-slate-800">{action.label}</p>
                   </button>
                 );
               })}
             </div>
           </SectionCard>
         </section>
-
       </main>
     </div>
   );
