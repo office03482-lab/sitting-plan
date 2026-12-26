@@ -43,15 +43,19 @@ from app.services.supabase_hostel_requests import (
     move_hostel_allocation as move_hostel_allocation_supabase,
     reject_hostel_request as reject_hostel_request_supabase,
     vacate_hostel_allocation as vacate_hostel_allocation_supabase,
+    vacate_student_allocation as vacate_student_allocation_supabase,
 )
 from app.services.supabase_students import (
     delete_all_students as delete_all_students_supabase,
     delete_student as delete_student_supabase,
     delete_students as delete_students_supabase,
+    find_batch as find_batch_supabase,
     find_student_by_roll_number,
     get_student as get_student_supabase,
     get_students_by_ids as get_students_by_ids_supabase,
+    get_students_count as get_students_count_supabase,
     list_students as list_students_supabase,
+    transfer_students as transfer_students_supabase,
     upsert_student as upsert_student_supabase,
 )
 from app.services.bulk_action_requests import create_bulk_action_request, is_platform_admin_user
@@ -60,6 +64,10 @@ import re
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
+
+
+# Hostel allocation is set only by the hostel approve / move / vacate flow, never by the student form.
+HOSTEL_ALLOCATION_FIELDS = ("hostel_request_status", "assigned_hostel_id", "assigned_room_id", "assigned_bed_label")
 
 
 def _bulk_action_response(request: dict[str, Any], *, message: str) -> JSONResponse:
@@ -592,6 +600,7 @@ async def import_students(
     Import students from Excel file
     """
     school_id = tenant.school_id
+    ensure_school_wide_scope(scope_context, "Only school-wide student access can import students")
 
     # Validate file type
     if not file.filename.lower().endswith('.xlsx'):
@@ -903,8 +912,10 @@ async def create_student(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You can only create students within your assigned scope")
     if is_uuid_school_id(school_id):
         payload = student.model_dump(exclude_unset=True)
+        for key in HOSTEL_ALLOCATION_FIELDS:
+            payload.pop(key, None)  # set only by the hostel approve / move / vacate flow
         payload["preferred_hostel_id"] = str(payload["preferred_hostel_id"]).strip() if payload.get("preferred_hostel_id") is not None else None
-        db_student = upsert_student_supabase(school_id, payload)
+        db_student = upsert_student_supabase(school_id, payload, mode="create")
         if db_student.get("hostel_required") and db_student.get("preferred_hostel_id"):
             create_or_update_hostel_request_supabase(
                 school_id,
@@ -1465,8 +1476,10 @@ async def transfer_students_to_batch(
     Transfer selected students or a whole batch to another batch.
     """
     _enforce_non_own_scope(scope_context, "Own-scope student access cannot transfer students")
-    ensure_students_legacy_routes_available(school_id)
-    target_batch = get_or_create_batch(db, school_id, transfer_data.target_batch)
+    target_batch = find_batch_supabase(school_id, transfer_data.target_batch)
+    if not target_batch:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Target batch not found")
+    target_name = target_batch["name"]
     normalized_source_batch = (transfer_data.source_batch or "").strip() or None
 
     if transfer_data.transfer_all_from_batch:
@@ -1476,16 +1489,17 @@ async def transfer_students_to_batch(
                 detail="Source batch is required when transferring all students from a batch",
             )
 
-        if normalized_source_batch.lower() == target_batch.name.lower():
+        if normalized_source_batch.lower() == target_name.lower():
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Source batch and target batch cannot be the same",
             )
 
-        students_to_transfer = db.query(Student).filter(
-            Student.school_id == school_id,
-            Student.batch == normalized_source_batch,
-        ).all()
+        students_to_transfer = [
+            item
+            for item in list_students_supabase(school_id, batch=normalized_source_batch, limit=10000)
+            if str(item.get("batch") or "").strip().lower() == normalized_source_batch.lower()
+        ]
     else:
         if not transfer_data.student_ids:
             raise HTTPException(
@@ -1493,10 +1507,7 @@ async def transfer_students_to_batch(
                 detail="Select at least one student to transfer",
             )
 
-        students_to_transfer = db.query(Student).filter(
-            Student.school_id == school_id,
-            Student.id.in_(transfer_data.student_ids),
-        ).all()
+        students_to_transfer = get_students_by_ids_supabase(school_id, transfer_data.student_ids)
 
         if len(students_to_transfer) != len(set(transfer_data.student_ids)):
             raise HTTPException(
@@ -1504,7 +1515,7 @@ async def transfer_students_to_batch(
                 detail="One or more selected students were not found",
             )
 
-        if all((student.batch or "").lower() == target_batch.name.lower() for student in students_to_transfer):
+        if all(str(student.get("batch") or "").lower() == target_name.lower() for student in students_to_transfer):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Selected students are already in the target batch",
@@ -1515,29 +1526,23 @@ async def transfer_students_to_batch(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="No students found to transfer",
         )
-    serialized_students = [serialize_student(student).model_dump() for student in students_to_transfer]
     if not scope_context.is_school_wide:
-        for serialized_student in serialized_students:
-            _enforce_student_scope(scope_context, serialized_student, "You can only transfer students within your assigned scope")
+        for student in students_to_transfer:
+            _enforce_student_scope(scope_context, student, "You can only transfer students within your assigned scope")
 
-    source_batches_before_transfer = sorted({student.batch for student in students_to_transfer if student.batch})
-
-    for student in students_to_transfer:
-        student.batch = target_batch.name
-        student.batch_id = target_batch.id
-
-    db.commit()
-    logger.info(f"Action completed - User ID: {actor.get('user_id')}, School ID: {school_id}, Returned row count: {len(students_to_transfer)}")
+    source_batches_before_transfer = sorted({str(student.get("batch")) for student in students_to_transfer if student.get("batch")})
+    transferred = transfer_students_supabase(school_id, [str(student["id"]) for student in students_to_transfer], target_batch["id"])
+    logger.info(f"Action completed - User ID: {actor.get('user_id')}, School ID: {school_id}, Returned row count: {transferred}")
 
     source_batch_label = normalized_source_batch
     if not source_batch_label and len(source_batches_before_transfer) == 1:
         source_batch_label = source_batches_before_transfer[0]
 
     return StudentBatchTransferResponse(
-        transferred_count=len(students_to_transfer),
+        transferred_count=transferred,
         source_batch=source_batch_label,
-        target_batch=target_batch.name,
-        message=f"{len(students_to_transfer)} student(s) transferred to {target_batch.name}",
+        target_batch=target_name,
+        message=f"{transferred} student(s) transferred to {target_name}",
     )
 
 
@@ -1579,12 +1584,29 @@ async def bulk_delete_students(
     payload: StudentBulkDeleteRequest,
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
+    user: User = Depends(get_authenticated_user),
     scope_context: PermissionScopeContext = Depends(require_student_directory_scope),
 ):
     school_id = tenant.school_id
     students = get_students_by_ids_supabase(school_id, payload.student_ids)
     if not students:
         return {"message": "Deleted 0 of 0 selected students", "matched": 0, "deleted": 0, "remaining": 0}
+    if not is_platform_admin_user(user) and len(students) >= get_students_count_supabase(school_id):
+        # Deleting every student is "Delete all", which needs Super Admin approval whichever page asks.
+        ensure_school_wide_scope(scope_context, "Only school-wide student access can delete all students")
+        profile_id = str(actor.get("profile_id") or "").strip()
+        if not profile_id:
+            raise HTTPException(status_code=400, detail="Authenticated profile is required")
+        request = create_bulk_action_request(
+            school_id=school_id,
+            module_name="students",
+            action_type="delete_all",
+            requested_by_profile_id=profile_id,
+            requested_role=str(actor.get("role") or "viewer"),
+            reason="Delete all students requires Super Admin approval.",
+            payload_json={"operation": "students.delete_all_students"},
+        )
+        return _bulk_action_response(request, message="Bulk action request created and sent for Super Admin approval.")
     if not scope_context.is_school_wide:
         for student in students:
             _enforce_student_scope(scope_context, student, "You can only delete students within your assigned scope")
@@ -1619,11 +1641,24 @@ async def update_student(
     if is_uuid_school_id(school_id):
         existing_student = get_student_supabase(school_id, student_id)
         _enforce_student_scope(scope_context, existing_student, "You can only update students in your scope")
-        payload = existing_student | update_data.model_dump(exclude_unset=True)
+        changes = update_data.model_dump(exclude_unset=True)
+        for key in HOSTEL_ALLOCATION_FIELDS:
+            changes.pop(key, None)  # set only by the hostel approve / move / vacate flow
+        payload = existing_student | changes
+        if changes.get("hostel_required") is False:
+            # Hostel no longer needed: the request and any allocation end (as in the hostel vacate flow).
+            vacate_student_allocation_supabase(school_id, str(existing_student["id"]), actor_profile_id=actor.get("profile_id"))
+            payload.update(
+                preferred_hostel_id=None,
+                hostel_request_status="not_requested",
+                assigned_hostel_id=None,
+                assigned_room_id=None,
+                assigned_bed_label=None,
+            )
         payload["preferred_hostel_id"] = str(payload["preferred_hostel_id"]).strip() if payload.get("preferred_hostel_id") is not None else None
         if not scope_context.is_school_wide and not _student_payload_matches_scope(payload, scope_context):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You can only move students within your assigned scope")
-        updated_student = upsert_student_supabase(school_id, payload)
+        updated_student = upsert_student_supabase(school_id, payload, mode="update", student_id=student_id)
         if updated_student.get("hostel_required") and updated_student.get("preferred_hostel_id"):
             create_or_update_hostel_request_supabase(
                 school_id,
@@ -1768,5 +1803,3 @@ async def delete_all_students(
         payload_json={"operation": "students.delete_all_students"},
     )
     return _bulk_action_response(request, message="Bulk action request created and sent for Super Admin approval.")
-    ensure_school_wide_scope(scope_context, "Only school-wide student access can import students")
-    _enforce_student_scope(scope_context, serialize_student(request.student).model_dump(), "You can only approve hostel requests for students in your scope")

@@ -112,10 +112,10 @@ export default function StudentDirectory() {
     }, BULK_DELETE_STATUS_AUTO_HIDE_MS);
   };
 
-  const loadStudents = async () => {
+  const loadStudents = async (force = false) => {
     setStudentsLoading(true);
     try {
-      const rawStudents = await useRefDataStore.getState().getStudents(effectiveSchoolId);
+      const rawStudents = await useRefDataStore.getState().getStudents(effectiveSchoolId, force);
       const nextStudents = Array.isArray(rawStudents)
         ? rawStudents.map(normalizeStudent).filter((student) => String(student.id || '').trim() && (student.full_name || student.roll_number))
         : [];
@@ -246,6 +246,7 @@ export default function StudentDirectory() {
     try {
       await apiService.deleteStudent(student.id);
       removeStudent(student.id);
+      useRefDataStore.getState().invalidateStudents(effectiveSchoolId);
       showMessage('Student deleted successfully.');
     } catch (error: any) {
       showMessage(error?.response?.data?.detail || 'Student delete failed.', 'error');
@@ -273,6 +274,13 @@ export default function StudentDirectory() {
       });
 
       const response = await apiService.deleteSelectedStudents(targetStudentIds);
+      if (response.data?.mode === 'approval_required') {
+        // Deleting every student needs Super Admin approval (same as "Delete All" on Student Management).
+        setBulkDeleteProgress(null);
+        showMessage(response.data?.message || 'Request sent for Super Admin approval.', 'success');
+        return;
+      }
+      useRefDataStore.getState().invalidateStudents(effectiveSchoolId);
       const deletedCount = Number(response.data?.deleted || 0);
       const matchedCount = Number(response.data?.matched || 0);
       const remainingCount = Number(response.data?.remaining || 0);

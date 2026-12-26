@@ -348,7 +348,7 @@ class StaffImportResponse(BaseModel):
 class StudentBatchTransferRequest(BaseModel):
     """Transfer selected or whole-batch students to another batch"""
     target_batch: str
-    student_ids: List[int] = Field(default_factory=list)
+    student_ids: List[str] = Field(default_factory=list)
     source_batch: Optional[str] = None
     transfer_all_from_batch: bool = False
 

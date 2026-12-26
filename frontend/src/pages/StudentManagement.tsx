@@ -525,7 +525,7 @@ export default function StudentManagement() {
 
   useEffect(() => {
     if (!canRunRequests) return;
-    loadStudents();
+    loadStudents(false);
     loadBatches();
     loadHostels();
   }, [canRunRequests, effectiveSchoolId]);
@@ -604,10 +604,11 @@ export default function StudentManagement() {
     }
   }, [studentForm.dob, studentForm.ageAsOfToday]);
 
-  const loadStudents = async () => {
+  // force: read again from the server (after a change the 5-minute list cache is out of date).
+  const loadStudents = async (force = true) => {
     setStudentsLoading(true);
     try {
-      const rawStudents = await useRefDataStore.getState().getStudents(effectiveSchoolId);
+      const rawStudents = await useRefDataStore.getState().getStudents(effectiveSchoolId, force);
       const normalizedStudents = Array.isArray(rawStudents) ? rawStudents.map(normalizeStudent) : [];
       setStudents(normalizedStudents);
       const sessions = normalizedStudents

@@ -571,3 +571,25 @@ def vacate_hostel_allocation(
         hostel_notes=request_row.get("requested_notes"),
     )
     return _get_request_detail(school_id, request_id)
+
+
+def vacate_student_allocation(school_id: str, student_id: str, *, actor_profile_id: str | None) -> bool:
+    """Free the bed of a student who no longer needs the hostel (same steps as "Vacate").
+    Returns False when the student has no active allocation."""
+    if not _load_active_allocation_for_student(school_id, _normalize(student_id)):
+        return False
+    rows = list(
+        _table("hostel_requests")
+        .select("id,created_at")
+        .eq("school_id", school_id)
+        .eq("student_id", _normalize(student_id))
+        .order("created_at", desc=True)
+        .limit(1)
+        .execute()
+        .data
+        or []
+    )
+    if not rows:
+        return False
+    vacate_hostel_allocation(school_id, str(rows[0]["id"]), actor_profile_id=actor_profile_id)
+    return True

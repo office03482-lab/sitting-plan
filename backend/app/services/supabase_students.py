@@ -20,11 +20,6 @@ def _normalize_optional_id(value: Any) -> str | None:
     return normalized or None
 
 
-def _looks_like_academic_batch_name(name: str | None) -> bool:
-    from app.utils.academic_batches import looks_like_academic_batch_name
-    return looks_like_academic_batch_name(name)
-
-
 def _normalize_class_name(class_name: str | None, batch_name: str | None = None) -> str | None:
     normalized = _normalize(class_name)
     if not normalized:
@@ -266,24 +261,66 @@ def get_students_count(school_id: str) -> int:
     return response.count or 0
 
 
-def find_student_by_roll_number(school_id: str, roll_number: str) -> dict[str, Any] | None:
+def _find_student_rows_by_roll_number(school_id: str, roll_number: str) -> list[dict[str, Any]]:
+    """Raw rows whose roll number matches, ignoring case (the database keeps roll numbers unique on
+    lower(roll_number), so "ab1" and "AB1" are the same student)."""
+    normalized = _normalize(roll_number)
+    if not normalized:
+        return []
+    pattern = normalized.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
     response = (
         get_supabase_admin_client()
         .table("students")
         .select("*")
         .eq("school_id", school_id)
-        .eq("roll_number", roll_number)
-        .limit(1)
+        .ilike("roll_number", pattern)
+        .limit(5)
         .execute()
     )
-    rows = list(response.data or [])
+    return [dict(row) for row in list(response.data or []) if _normalize(row.get("roll_number")).lower() == normalized.lower()]
+
+
+def find_student_by_roll_number(school_id: str, roll_number: str) -> dict[str, Any] | None:
+    rows = _find_student_rows_by_roll_number(school_id, roll_number)
     if not rows:
         return None
     batch_name_map = _get_batch_name_map(school_id)
     return _serialize_student(rows[0], batch_name_map)
 
 
-def upsert_student(school_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+def _get_student_row(school_id: str, student_id: str) -> dict[str, Any]:
+    response = (
+        get_supabase_admin_client()
+        .table("students")
+        .select("*")
+        .eq("school_id", school_id)
+        .eq("id", student_id)
+        .limit(1)
+        .execute()
+    )
+    rows = list(response.data or [])
+    if not rows:
+        raise HTTPException(status_code=404, detail="Student not found")
+    return dict(rows[0])
+
+
+DUPLICATE_ROLL_NUMBER = "Student with this roll number already exists"
+
+
+def upsert_student(
+    school_id: str,
+    payload: dict[str, Any],
+    *,
+    mode: str = "upsert",
+    student_id: str | None = None,
+) -> dict[str, Any]:
+    """Save one student.
+
+    mode="create": a new student; a roll number that is already used is refused (never overwritten).
+    mode="update": the student with `student_id`; its roll number may change if no one else has it.
+    mode="upsert": by roll number (kept for callers that sync by roll number).
+    Details kept in metadata that this form does not show (from the Excel import) are kept.
+    """
     roll_number = _normalize(payload.get("roll_number") or payload.get("roll_no"))
     if not roll_number:
         raise HTTPException(status_code=400, detail="Roll number is required")
@@ -302,6 +339,19 @@ def upsert_student(school_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="Batch reference is required")
 
     class_name = _normalize_class_name(payload.get("class_name"), batch_name)
+
+    existing_row: dict[str, Any] | None = None
+    if mode == "update":
+        if not student_id:
+            raise HTTPException(status_code=400, detail="Student id is required")
+        existing_row = _get_student_row(school_id, student_id)
+        if any(_normalize(row.get("id")) != _normalize(student_id) for row in _find_student_rows_by_roll_number(school_id, roll_number)):
+            raise HTTPException(status_code=400, detail=DUPLICATE_ROLL_NUMBER)
+    else:
+        matches = _find_student_rows_by_roll_number(school_id, roll_number)
+        if matches and mode == "create":
+            raise HTTPException(status_code=400, detail=DUPLICATE_ROLL_NUMBER)
+        existing_row = matches[0] if matches else None
 
     row = {
         "school_id": school_id,
@@ -323,8 +373,12 @@ def upsert_student(school_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         "reference_number": _normalize(payload.get("reference_number")) or None,
         "reference_remark": _normalize(payload.get("reference_remark")) or None,
     }
-    row["metadata"] = metadata
+    # Keep what the form does not edit (address, parents' mobiles, admission details from import...).
+    row["metadata"] = {**(_get_metadata(existing_row) if existing_row else {}), **metadata}
     row["hostel_required"] = bool(payload.get("hostel_required", False))
+    for flag in ("requires_near_exit", "requires_extra_time"):
+        if flag in payload:
+            row[flag] = bool(payload.get(flag))
     if "father_name" in payload:
         row["father_name"] = _normalize(payload.get("father_name")) or None
     if "section" in payload:
@@ -340,20 +394,19 @@ def upsert_student(school_id: str, payload: dict[str, Any]) -> dict[str, Any]:
     if "phone" in payload:
         row["phone"] = _normalize(payload.get("phone")) or None
 
-    existing = find_student_by_roll_number(school_id, roll_number)
-    if existing:
+    if existing_row:
         response = (
             get_supabase_admin_client()
             .table("students")
             .update(row)
             .eq("school_id", school_id)
-            .eq("id", existing["id"])
+            .eq("id", existing_row["id"])
             .execute()
         )
         rows = list(response.data or [])
         if rows:
             return _serialize_student(rows[0])
-        return get_student(school_id, existing["id"])
+        return get_student(school_id, str(existing_row["id"]))
 
     response = get_supabase_admin_client().table("students").insert(row).execute()
     rows = list(response.data or [])
@@ -420,3 +473,28 @@ def delete_all_students(school_id: str) -> int:
         .execute()
     )
     return len(response.data or [])
+
+
+def find_batch(school_id: str, batch_name: str) -> dict[str, str] | None:
+    """The school's batch with this name (ignoring case), or None."""
+    batch_id = _resolve_batch_id(school_id, batch_name)
+    if not batch_id:
+        return None
+    return {"id": batch_id, "name": _resolve_batch_name(school_id, batch_id) or _normalize(batch_name)}
+
+
+def transfer_students(school_id: str, student_ids: list[str], target_batch_id: str) -> int:
+    """Move students to another batch. Returns how many rows changed."""
+    ids = sorted({_normalize(item) for item in student_ids if _normalize(item)})
+    changed = 0
+    for start in range(0, len(ids), 200):
+        response = (
+            get_supabase_admin_client()
+            .table("students")
+            .update({"batch_id": target_batch_id})
+            .eq("school_id", school_id)
+            .in_("id", ids[start:start + 200])
+            .execute()
+        )
+        changed += len(response.data or [])
+    return changed
