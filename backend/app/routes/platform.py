@@ -32,10 +32,8 @@ from app.schemas.platform_control_plane import (
     PlatformSchoolListResponse,
     PlatformSchoolSummaryResponse,
     PlatformSchoolUpdateRequest,
-    PlatformSubscriptionSummaryResponse,
     PlatformSupportActionRequest,
     PlatformSupportActionResponse,
-    PlatformUsageDashboardResponse,
 )
 from app.schemas.subscription_api import (
     PlatformSubscriptionActivateRequest,
@@ -520,22 +518,6 @@ def copy_platform_school_academic_structure(
     _: User = Depends(require_platform_admin),
 ):
     return platform_control_plane.copy_academic_structure(payload.source_school_id, payload.target_school_id, actor_profile_id=str(actor.get("profile_id") or "").strip() or None)
-
-
-@router.get("/schools/{school_id}/subscription-summary", response_model=PlatformSubscriptionSummaryResponse)
-def get_platform_subscription_summary(
-    school_id: str,
-    _: User = Depends(require_platform_admin),
-):
-    return platform_control_plane.get_subscription_summary(school_id)
-
-
-@router.get("/usage", response_model=PlatformUsageDashboardResponse)
-def get_platform_usage_dashboard(
-    school_id: Optional[str] = Query(default=None),
-    _: User = Depends(require_platform_admin),
-):
-    return platform_control_plane.get_usage_dashboard(school_id=school_id)
 
 
 @router.get("/health", response_model=PlatformHealthDashboardResponse)

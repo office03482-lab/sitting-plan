@@ -151,8 +151,6 @@ export default function Layout({ children }: LayoutProps) {
     'platform-schools': { name: 'Schools', path: '/platform/schools' },
     'platform-analytics': { name: 'Platform Analytics', path: '/platform/analytics' },
     'platform-health': { name: 'Platform Health', path: '/platform/health' },
-    'platform-subscriptions': { name: 'Subscriptions', path: '/platform/subscriptions' },
-    'platform-usage': { name: 'Usage', path: '/platform/usage' },
     'platform-search': { name: 'Global Search', path: '/platform/search' },
     'platform-support': { name: 'Support Center', path: '/platform/support' },
     'platform-notifications': { name: 'Notifications', path: '/platform/notifications' },

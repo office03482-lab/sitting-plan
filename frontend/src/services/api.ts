@@ -4,7 +4,7 @@ import type {
   Student, Room, SeatingPlan, RoomLayout, Exam,
   Teacher, TimetableEntry, TimetableView, DayOfWeek, Invigilator, RoomInvigilator,
   BulkActionRequest, PlatformAuditLogListResponse, PlatformDashboardSummary, PlatformWorkflowRequestDetail,
-  PlatformAnalyticsOverview, PlatformAuditCenterResponse, PlatformGlobalSearchResponse, PlatformHealthDashboardResponse, PlatformNotification, PlatformNotificationListResponse, PlatformOnboardingResponse, PlatformSchoolListResponse, PlatformSchoolSummary, PlatformSubscriptionSummary, PlatformSupportActionResponse, PlatformUsageDashboardResponse,
+  PlatformAnalyticsOverview, PlatformAuditCenterResponse, PlatformGlobalSearchResponse, PlatformHealthDashboardResponse, PlatformNotification, PlatformNotificationListResponse, PlatformOnboardingResponse, PlatformSchoolListResponse, PlatformSchoolSummary, PlatformSupportActionResponse,
   ManageableSchoolListResponse, SchoolBackupHistoryResponse, SchoolBrandAsset, SchoolPublicBranding, SchoolSelfServiceProfile, SchoolStorageOverview,
   ParentGuardianLink, ParentLinkImportResult, PortalAccessStatus, BulkPortalGenerationResult, ActiveSessionRecord, AdministratorOverviewResponse,
   PortalPermissionTemplate, PortalOverviewResponse, GeneratedCredentialRecord, AccountHistoryResponse, PortalPermissionSummary, PortalRolePermissionTemplate,
@@ -2286,14 +2286,6 @@ class ApiService {
 
   async copyPlatformAcademicStructure(data: Record<string, unknown>) {
     return this.api.post('/platform/schools/copy-academic-structure', data);
-  }
-
-  async getPlatformSubscriptionSummary(schoolId: string) {
-    return this.api.get<PlatformSubscriptionSummary>(`/platform/schools/${schoolId}/subscription-summary`);
-  }
-
-  async getPlatformUsageDashboard(params: { school_id?: string } = {}) {
-    return this.api.get<PlatformUsageDashboardResponse>('/platform/usage', { params });
   }
 
   async getPlatformHealthDashboard(params: { school_id?: string } = {}) {

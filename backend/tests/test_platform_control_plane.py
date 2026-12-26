@@ -42,13 +42,12 @@ def test_platform_school_lifecycle_routes(monkeypatch):
 
 def test_platform_subscription_usage_analytics_and_health_routes(monkeypatch):
     client = _build_app()
-    monkeypatch.setattr(platform.platform_control_plane, "get_subscription_summary", lambda school_id: {"school_id": school_id, "current_plan": "starter", "status": "trial", "usage": {}, "grace_period_days": 7, "payment_status": "pending", "metadata": {}})
     monkeypatch.setattr(platform.platform_control_plane, "get_usage_dashboard", lambda school_id=None: {"items": [{"school_id": SCHOOL_ID, "school_name": "School 1", "students": 10, "teachers": 2, "parents": 8, "staff": 4, "rooms": 6, "attendance_records": 20, "online_tests": 2, "storage_used_gb": 1.25, "database_size_mb": 80, "monthly_active_users": 7}], "total_students": 10, "total_teachers": 2, "total_storage_used_gb": 1.25})
     monkeypatch.setattr(platform.platform_control_plane, "get_health_dashboard", lambda school_id=None: {"items": [{"school_id": SCHOOL_ID, "school_name": "School 1", "api_status": "healthy", "background_jobs": "stable", "queue_status": "idle", "storage_health": "healthy"}]})
     monkeypatch.setattr(platform.platform_control_plane, "get_platform_analytics_overview", lambda: {"total_schools": 2, "active_schools": 1, "trial_schools": 1, "revenue": 99.0, "monthly_growth": 1, "student_count": 10, "teacher_count": 2, "subscriptions": 2})
 
-    assert client.get(f"/api/platform/schools/{SCHOOL_ID}/subscription-summary").status_code == 200
-    assert client.get("/api/platform/usage").status_code == 200
+    assert client.get(f"/api/platform/schools/{SCHOOL_ID}/subscription-summary").status_code == 404  # page removed
+    assert client.get("/api/platform/usage").status_code == 404  # page removed
     assert client.get("/api/platform/health").status_code == 200
     analytics_response = client.get("/api/platform/analytics-overview")
     assert analytics_response.status_code == 200

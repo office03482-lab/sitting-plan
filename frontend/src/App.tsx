@@ -77,9 +77,7 @@ const PlatformNotificationCenterPage = lazy(() => import('@pages/PlatformNotific
 const PlatformOnboardingWizardPage = lazy(() => import('@pages/PlatformOnboardingWizardPage'));
 const PlatformSchoolDetailsPage = lazy(() => import('@pages/PlatformSchoolDetailsPage'));
 const PlatformSchoolsPage = lazy(() => import('@pages/PlatformSchoolsPage'));
-const PlatformSubscriptionCenterPage = lazy(() => import('@pages/PlatformSubscriptionCenterPage'));
 const PlatformSupportCenterPage = lazy(() => import('@pages/PlatformSupportCenterPage'));
-const PlatformUsageDashboardPage = lazy(() => import('@pages/PlatformUsageDashboardPage'));
 const SchoolBackupCenterPage = lazy(() => import('@pages/SchoolBackupCenterPage'));
 const SchoolBrandingPage = lazy(() => import('@pages/SchoolBrandingPage'));
 const SchoolEmailTemplatesPage = lazy(() => import('@pages/SchoolEmailTemplatesPage'));
@@ -576,22 +574,6 @@ function AppShell() {
           element={
             <PlatformAdminRoute>
               <PlatformSchoolDetailsPage />
-            </PlatformAdminRoute>
-          }
-        />
-        <Route
-          path="/platform/subscriptions"
-          element={
-            <PlatformAdminRoute>
-              <PlatformSubscriptionCenterPage />
-            </PlatformAdminRoute>
-          }
-        />
-        <Route
-          path="/platform/usage"
-          element={
-            <PlatformAdminRoute>
-              <PlatformUsageDashboardPage />
             </PlatformAdminRoute>
           }
         />

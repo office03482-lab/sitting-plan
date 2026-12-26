@@ -85,7 +85,6 @@ export default function PlatformSchoolsPage() {
             <div className="mt-4 flex flex-wrap gap-3">
               <button onClick={() => enterSchoolWorkspace(school)} className="rounded-full bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700">Manage School</button>
               <Link to={`/platform/schools/${school.id}`} className="rounded-full bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800">Open Details</Link>
-              <Link to={`/platform/subscriptions?school_id=${school.id}`} className="rounded-full border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">Subscription</Link>
               <Link to={`/platform/support?school_id=${school.id}`} className="rounded-full border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">Support</Link>
             </div>
           </article>
