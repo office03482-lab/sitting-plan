@@ -50,6 +50,8 @@ type PortalOption = {
   idLabel: string;
   idPlaceholder: string;
   twoStep: boolean;
+  color: string;
+  color2: string;
 };
 
 // Staff and admins enter a code from an authenticator app after the password; students and
@@ -63,6 +65,8 @@ const PORTALS: PortalOption[] = [
     idLabel: 'Email or username',
     idPlaceholder: 'you@school.in or your username',
     twoStep: true,
+    color: '#2563eb',
+    color2: '#7c3aed',
   },
   {
     key: 'student_portal',
@@ -72,6 +76,8 @@ const PORTALS: PortalOption[] = [
     idLabel: 'Username',
     idPlaceholder: 'Your student username',
     twoStep: false,
+    color: '#7c3aed',
+    color2: '#db2777',
   },
   {
     key: 'parent_portal',
@@ -81,6 +87,8 @@ const PORTALS: PortalOption[] = [
     idLabel: 'Username',
     idPlaceholder: 'Your parent username',
     twoStep: false,
+    color: '#ea580c',
+    color2: '#e11d48',
   },
   {
     key: 'platform_admin',
@@ -90,6 +98,8 @@ const PORTALS: PortalOption[] = [
     idLabel: 'Email',
     idPlaceholder: 'admin@company.com',
     twoStep: true,
+    color: '#0d9488',
+    color2: '#2563eb',
   },
 ];
 
@@ -195,10 +205,6 @@ export default function Login() {
       setError(`Please enter your ${portal.idLabel.toLowerCase()} and password.`);
       return;
     }
-    if (portalIntent === 'school_erp' && !looksLikeEmail(trimmedIdentifier) && !schoolHint) {
-      setError(SCHOOL_CONTEXT_MESSAGE);
-      return;
-    }
 
     setLoading(true);
     setError(null);
@@ -216,7 +222,12 @@ export default function Login() {
         setSessionConflict(requestError?.conflict || null);
         return;
       }
-      setError(errorText(requestError, 'Sign-in failed. Please try again.'));
+      const text = errorText(requestError, 'Sign-in failed. Please try again.');
+      setError(
+        portalIntent === 'school_erp' && !looksLikeEmail(trimmedIdentifier) && !schoolHint && text.includes('not right')
+          ? `${text} ${SCHOOL_CONTEXT_MESSAGE}`
+          : text,
+      );
     } finally {
       setLoading(false);
     }
@@ -276,7 +287,18 @@ export default function Login() {
   const setup = challenge?.setup || null;
 
   return (
-    <div className="lp" style={{ ['--lp-primary' as any]: primary, ['--lp-accent' as any]: accent }}>
+    <div
+      className="lp"
+      style={{
+        ['--lp-primary' as any]: primary,
+        ['--lp-accent' as any]: accent,
+        ['--lp-tab' as any]: portal.color,
+        ['--lp-tab2' as any]: portal.color2,
+      }}
+    >
+      <div className="lp-blob lp-blob--one" aria-hidden />
+      <div className="lp-blob lp-blob--two" aria-hidden />
+      <div className="lp-blob lp-blob--three" aria-hidden />
       <div className="lp-shell">
         <section className="lp-form-side">
           <header className="lp-brand">
@@ -293,27 +315,40 @@ export default function Login() {
               <p className="lp-subtitle">Choose who you are, then sign in.</p>
 
               <div className="lp-portals" role="tablist" aria-label="Who is signing in">
-                {PORTALS.map(({ key, label, Icon }) => (
+                {PORTALS.map(({ key, label, Icon, color, color2 }) => (
                   <button
                     key={key}
+                    style={{ ['--tab' as any]: color, ['--tab2' as any]: color2 }}
                     type="button"
                     role="tab"
                     aria-selected={portalIntent === key}
                     className={`lp-portal ${portalIntent === key ? 'lp-portal--active' : ''}`}
                     onClick={() => choosePortal(key)}
                   >
-                    <Icon className="lp-portal__icon" aria-hidden />
+                    <span className="lp-portal__bubble"><Icon className="lp-portal__icon" aria-hidden /></span>
                     <span>{label}</span>
                   </button>
                 ))}
               </div>
               <p className="lp-portal-hint">{portal.hint}</p>
+              {portal.twoStep ? (
+                <ol className="lp-progress" aria-label="Sign-in steps">
+                  <li className="lp-progress__step lp-progress__step--on"><span>1</span>Password</li>
+                  <li className="lp-progress__bar" aria-hidden />
+                  <li className="lp-progress__step"><span>2</span><ShieldCheck className="lp-progress__icon" aria-hidden />Authenticator code</li>
+                </ol>
+              ) : null}
             </>
           ) : (
             <>
               <button type="button" className="lp-back" onClick={backToPassword} disabled={loading}>
                 <ArrowLeft className="lp-back__icon" aria-hidden /> Back
               </button>
+              <ol className="lp-progress" aria-label="Sign-in steps">
+                <li className="lp-progress__step lp-progress__step--done"><span>✓</span>Password</li>
+                <li className="lp-progress__bar lp-progress__bar--on" aria-hidden />
+                <li className="lp-progress__step lp-progress__step--on"><span>2</span><ShieldCheck className="lp-progress__icon" aria-hidden />Authenticator code</li>
+              </ol>
               <h1 className="lp-title">{setup ? 'Set up two-step sign-in' : 'Enter your code'}</h1>
               <p className="lp-subtitle">
                 {setup
@@ -363,13 +398,7 @@ export default function Login() {
                 </label>
 
                 <div className="lp-row">
-                  {portal.twoStep ? (
-                    <span className="lp-badge">
-                      <ShieldCheck className="lp-badge__icon" aria-hidden /> Code from authenticator app needed
-                    </span>
-                  ) : (
-                    <span />
-                  )}
+                  <span />
                   <button
                     type="button"
                     className="lp-link"
@@ -490,11 +519,19 @@ export default function Login() {
           padding: 20px;
           box-sizing: border-box;
           font-family: 'Nunito', 'DM Sans', system-ui, sans-serif;
-          background:
-            radial-gradient(1200px 600px at 10% -10%, color-mix(in srgb, var(--lp-accent) 22%, transparent), transparent 60%),
-            radial-gradient(900px 500px at 110% 110%, color-mix(in srgb, var(--lp-primary) 30%, transparent), transparent 60%),
-            #eef2f9;
+          position: relative;
+          overflow: hidden;
+          background: linear-gradient(135deg, #eef2ff 0%, #fdf2f8 45%, #fff7ed 100%);
         }
+        .lp-blob {
+          position: absolute; border-radius: 50%; filter: blur(70px); opacity: 0.55; pointer-events: none;
+          animation: lp-float 18s ease-in-out infinite alternate;
+        }
+        .lp-blob--one { width: 520px; height: 520px; left: -140px; top: -160px; background: var(--lp-tab); transition: background 0.6s; }
+        .lp-blob--two { width: 460px; height: 460px; right: -120px; bottom: -160px; background: var(--lp-tab2); animation-delay: -6s; transition: background 0.6s; }
+        .lp-blob--three { width: 300px; height: 300px; left: 45%; top: 55%; background: var(--lp-accent); opacity: 0.35; animation-delay: -12s; }
+        @keyframes lp-float { from { transform: translate(0, 0) scale(1); } to { transform: translate(40px, 30px) scale(1.08); } }
+        @media (prefers-reduced-motion: reduce) { .lp-blob { animation: none; } }
         .lp *, .lp *::before, .lp *::after { box-sizing: border-box; }
 
         .lp-shell {
@@ -506,7 +543,10 @@ export default function Login() {
           background: #ffffff;
           border-radius: 28px;
           overflow: hidden;
-          box-shadow: 0 30px 80px rgba(15, 23, 42, 0.16), 0 2px 6px rgba(15, 23, 42, 0.06);
+          position: relative;
+          z-index: 1;
+          border: 1px solid rgba(255, 255, 255, 0.7);
+          box-shadow: 0 30px 80px color-mix(in srgb, var(--lp-tab) 22%, rgba(15, 23, 42, 0.12)), 0 2px 6px rgba(15, 23, 42, 0.06);
         }
 
         .lp-form-side {
@@ -522,7 +562,12 @@ export default function Login() {
         .lp-brand__name { margin: 0; font-weight: 800; font-size: 17px; line-height: 1.2; }
         .lp-brand__tagline { margin: 2px 0 0; font-size: 13px; color: var(--lp-muted); }
 
-        .lp-title { margin: 0; font-size: 28px; font-weight: 800; letter-spacing: -0.01em; }
+        .lp-title {
+          margin: 0; font-size: 30px; font-weight: 900; letter-spacing: -0.02em;
+          background: linear-gradient(90deg, var(--lp-tab), var(--lp-tab2));
+          -webkit-background-clip: text; background-clip: text; color: transparent;
+          transition: background 0.4s;
+        }
         .lp-subtitle { margin: 6px 0 20px; color: var(--lp-muted); font-size: 14.5px; line-height: 1.5; }
 
         .lp-portals {
@@ -549,13 +594,42 @@ export default function Login() {
           cursor: pointer;
           transition: background 0.15s, color 0.15s, box-shadow 0.15s;
         }
-        .lp-portal:hover { color: var(--lp-ink); }
+        .lp-portal:hover { color: var(--tab); }
+        .lp-portal__bubble {
+          display: grid; place-items: center; width: 36px; height: 36px; border-radius: 12px;
+          background: color-mix(in srgb, var(--tab) 12%, #ffffff); color: var(--tab);
+          transition: background 0.2s, color 0.2s, transform 0.2s;
+        }
+        .lp-portal:hover .lp-portal__bubble { transform: translateY(-2px); }
         .lp-portal--active {
           background: #ffffff;
-          color: var(--lp-primary);
-          box-shadow: 0 4px 14px rgba(15, 23, 42, 0.1);
+          color: var(--tab);
+          box-shadow: 0 6px 18px color-mix(in srgb, var(--tab) 25%, transparent);
         }
-        .lp-portal__icon { width: 20px; height: 20px; }
+        .lp-portal--active .lp-portal__bubble {
+          background: linear-gradient(135deg, var(--tab), var(--tab2)); color: #ffffff;
+        }
+        .lp-portal__icon { width: 19px; height: 19px; }
+        .lp-progress {
+          list-style: none; margin: -6px 0 16px; padding: 10px 12px;
+          display: flex; align-items: center; gap: 8px;
+          border-radius: 14px; background: color-mix(in srgb, var(--lp-tab) 7%, #ffffff);
+          border: 1px solid color-mix(in srgb, var(--lp-tab) 18%, #ffffff);
+          font-size: 13px; font-weight: 700; color: var(--lp-muted);
+        }
+        .lp-progress__step { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+        .lp-progress__step span {
+          display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%;
+          background: #e5e9f2; color: var(--lp-muted); font-size: 12px; font-weight: 800;
+        }
+        .lp-progress__step--on { color: var(--lp-tab); }
+        .lp-progress__step--on span, .lp-progress__step--done span {
+          background: linear-gradient(135deg, var(--lp-tab), var(--lp-tab2)); color: #ffffff;
+        }
+        .lp-progress__step--done { color: #16a34a; }
+        .lp-progress__icon { width: 15px; height: 15px; }
+        .lp-progress__bar { flex: 1; height: 3px; min-width: 18px; border-radius: 3px; background: #e5e9f2; }
+        .lp-progress__bar--on { background: linear-gradient(90deg, var(--lp-tab), var(--lp-tab2)); }
         .lp-portal-hint { margin: 10px 2px 18px; font-size: 13px; color: var(--lp-muted); }
 
         .lp-back {
@@ -578,10 +652,11 @@ export default function Login() {
           transition: border-color 0.15s, box-shadow 0.15s, background 0.15s;
         }
         .lp-input:focus-within {
-          border-color: var(--lp-primary);
+          border-color: var(--lp-tab);
           background: #ffffff;
-          box-shadow: 0 0 0 4px color-mix(in srgb, var(--lp-primary) 14%, transparent);
+          box-shadow: 0 0 0 4px color-mix(in srgb, var(--lp-tab) 16%, transparent);
         }
+        .lp-input:focus-within .lp-input__icon { color: var(--lp-tab); }
         .lp-input input {
           flex: 1; min-width: 0; height: 100%;
           border: 0; outline: 0; background: transparent;
@@ -603,14 +678,14 @@ export default function Login() {
         .lp-link {
           display: inline-flex; align-items: center; gap: 5px;
           border: 0; background: transparent; padding: 0;
-          color: var(--lp-primary); font: inherit; font-size: 13.5px; font-weight: 700; cursor: pointer;
+          color: var(--lp-tab); font: inherit; font-size: 13.5px; font-weight: 700; cursor: pointer;
         }
         .lp-link:hover { text-decoration: underline; }
         .lp-link__icon { width: 14px; height: 14px; }
 
         .lp-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; font-size: 14px; }
         .lp-steps li { display: flex; gap: 10px; align-items: flex-start; }
-        .lp-steps__icon { width: 18px; height: 18px; color: var(--lp-primary); flex: none; margin-top: 1px; }
+        .lp-steps__icon { width: 18px; height: 18px; color: var(--lp-tab); flex: none; margin-top: 1px; }
         .lp-qr {
           display: flex; gap: 14px; align-items: center;
           padding: 12px; border: 1.5px dashed var(--lp-line); border-radius: 16px; background: #fbfcfe;
@@ -641,12 +716,13 @@ export default function Login() {
         .lp-submit {
           display: flex; align-items: center; justify-content: center; gap: 8px;
           height: 52px; border: 0; border-radius: 14px; cursor: pointer;
-          background: linear-gradient(135deg, var(--lp-primary), color-mix(in srgb, var(--lp-primary) 70%, #3b82f6));
+          background: linear-gradient(135deg, var(--lp-tab), var(--lp-tab2));
+          background-size: 160% 160%;
           color: #ffffff; font: inherit; font-size: 16px; font-weight: 800;
-          box-shadow: 0 10px 24px color-mix(in srgb, var(--lp-primary) 30%, transparent);
+          box-shadow: 0 12px 26px color-mix(in srgb, var(--lp-tab) 35%, transparent);
           transition: transform 0.12s, box-shadow 0.12s, opacity 0.12s;
         }
-        .lp-submit:hover:not(:disabled) { transform: translateY(-1px); }
+        .lp-submit:hover:not(:disabled) { transform: translateY(-1px); background-position: 100% 0; }
         .lp-submit:disabled { opacity: 0.75; cursor: progress; }
         .lp-submit__icon { width: 18px; height: 18px; }
         .lp-spinner {
@@ -670,7 +746,9 @@ export default function Login() {
           overflow: hidden;
           background:
             radial-gradient(circle at 20% 10%, rgba(255, 255, 255, 0.10), transparent 40%),
-            linear-gradient(150deg, var(--lp-primary) 0%, color-mix(in srgb, var(--lp-primary) 75%, #000000) 100%);
+            radial-gradient(circle at 85% 90%, color-mix(in srgb, var(--lp-tab2) 55%, transparent), transparent 45%),
+            linear-gradient(150deg, var(--lp-primary) 0%, color-mix(in srgb, var(--lp-primary) 60%, var(--lp-tab)) 60%, color-mix(in srgb, var(--lp-primary) 70%, #000000) 100%);
+          transition: background 0.6s;
           color: #ffffff;
         }
         .lp-hero__glow { position: absolute; border-radius: 50%; filter: blur(30px); pointer-events: none; }

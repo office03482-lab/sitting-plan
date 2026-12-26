@@ -57,9 +57,11 @@ def test_email_is_used_as_it_is(monkeypatch):
     assert supabase_account_security.find_login_email("Kushal@School.in") == "kushal@school.in"
 
 
-def test_school_username_needs_the_login_pages_school(monkeypatch):
-    _fake_tables(monkeypatch, {})
-    assert supabase_account_security.find_login_email("student01") is None
+def test_username_without_a_school_link_is_found_across_schools_when_unique(monkeypatch):
+    store = {"profiles": [{"id": "p1", "email": "kushal@x.in", "display_name": "kushal", "metadata": {}}]}
+    _fake_tables(monkeypatch, store)
+    assert supabase_account_security.find_login_email("kushal") == "kushal@x.in"
+    assert not [t for t, _ in store["calls"] if t == "school_memberships"]
 
 
 def test_username_with_filter_characters_is_refused(monkeypatch):

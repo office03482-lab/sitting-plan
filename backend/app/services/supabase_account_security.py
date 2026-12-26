@@ -2773,7 +2773,8 @@ def find_login_email(identifier: str, *, school_id: str | None = None, portal_in
     - An email is used as it is.
     - A username is looked up among all profiles by the same fields as before (display name,
       metadata.username, metadata.portal_access.username), with a filter, not the first 500 rows.
-    - On the school ERP portal a username must belong to an active member of the login page's school.
+    - When the login page belongs to a school (school link or domain), the username must belong to an
+      active member of that school; without one it is looked up across all schools.
     - Two profiles with the same username: None (the person signs in with their email).
     """
     normalized = _normalize(identifier)
@@ -2782,8 +2783,6 @@ def find_login_email(identifier: str, *, school_id: str | None = None, portal_in
     if "@" in normalized:
         return normalized.lower()
     if not USERNAME_PATTERN.match(normalized):
-        return None
-    if portal_intent not in ("platform_admin", "student_portal", "parent_portal") and not _normalize(school_id):
         return None
     pattern = normalized.replace("*", "")
     rows = list(

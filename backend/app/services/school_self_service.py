@@ -688,6 +688,9 @@ def _resolve_public_school(*, school_hint: str | None = None, hostname: str | No
     """The school a login page belongs to (by ?school= hint or by host name), and the self-service profiles."""
     normalized_hint = _normalize(school_hint).lower()
     normalized_host = _normalize_hostname(hostname)
+    if normalized_host in {"localhost", "127.0.0.1", "::1"} or normalized_host.endswith(".localhost"):
+        # A local address names no school: the same as opening the page without a school link.
+        normalized_host = ""
     query = _public_table("schools").select("id,name,slug,school_code,metadata,timezone,contact_email,contact_phone")
     rows = [dict(row) for row in list(query.execute().data or [])]
     profiles = {
