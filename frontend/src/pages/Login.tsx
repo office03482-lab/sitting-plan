@@ -108,10 +108,27 @@ function looksLikeEmail(value: string): boolean {
 }
 
 /** Supabase gives the QR code as an SVG data URL that is not URL-encoded; encode it for <img>. */
-function qrImageSource(qr: string): string {
-  const match = /^data:image\/svg\+xml;[^,]*,(.*)$/s.exec(qr);
-  if (!match) return qr;
-  const svg = match[1].trim().startsWith('<') ? match[1] : decodeURIComponent(match[1]);
+/** Supabase gives the QR code as SVG, as "data:img/svg+xml;utf-8,<svg…>" (note: "img", and the
+ * SVG not URL-encoded), so browsers cannot show it as it is. Turn any of its forms into a proper URL. */
+export function qrImageSource(qr: string): string {
+  const text = (qr || '').trim();
+  let svg = '';
+  if (text.startsWith('<')) {
+    svg = text;
+  } else {
+    const match = /^data:[^,]*svg[^,]*,([\s\S]*)$/i.exec(text);
+    if (!match) return text;
+    const body = match[1].trim();
+    if (/;base64/i.test(text.slice(0, text.indexOf(',')))) {
+      try {
+        svg = atob(body);
+      } catch {
+        return text;
+      }
+    } else {
+      svg = body.startsWith('<') ? body : decodeURIComponent(body);
+    }
+  }
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }
 
