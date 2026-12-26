@@ -397,6 +397,10 @@ def _build_synthetic_user_from_supabase(principal: dict[str, Any]) -> User:
     return synthetic_user
 
 
+class _SkipLocalLookup(Exception):
+    """A non-local token skips the local users table."""
+
+
 def _resolve_request_principal(
     request: Request,
     payload: dict[str, Any],
@@ -408,8 +412,13 @@ def _resolve_request_principal(
 
     user_id_raw = payload.get("sub")
     user = None
+    # Only a token this server issued can stand for a local (legacy) user. A Supabase login is
+    # never matched to a local user by its email: that would give it the local user's role.
+    is_local_token = payload.get("_token_source") == "local"
 
     try:
+        if not is_local_token:
+            raise _SkipLocalLookup()
         try:
             user_id = int(str(user_id_raw))
             logger.info("auth.lookup.by_integer_id", extra={"user_id": user_id})
@@ -422,6 +431,8 @@ def _resolve_request_principal(
             if token_email:
                 logger.info("auth.lookup.by_email", extra={"email": token_email})
                 user = db.query(User).filter(func.lower(User.email) == token_email).first()
+    except _SkipLocalLookup:
+        pass
     except ProgrammingError:
         logger.warning("auth.lookup.users_table_missing", exc_info=True)
 
@@ -442,8 +453,9 @@ def _resolve_request_principal(
             auth_source = principal.get("auth_source") or "supabase"
             role_key = str(principal.get("role_key") or "")
             membership_id = str(principal.get("membership_id") or "")
-            if not school_id:
-                school_id = _normalize_school_id(principal.get("school_id"))
+            # The school is the one of the membership the principal stands on (a token's school
+            # claim only chooses among the user's own memberships, in _load_supabase_principal).
+            school_id = _normalize_school_id(principal.get("school_id"))
 
     if not user:
         logger.warning(
@@ -461,9 +473,9 @@ def _resolve_request_principal(
     if role_key and not getattr(user, "role_key", None):
         user.role_key = role_key
 
+    # The actor's role comes from the membership (role_key), never from a token claim.
     actor_role = str(
-        payload.get("role")
-        or role_key
+        role_key
         or getattr(getattr(user, "role", None), "value", getattr(user, "role", ""))
     ).strip().lower()
     actor_name = str(

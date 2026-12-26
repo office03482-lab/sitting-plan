@@ -11,6 +11,7 @@ from sqlalchemy import inspect
 from sqlalchemy.orm import Session
 
 from app.config import settings
+from app.utils.roles import effective_role_of_row
 from app.models import AuthSecurityEvent, AuthThrottle, School, Token, User
 from app.utils.auth import (
     create_access_token,
@@ -330,7 +331,7 @@ def _token_claims_for_user(user: User, db: Session | None = None) -> dict:
                         profile_id = str(profiles[0]["id"])
                         membership_resp = (
                             supabase.table("school_memberships")
-                            .select("roles(role_key)")
+                            .select("roles(role_key,metadata)")
                             .eq("profile_id", profile_id)
                             .eq("is_active", True)
                             .eq("status", "active")
@@ -341,31 +342,12 @@ def _token_claims_for_user(user: User, db: Session | None = None) -> dict:
                         if memberships:
                             role_data = memberships[0].get("roles")
                             if isinstance(role_data, dict):
-                                role_key = str(role_data.get("role_key") or "")
+                                role_key = effective_role_of_row(role_data)
                 except Exception:
                     pass
 
-            # Fallback: if user is local school admin, resolve role_key from
-            # a platform_admin membership for the resolved school
-            if not role_key and school_id and _is_likely_uuid(school_id):
-                try:
-                    from app.services.supabase_admin import get_supabase_admin_client
-                    supabase = get_supabase_admin_client()
-                    pa_memberships = (
-                        supabase.table("school_memberships")
-                        .select("roles!inner(role_key)")
-                        .eq("school_id", school_id)
-                        .eq("is_active", True)
-                        .eq("status", "active")
-                        .eq("roles.role_key", "platform_admin")
-                        .limit(1)
-                        .execute()
-                    )
-                    memberships = list(pa_memberships.data or [])
-                    if memberships:
-                        role_key = "platform_admin"
-                except Exception:
-                    pass
+            # No fallback: a local user is never given platform_admin because someone else in
+            # "their" school holds it. Only the user's own membership sets role_key.
         except Exception:
             school_id = None
     claims: dict[str, Any] = {

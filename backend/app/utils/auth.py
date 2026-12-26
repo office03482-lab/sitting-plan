@@ -108,6 +108,7 @@ def decode_token(token: str) -> Optional[dict]:
             algorithms=[settings.jwt_algorithm],  # default HS256
         )
         logger.info("decode_token.success.using_local_secret")
+        payload["_token_source"] = "local"
         return _cache_payload(payload)
     except JWTError as exc:
         logger.info("decode_token.local_secret_failed", extra={"error": str(exc)})
@@ -123,6 +124,7 @@ def decode_token(token: str) -> Optional[dict]:
             try:
                 payload = jwt.decode(token, supabase_secret, algorithms=[alg], options={"verify_aud": False, "verify_iss": False})
                 logger.info("decode_token.success.using_supabase_secret", extra={"algorithm": alg})
+                payload["_token_source"] = "supabase"
                 return _cache_payload(payload)
             except JWTError as exc:
                 logger.info("decode_token.supabase_secret_failed", extra={"algorithm": alg, "error": str(exc)})
@@ -161,12 +163,15 @@ def decode_token(token: str) -> Optional[dict]:
             response.raise_for_status()
             user = response.json()
             if user:
+                # user_metadata is written by the user themselves (supabase.auth.updateUser):
+                # it never decides a role or a school. Those come from the user's memberships.
                 app_metadata = user.get("app_metadata") or {}
                 user_metadata = user.get("user_metadata") or {}
                 payload = {
+                    "_token_source": "supabase",
                     "sub": str(user.get("id") or ""),
                     "email": str(user.get("email") or ""),
-                    "role": str(app_metadata.get("role") or user_metadata.get("role") or ""),
+                    "role": "authenticated",
                     "full_name": str(
                         user_metadata.get("full_name")
                         or user_metadata.get("name")
@@ -174,13 +179,9 @@ def decode_token(token: str) -> Optional[dict]:
                         or ""
                     ),
                     "profile_id": str(user.get("id") or ""),
-                    "school_id": str(app_metadata.get("school_id") or user_metadata.get("school_id") or ""),
-                    "active_school_id": str(
-                        app_metadata.get("active_school_id") or user_metadata.get("active_school_id") or ""
-                    ),
-                    "current_school_id": str(
-                        app_metadata.get("current_school_id") or user_metadata.get("current_school_id") or ""
-                    ),
+                    "school_id": str(app_metadata.get("school_id") or ""),
+                    "active_school_id": str(app_metadata.get("active_school_id") or ""),
+                    "current_school_id": str(app_metadata.get("current_school_id") or ""),
                     "type": "access",
                 }
                 logger.info("decode_token.success.using_supabase_auth_api")
