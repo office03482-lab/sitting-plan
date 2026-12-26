@@ -15,6 +15,7 @@ from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.orm import Session
 
 from app.config import settings
+from app.utils.roles import effective_role_key
 from app.database import get_db
 from app.models import User, UserRole
 from app.services.supabase_admin import get_supabase_admin_client
@@ -98,16 +99,8 @@ def _normalize_role_key(role_key: str | None) -> str:
 
 
 def _map_supabase_role_to_legacy_role(role_key: str | None, role_metadata: dict[str, Any] | None = None) -> UserRole:
-    if isinstance(role_metadata, dict):
-        legacy_role = _normalize_role_key(role_metadata.get("legacy_role"))
-        if legacy_role == "admin":
-            return UserRole.ADMIN
-        if legacy_role == "teacher":
-            return UserRole.TEACHER
-        if legacy_role == "store_manager":
-            return UserRole.STORE_MANAGER
-        if legacy_role == "viewer":
-            return UserRole.VIEWER
+    """The legacy role of an effective role key (see app.utils.roles): one rule, no second opinion from metadata."""
+    del role_metadata
     normalized = _normalize_role_key(role_key)
     if normalized in {"platform_admin", "school_admin"}:
         return UserRole.ADMIN
@@ -119,10 +112,8 @@ def _map_supabase_role_to_legacy_role(role_key: str | None, role_metadata: dict[
 
 
 def _map_supabase_role_to_user_type(role_key: str | None, role_metadata: dict[str, Any] | None = None) -> str:
-    if isinstance(role_metadata, dict):
-        configured = str(role_metadata.get("user_type") or "").strip().lower()
-        if configured in {"teaching", "non_teaching", "student"}:
-            return configured
+    """The user type follows the role: a teacher teaches, a student is a student, everyone else is non-teaching."""
+    del role_metadata
     normalized = _normalize_role_key(role_key)
     if normalized == "teacher":
         return "teaching"
@@ -297,8 +288,10 @@ def _load_supabase_principal(payload: dict[str, Any], *, profile_id: str, email:
                 permissions.append(str(permission_key).strip().lower())
 
     _t1 = time.monotonic()
-    role_key = _normalize_role_key(role.get("role_key"))
+    role_record_key = _normalize_role_key(role.get("role_key"))
     role_metadata = role.get("metadata") if isinstance(role.get("metadata"), dict) else None
+    # A managed (per-user) role stands for the school role chosen for it: one rule everywhere.
+    role_key = effective_role_key(role_record_key, role_metadata)
     logger.info("auth.load_supabase_principal.timing", extra={
         "profile_id": profile_id,
         "duration_ms": round((_t1 - _t0) * 1000),
@@ -319,6 +312,7 @@ def _load_supabase_principal(payload: dict[str, Any], *, profile_id: str, email:
         "username": str(profile.get("display_name") or profile.get("email") or payload.get("email") or "").strip(),
         "is_active": bool(profile.get("is_active")),
         "role_key": role_key,
+        "role_record_key": role_record_key,
         "role": _map_supabase_role_to_legacy_role(role_key, role_metadata),
         "user_type": _map_supabase_role_to_user_type(role_key, role_metadata),
         "permissions": permissions,

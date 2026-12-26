@@ -138,27 +138,30 @@ def _resolve_staff_member(school_id: str, actor: dict[str, Any]) -> dict[str, An
 
 
 def _resolve_staff_member_uncached(school_id: str, actor: dict[str, Any]) -> dict[str, Any] | None:
+    """The staff record of the signed-in user: the one linked to their login (staff_members.profile_id).
+
+    Without a link, only an exact email match on a record no other login holds counts. A name
+    never does: two people can share one, and a guess would show someone else's timetable.
+    """
     profile_id = _normalize(actor.get("profile_id"))
     email = _normalize(actor.get("email")).lower()
-    name = _normalize(actor.get("name"))
-    query = (
-        get_supabase_admin_client()
-        .table("staff_members")
-        .select("id, profile_id, full_name, email, department, staff_type, is_active")
-        .eq("school_id", school_id)
-        .eq("is_active", True)
-    )
+    columns = "id, profile_id, full_name, email, department, staff_type, is_active"
+
+    def active_staff():
+        # A fresh query each time: the builder keeps every filter added to it.
+        return get_supabase_admin_client().table("staff_members").select(columns).eq("school_id", school_id).eq("is_active", True)
+
     if profile_id:
-        rows = list(query.eq("profile_id", profile_id).limit(1).execute().data or [])
+        rows = list(active_staff().eq("profile_id", profile_id).limit(1).execute().data or [])
         if rows:
             return dict(rows[0])
-    if email:
-        rows = list(query.ilike("email", email).limit(1).execute().data or [])
-        if rows:
-            return dict(rows[0])
-    if name:
-        rows = list(query.ilike("full_name", name).limit(5).execute().data or [])
-        if rows:
+    if email and "@" in email and not email.endswith("@local.app"):
+        rows = [
+            row
+            for row in (active_staff().ilike("email", email).limit(2).execute().data or [])
+            if not _normalize(row.get("profile_id"))
+        ]
+        if len(rows) == 1:
             return dict(rows[0])
     return None
 

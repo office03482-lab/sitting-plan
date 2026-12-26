@@ -83,7 +83,6 @@ def test_teacher_scope_is_enforced_for_list_count_get_and_export(monkeypatch):
     )
     client = TestClient(app)
 
-    monkeypatch.setattr(timetable, "_resolve_actor_teacher_scope", lambda school_id, actor: ("teacher-1", "teacher one"))
     monkeypatch.setattr(
         timetable,
         "list_timetable_entries_supabase",

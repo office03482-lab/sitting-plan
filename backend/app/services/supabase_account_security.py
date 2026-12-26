@@ -14,6 +14,7 @@ from fastapi import HTTPException, status
 from openpyxl import Workbook
 
 from app.services.supabase_admin import get_supabase_admin_client
+from app.utils.roles import effective_role_of_row
 
 logger = logging.getLogger(__name__)
 
@@ -737,12 +738,10 @@ def _selected_role_from_membership(membership: dict[str, Any] | None) -> str:
     role_data = membership.get("roles") if isinstance(membership, dict) else None
     if isinstance(role_data, list):
         role_data = role_data[0] if role_data else None
-    metadata = _json_object((role_data or {}).get("metadata")) if isinstance(role_data, dict) else {}
-    selected_role = _normalize_role_key(metadata.get("role_key"))
-    if selected_role:
-        return selected_role
-    role_key = _normalize_role_key((role_data or {}).get("role_key")) if isinstance(role_data, dict) else ""
-    return role_key or "viewer"
+    if not isinstance(role_data, dict):
+        return "viewer"
+    # Never platform admin from a managed role's metadata (app.utils.roles).
+    return effective_role_of_row({**role_data, "metadata": _json_object(role_data.get("metadata"))}) or "viewer"
 
 
 def _normalize_scope_value(value: Any) -> str:
@@ -1388,7 +1387,7 @@ def _serialize_portal_status(
     role_data = membership.get("roles") if isinstance(membership, dict) else None
     if isinstance(role_data, list):
         role_data = role_data[0] if role_data else None
-    role_key = _normalize_role_key((role_data or {}).get("role_key") if isinstance(role_data, dict) else None)
+    role_key = _selected_role_from_membership(membership) if isinstance(role_data, dict) else ""
     role_id = _normalize(membership.get("role_id")) if isinstance(membership, dict) else ""
     permission_count = len((permissions_by_role or {}).get(role_id, [])) if role_id else 0
     return {
@@ -1748,7 +1747,7 @@ def create_or_reset_staff_account(
             "profile_id": profile_id,
             "username": username,
             "login_email": _normalize_optional(_load_profile(profile_id).get("email")),
-            "role_key": _normalize_role_key((role_data or {}).get("role_key")) if isinstance(role_data, dict) else selected_role,
+            "role_key": _selected_role_from_membership(membership) if isinstance(role_data, dict) else selected_role,
             "skipped": True,
             "skip_reason": "account_exists",
         }

@@ -73,14 +73,6 @@ def get_day_of_week_from_date(date_str: str) -> str:
     return DAY_NAMES[d.weekday()]
 
 
-def require_timetable_manage_access(
-    actor: dict[str, str] = Depends(get_authenticated_actor_context),
-) -> dict[str, str]:
-    if actor.get("role") == UserRole.TEACHER.value:
-        raise HTTPException(status_code=403, detail="Teachers can only view their own timetable")
-    return actor
-
-
 def require_timetable_view_scope(
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict[str, str] = Depends(get_authenticated_actor_context),
@@ -109,59 +101,6 @@ def require_timetable_manage_scope(
         permission_key="timetable.manage",
         include_staff=True,
     )
-
-
-def _resolve_actor_teacher_scope(school_id: str, actor: dict[str, Any]) -> tuple[str | None, str]:
-    actor_email = str(actor.get("email") or "").strip()
-    actor_name = str(actor.get("name") or "").strip()
-    if not actor_email and not actor_name:
-        return None, actor_name.casefold()
-
-    query = (
-        get_supabase_admin_client()
-        .table("staff_members")
-        .select("id, full_name")
-        .eq("school_id", school_id)
-        .eq("is_active", True)
-        .eq("staff_type", "teaching")
-    )
-    if actor_email:
-        query = query.ilike("email", actor_email)
-    else:
-        query = query.ilike("full_name", actor_name)
-    response = query.limit(1).execute()
-    rows = list(response.data or [])
-    if rows:
-        return str(rows[0].get("id") or "").strip() or None, str(rows[0].get("full_name") or actor_name).strip().casefold()
-    return None, actor_name.casefold()
-
-
-def _filter_rows_for_teacher_actor(rows: list[dict[str, Any]], school_id: str, actor: dict[str, Any]) -> list[dict[str, Any]]:
-    if actor.get("role") != UserRole.TEACHER.value:
-        return rows
-    actor_teacher_id, actor_teacher_name = _resolve_actor_teacher_scope(school_id, actor)
-    filtered: list[dict[str, Any]] = []
-    for row in rows:
-        if actor_teacher_id and str(row.get("teacher_id") or row.get("staff_member_id") or "").strip() == actor_teacher_id:
-            filtered.append(row)
-            continue
-        teacher_name = str(row.get("teacher_name") or "").strip().casefold()
-        if actor_teacher_name and teacher_name and teacher_name == actor_teacher_name:
-            filtered.append(row)
-    return filtered
-
-
-def _enforce_teacher_entry_scope(entry: dict[str, Any], school_id: str, actor: dict[str, Any]) -> None:
-    if actor.get("role") != UserRole.TEACHER.value:
-        return
-    actor_teacher_id, actor_teacher_name = _resolve_actor_teacher_scope(school_id, actor)
-    entry_teacher_id = str(entry.get("teacher_id") or entry.get("staff_member_id") or "").strip()
-    entry_teacher_name = str(entry.get("teacher_name") or "").strip().casefold()
-    if actor_teacher_id and entry_teacher_id == actor_teacher_id:
-        return
-    if actor_teacher_name and entry_teacher_name and entry_teacher_name == actor_teacher_name:
-        return
-    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Teachers can only view their own timetable")
 
 
 def _filter_rows_for_scope(rows: list[dict[str, Any]], context: PermissionScopeContext) -> list[dict[str, Any]]:

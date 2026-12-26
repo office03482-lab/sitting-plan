@@ -9,6 +9,7 @@ from typing import Any
 from fastapi import HTTPException
 
 from app.services.ai_provider import AIProviderError, generate_json
+from app.utils.roles import effective_role_of_row
 from app.services.supabase_ai_tutor import (
     _ai_table,
     _build_context_snapshot,
@@ -189,18 +190,19 @@ def _confidence_score(*, input_type: str, text: str, subject_confidence: float, 
 def _teacher_escalation_target(school_id: str) -> str | None:
     response = (
         _public_table("school_memberships")
-        .select("profile_id,roles!inner(role_key)")
+        .select("profile_id,roles!inner(role_key,metadata)")
         .eq("school_id", school_id)
         .eq("is_active", True)
         .eq("status", "active")
-        .eq("roles.role_key", "teacher")
-        .limit(1)
         .execute()
     )
-    rows = list(response.data or [])
-    if not rows:
-        return None
-    return _normalize(rows[0].get("profile_id")) or None
+    # A teacher made in Access Control has a managed role: read the role it stands for.
+    for row in list(response.data or []):
+        role = row.get("roles")
+        role = role[0] if isinstance(role, list) and role else role
+        if effective_role_of_row(role if isinstance(role, dict) else None) == "teacher":
+            return _normalize(row.get("profile_id")) or None
+    return None
 
 
 def _select_related_tests(school_id: str, student: dict[str, Any] | None, topic: str) -> list[dict[str, Any]]:

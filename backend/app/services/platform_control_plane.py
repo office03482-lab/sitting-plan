@@ -8,6 +8,7 @@ from typing import Any
 from fastapi import HTTPException
 from postgrest.exceptions import APIError as PostgrestAPIError
 
+from app.utils.roles import effective_role_of_row
 from app.services.supabase_account_security import (
     _create_or_update_auth_user,
     _default_portal_login_email,
@@ -946,7 +947,7 @@ def run_support_action(school_id: str, action: str, *, actor_profile_id: str | N
     elif action == "impersonate_school_admin":
         memberships = (
             _public_table("school_memberships")
-            .select("profile_id,roles(role_key,role_name)")
+            .select("profile_id,roles(role_key,role_name,metadata)")
             .eq("school_id", school_id)
             .eq("status", "active")
             .execute()
@@ -956,7 +957,7 @@ def run_support_action(school_id: str, action: str, *, actor_profile_id: str | N
         admin_membership = next(
             (
                 item for item in memberships
-                if _normalize((item.get("roles")[0].get("role_key") if isinstance(item.get("roles"), list) and item.get("roles") else (item.get("roles") or {}).get("role_key"))) == "school_admin"
+                if effective_role_of_row(item.get("roles")[0] if isinstance(item.get("roles"), list) and item.get("roles") else item.get("roles")) == "school_admin"
             ),
             None,
         )
@@ -1235,8 +1236,7 @@ def regenerate_school_admin_credentials(school_id: str, *, actor_profile_id: str
     admin_membership = next(
         (
             item for item in memberships
-            if _normalize(((item.get("roles")[0] if isinstance(item.get("roles"), list) and item.get("roles") else item.get("roles") or {}).get("metadata") or {}).get("role_key")) == "school_admin"
-            or _normalize((item.get("roles")[0] if isinstance(item.get("roles"), list) and item.get("roles") else item.get("roles") or {}).get("role_key")) == "school_admin"
+            if effective_role_of_row(item.get("roles")[0] if isinstance(item.get("roles"), list) and item.get("roles") else item.get("roles")) == "school_admin"
         ),
         None,
     )

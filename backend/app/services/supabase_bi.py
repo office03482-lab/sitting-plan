@@ -12,6 +12,7 @@ from typing import Any
 from fastapi import HTTPException
 
 from app.services.supabase_admin import get_supabase_admin_client
+from app.utils.roles import effective_role_of_row
 
 logger = logging.getLogger("bi.performance")
 
@@ -271,7 +272,7 @@ def _refresh_staff_dimension(school_id: str) -> list[dict[str, Any]]:
                 "membership_id": membership.get("id"),
                 "staff_member_id": staff_member.get("id"),
                 "role_id": membership.get("role_id"),
-                "role_key": role.get("role_key"),
+                "role_key": effective_role_of_row(role) or None,
                 "full_name": profile.get("full_name") or profile.get("display_name") or profile.get("email") or "Staff",
                 "email": profile.get("email"),
                 "user_type": (profile.get("metadata") or {}).get("user_type") if isinstance(profile.get("metadata"), dict) else None,

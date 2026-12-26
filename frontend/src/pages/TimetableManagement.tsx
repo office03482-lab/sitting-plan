@@ -190,26 +190,24 @@ const TimetableManagement: React.FC = () => {
     const teacherList = ensureArray<Teacher>(teachers);
     const entryList = ensureArray<TimetableView>(entries);
     if (!isTeacherSelfView) return teacherList;
-    if (teacherList.length === 0) {
-      const teacherMap = new Map<string, Teacher>();
-      entryList.forEach((entry) => {
-        if (!entry.teacher_id) return;
-        const teacherKey = String(entry.teacher_id);
-        if (teacherMap.has(teacherKey)) return;
-        teacherMap.set(teacherKey, {
-          id: entry.teacher_id,
-          name: String(entry.teacher_name || user?.full_name || 'Teacher'),
-          subject: String(entry.subject || 'Assigned Subject'),
-          email: user?.email,
-          phone: '',
-          school_id: effectiveSchoolId,
-          is_active: true,
-        } as Teacher);
-      });
-      return Array.from(teacherMap.values());
-    }
-    const actorName = String(user?.full_name || '').trim().toLowerCase();
-    return teacherList.filter((teacher) => String(teacher.name || '').trim().toLowerCase() === actorName);
+    // A teacher's own view: the server sends only the entries of the teacher record linked to
+    // this login (Access Control), so the teacher list comes from those entries, not from names.
+    const teacherMap = new Map<string, Teacher>();
+    entryList.forEach((entry) => {
+      if (!entry.teacher_id) return;
+      const teacherKey = String(entry.teacher_id);
+      if (teacherMap.has(teacherKey)) return;
+      teacherMap.set(teacherKey, {
+        id: entry.teacher_id,
+        name: String(entry.teacher_name || user?.full_name || 'Teacher'),
+        subject: String(entry.subject || 'Assigned Subject'),
+        email: user?.email,
+        phone: '',
+        school_id: effectiveSchoolId,
+        is_active: true,
+      } as Teacher);
+    });
+    return Array.from(teacherMap.values());
   }, [entries, isTeacherSelfView, teachers, user?.email, user?.full_name, effectiveSchoolId]);
 
   useEffect(() => {

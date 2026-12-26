@@ -4,7 +4,7 @@ import { ChevronDown, Pencil } from 'lucide-react';
 import { apiService } from '@services/api';
 import { useAuth } from '@/contexts/AuthProvider';
 import { useAuthStore } from '@store/auth';
-import type { RolePowerUser } from '@types';
+import type { RolePowerUser, Teacher } from '@types';
 
 type UserRole =
   | 'platform_admin'
@@ -30,23 +30,26 @@ type UserFormState = {
   role: UserRole;
   user_type: UserType;
   permissions: string[];
+  /** The teacher record this login belongs to (required for the Teacher role). */
+  staff_member_id: string;
 };
 
-const ROLE_OPTIONS: Array<{ value: UserRole; label: string }> = [
-  { value: 'platform_admin', label: 'Platform Admin' },
-  { value: 'school_admin', label: 'School Admin' },
-  { value: 'teacher', label: 'Teacher' },
-  { value: 'staff', label: 'Staff' },
-  { value: 'student', label: 'Student' },
-  { value: 'parent', label: 'Parent' },
-  { value: 'store_manager', label: 'Store Manager' },
-  { value: 'viewer', label: 'Viewer' },
-];
+const ROLE_LABELS: Record<string, string> = {
+  platform_admin: 'Platform Admin',
+  school_admin: 'School Admin',
+  teacher: 'Teacher',
+  staff: 'Staff',
+  student: 'Student',
+  parent: 'Parent',
+  store_manager: 'Store Manager',
+  viewer: 'Viewer',
+};
 
-const ROLE_LABELS: Record<UserRole, string> = ROLE_OPTIONS.reduce(
-  (acc, option) => ({ ...acc, [option.value]: option.label }),
-  {} as Record<UserRole, string>,
-);
+// Access Control makes staff logins for this school. Student and parent logins come from
+// Portal Access; platform admins are not made here.
+const ROLE_OPTIONS: Array<{ value: UserRole; label: string }> = (
+  ['school_admin', 'teacher', 'staff', 'store_manager', 'viewer'] as UserRole[]
+).map((value) => ({ value, label: ROLE_LABELS[value] }));
 
 const USER_TYPE_LABELS: Record<UserType, string> = {
   teaching: 'Teaching',
@@ -60,7 +63,8 @@ const deriveUserTypeFromRole = (role: UserRole): UserType => {
   return 'non_teaching';
 };
 
-const PASSWORD_CACHE_KEY = 'role_power_plain_passwords';
+// Passwords are never kept in the browser: an old copy from earlier versions is removed.
+const LEGACY_PASSWORD_CACHE_KEY = 'role_power_plain_passwords';
 
 const makeModuleLabel = (key: string): string =>
   key
@@ -90,7 +94,75 @@ const initialForm: UserFormState = {
   role: 'teacher',
   user_type: deriveUserTypeFromRole('teacher'),
   permissions: ['timetable'],
+  staff_member_id: '',
 };
+
+/**
+ * Role and, for a teacher, the teacher record the login belongs to: the timetable and the
+ * teacher's own views find their data through that link, never by matching names.
+ */
+function RoleFields({
+  form,
+  onChange,
+  teachers,
+  compact = false,
+}: {
+  form: UserFormState;
+  onChange: (next: UserFormState) => void;
+  teachers: Teacher[];
+  compact?: boolean;
+}) {
+  const field = compact ? 'rounded-xl border border-slate-300 px-3 py-2 text-sm' : 'rounded-2xl border border-slate-300 px-4 py-3 text-sm';
+  const isTeacher = form.role === 'teacher';
+  return (
+    <div className="grid gap-3 md:grid-cols-2">
+      <label className="grid gap-1 text-xs font-semibold text-slate-600">
+        Role
+        <select
+          value={form.role}
+          onChange={(event) => {
+            const role = event.target.value as UserRole;
+            onChange({ ...form, role, user_type: deriveUserTypeFromRole(role), staff_member_id: role === 'teacher' ? form.staff_member_id : '' });
+          }}
+          className={field}
+        >
+          {ROLE_OPTIONS.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      {isTeacher ? (
+        <label className="grid gap-1 text-xs font-semibold text-slate-600">
+          Teacher record
+          <select
+            value={form.staff_member_id}
+            onChange={(event) => onChange({ ...form, staff_member_id: event.target.value })}
+            className={field}
+            required
+          >
+            <option value="">Choose the teacher…</option>
+            {teachers.map((teacher) => {
+              const id = String(teacher.id);
+              const taken = Boolean(teacher.has_login) && id !== form.staff_member_id;
+              return (
+                <option key={id} value={id} disabled={taken}>
+                  {teacher.name}{teacher.subject ? ` · ${teacher.subject}` : ''}{taken ? ' (has a login)' : ''}
+                </option>
+              );
+            })}
+          </select>
+          <span className="font-normal text-slate-500">
+            {teachers.length === 0 ? 'No teachers yet: add the teacher in Teacher Management first.' : 'The timetable assigned to this teacher shows in their login.'}
+          </span>
+        </label>
+      ) : (
+        <p className="self-end text-xs text-slate-500">{USER_TYPE_LABELS[form.user_type]} login</p>
+      )}
+    </div>
+  );
+}
 
 const toArray = <T,>(value: unknown): T[] => {
   if (Array.isArray(value)) return value as T[];
@@ -124,20 +196,6 @@ const normalizeRolePowerUser = (value: any): RolePowerUser => ({
 
 const getRequestErrorMessage = (error: any, fallback: string) =>
   error?.response?.data?.detail || error?.response?.data?.error || error?.message || fallback;
-
-function loadPasswordCache() {
-  const raw = localStorage.getItem(PASSWORD_CACHE_KEY);
-  if (!raw) return {} as Record<string, string>;
-  try {
-    return JSON.parse(raw) as Record<string, string>;
-  } catch {
-    return {} as Record<string, string>;
-  }
-}
-
-function savePasswordCache(cache: Record<string, string>) {
-  localStorage.setItem(PASSWORD_CACHE_KEY, JSON.stringify(cache));
-}
 
 function PermissionEditor({
   permissions,
@@ -252,8 +310,21 @@ export default function AccessControl() {
     timetable: true,
     attendance: true,
   });
-  const [passwordCache, setPasswordCache] = useState<Record<string, string>>(() => loadPasswordCache());
+  useEffect(() => {
+    localStorage.removeItem(LEGACY_PASSWORD_CACHE_KEY);
+  }, []);
   const [powerModules, setPowerModules] = useState<PowerModule[]>([]);
+  const [teachers, setTeachers] = useState<Teacher[]>([]);
+
+  const loadTeachers = async () => {
+    if (!canRunRequests || !user?.school_id) return;
+    try {
+      const response = await apiService.listTeachers(user.school_id, 0, 1000);
+      setTeachers(toArray<Teacher>(response?.data));
+    } catch {
+      setTeachers([]);
+    }
+  };
 
   const buildLabelsMap = (modules: PowerModule[]): Record<string, string> => {
     const map: Record<string, string> = {};
@@ -266,26 +337,12 @@ export default function AccessControl() {
     return map;
   };
 
-  const syncPasswordCache = (fetchedUsers: RolePowerUser[]) => {
-    const nextCache = { ...passwordCache };
-    fetchedUsers.forEach((item) => {
-      const key = (item.username || '').toLowerCase();
-      if (!key) return;
-      if (item.password && item.password.trim()) {
-        nextCache[key] = item.password;
-      }
-    });
-    setPasswordCache(nextCache);
-    savePasswordCache(nextCache);
-  };
-
   const upsertUser = (user: RolePowerUser) => {
     setUsers((current) => {
       const nextUsers = [
         normalizeRolePowerUser(user),
         ...current.filter((item) => item.id !== user.id),
       ];
-      syncPasswordCache(nextUsers);
       return nextUsers;
     });
   };
@@ -297,7 +354,6 @@ export default function AccessControl() {
       const response = await apiService.listRoleUsers();
       const fetchedUsers = toArray<any>(response?.data).map(normalizeRolePowerUser);
       setUsers(fetchedUsers);
-      syncPasswordCache(fetchedUsers);
       setError(null);
     } catch (requestError: any) {
       setError(getRequestErrorMessage(requestError, 'Failed to load users'));
@@ -323,6 +379,7 @@ export default function AccessControl() {
     if (!canRunRequests) return;
     void loadUsers();
     void loadPermissions();
+    void loadTeachers();
   }, [canRunRequests]);
 
   const handleCreateUser = async (event: FormEvent<HTMLFormElement>) => {
@@ -330,9 +387,7 @@ export default function AccessControl() {
     try {
       const response = await apiService.createRoleUser(createForm);
       upsertUser(response.data);
-      const next = { ...passwordCache, [createForm.username.toLowerCase()]: createForm.password };
-      setPasswordCache(next);
-      savePasswordCache(next);
+      void loadTeachers();
       setCreateForm(initialForm);
       setError(null);
     } catch (requestError: any) {
@@ -345,11 +400,12 @@ export default function AccessControl() {
     setEditingUserId(user.id);
     setEditForm({
       username: user.username || '',
-      password: passwordCache[(user.username || '').toLowerCase()] || '',
+      password: '',
       full_name: user.full_name,
       role,
-      user_type: (user.user_type as UserType) || deriveUserTypeFromRole(role),
+      user_type: deriveUserTypeFromRole(role),
       permissions: normalizePermissions(user.permissions),
+      staff_member_id: user.staff_member_id ? String(user.staff_member_id) : '',
     });
   };
 
@@ -367,13 +423,9 @@ export default function AccessControl() {
         user_type: editForm.user_type,
         permissions: editForm.permissions,
         password: editForm.password || undefined,
+        staff_member_id: editForm.role === 'teacher' ? editForm.staff_member_id : '',
       });
-
-      if (editForm.password && editForm.username) {
-        const next = { ...passwordCache, [editForm.username.toLowerCase()]: editForm.password };
-        setPasswordCache(next);
-        savePasswordCache(next);
-      }
+      void loadTeachers();
 
       upsertUser(response.data);
       cancelEdit();
@@ -458,7 +510,8 @@ export default function AccessControl() {
                 value={createForm.password}
                 onChange={(event) => setCreateForm({ ...createForm, password: event.target.value })}
                 placeholder="Password"
-                type="text"
+                type="password"
+                autoComplete="new-password"
                 className="rounded-2xl border border-slate-300 px-4 py-3 text-sm"
                 required
               />
@@ -469,31 +522,7 @@ export default function AccessControl() {
                 className="rounded-2xl border border-slate-300 px-4 py-3 text-sm"
                 required
               />
-              <div className="grid gap-3 md:grid-cols-2">
-                <select
-                  value={createForm.user_type}
-                  onChange={(event) => setCreateForm({ ...createForm, user_type: event.target.value as UserType })}
-                  className="rounded-2xl border border-slate-300 px-4 py-3 text-sm"
-                >
-                  <option value="teaching">Teaching</option>
-                  <option value="non_teaching">Non-Teaching</option>
-                  <option value="student">Student</option>
-                </select>
-                <select
-                  value={createForm.role}
-                  onChange={(event) => {
-                    const role = event.target.value as UserRole;
-                    setCreateForm({ ...createForm, role, user_type: deriveUserTypeFromRole(role) });
-                  }}
-                  className="rounded-2xl border border-slate-300 px-4 py-3 text-sm"
-                >
-                  {ROLE_OPTIONS.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              <RoleFields form={createForm} onChange={setCreateForm} teachers={teachers} />
 
               <PermissionEditor
                 permissions={createForm.permissions}
@@ -515,16 +544,24 @@ export default function AccessControl() {
             <div className="mt-4 space-y-3">
               {users.map((user) => {
                 const isEditing = editingUserId === user.id;
-                const cachedPassword = user.password || passwordCache[(user.username || '').toLowerCase()] || '';
                 return (
                   <div key={user.id} className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
                     {!isEditing ? (
                       <div className="flex flex-wrap items-center justify-between gap-3">
                         <div>
                           <p className="font-semibold text-slate-900">{user.full_name} ({user.username})</p>
-                          <p className="text-xs text-slate-600">user: {user.username || '-'} | password: {cachedPassword ? 'available in this browser session only' : 'not shown for security'}</p>
+                          <p className="text-xs text-slate-600">user: {user.username || '-'}</p>
+                          {user.role === 'teacher' ? (
+                            user.staff_member_name ? (
+                              <p className="text-xs text-emerald-700">Teacher record: {user.staff_member_name}</p>
+                            ) : (
+                              <p className="text-xs font-semibold text-amber-700">Not linked to a teacher record: edit and choose one, or the timetable will not show for this login.</p>
+                            )
+                          ) : user.staff_member_name ? (
+                            <p className="text-xs text-slate-600">Staff record: {user.staff_member_name}</p>
+                          ) : null}
                           <p className="text-xs text-slate-600">
-                            {USER_TYPE_LABELS[(user.user_type as UserType) || 'non_teaching'] || user.user_type} | role: {ROLE_LABELS[user.role as UserRole] || user.role}
+                            {USER_TYPE_LABELS[(user.user_type as UserType) || 'non_teaching'] || user.user_type} | role: {ROLE_LABELS[user.role] || user.role}
                           </p>
                           <p className="mt-1 text-xs text-slate-500">
                             powers: {userPermissionLabels(user.permissions || [])}
@@ -575,34 +612,11 @@ export default function AccessControl() {
                           value={editForm.password}
                           onChange={(event) => setEditForm({ ...editForm, password: event.target.value })}
                           placeholder="New password (leave blank to keep current)"
-                          type="text"
+                          type="password"
+                          autoComplete="new-password"
                           className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
                         />
-                        <div className="grid gap-3 md:grid-cols-2">
-                          <select
-                            value={editForm.user_type}
-                            onChange={(event) => setEditForm({ ...editForm, user_type: event.target.value as UserType })}
-                            className="rounded-xl border border-slate-300 px-3 py-2 text-sm"
-                          >
-                            <option value="teaching">Teaching</option>
-                            <option value="non_teaching">Non-Teaching</option>
-                            <option value="student">Student</option>
-                          </select>
-                          <select
-                            value={editForm.role}
-                            onChange={(event) => {
-                              const role = event.target.value as UserRole;
-                              setEditForm({ ...editForm, role, user_type: deriveUserTypeFromRole(role) });
-                            }}
-                            className="rounded-xl border border-slate-300 px-3 py-2 text-sm"
-                          >
-                            {ROLE_OPTIONS.map((option) => (
-                              <option key={option.value} value={option.value}>
-                                {option.label}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
+                        <RoleFields form={editForm} onChange={setEditForm} teachers={teachers} compact />
 
                         <PermissionEditor
                           permissions={editForm.permissions}

@@ -68,6 +68,7 @@ def _serialize_teacher(row: dict[str, Any]) -> dict[str, Any]:
         "metadata": metadata,
         "photoDataUrl": metadata.get("photoDataUrl"),
         "school_id": row.get("school_id"),
+        "has_login": bool(row.get("profile_id")),
         "is_active": bool(row.get("is_active", True)),
         "created_at": row.get("created_at"),
         "updated_at": row.get("updated_at"),

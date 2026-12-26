@@ -84,6 +84,10 @@ export interface RolePowerUser {
   is_primary?: boolean;
   created_at?: string;
   updated_at?: string;
+  /** The staff record (Teacher / Staff Management) this login belongs to. */
+  staff_member_id?: string | null;
+  staff_member_name?: string | null;
+  staff_member_type?: string | null;
 }
 
 export interface AdministratorOverviewResponse {
@@ -963,6 +967,8 @@ export interface Teacher {
   joining_date?: string;
   shift_timing?: string;
   metadata?: Record<string, unknown>;
+  /** A login (Access Control / Portal Access) is linked to this teacher record. */
+  has_login?: boolean;
   is_active: boolean;
   created_at: string;
   updated_at: string;

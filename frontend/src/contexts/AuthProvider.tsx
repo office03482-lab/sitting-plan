@@ -7,6 +7,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { effectiveRoleKey } from '../utils/roles';
 import type { AuthChangeEvent, Session } from '@supabase/supabase-js';
 
 import { apiService, getStoredActiveSessionKey, getStoredDeviceId, ACTIVE_SESSION_STORAGE_KEY, setRegisteredActiveSessionKey, getRegisteredActiveSessionKey, clearRegisteredActiveSessionKey } from '@services/api';
@@ -20,6 +21,7 @@ type MembershipRole = {
   role_key: string;
   role_name: string;
   is_system?: boolean;
+  metadata?: Record<string, unknown> | null;
 } | null;
 
 type MembershipRecord = {
@@ -432,19 +434,20 @@ async function buildAppUserFromSession(
   });
 
   const roleIds = [...new Set((memberships || []).map((m: any) => m.role_id).filter(Boolean))];
-  let rolesMap = new Map<string, { role_key: string; role_name: string; is_system?: boolean }>();
+  let rolesMap = new Map<string, NonNullable<MembershipRole>>();
 
   if (roleIds.length > 0) {
     const { data: rolesData, error: rolesError } = await supabase
       .from('roles')
-      .select('id, role_key, role_name, is_system')
+      .select('id, role_key, role_name, is_system, metadata')
       .in('id', roleIds);
 
     if (rolesError) {
       console.warn('[auth-memberships] roles fetch failed (will proceed with null roles)', rolesError);
     } else if (rolesData) {
       for (const r of rolesData as any[]) {
-        rolesMap.set(r.id, r);
+        // A managed (per-user) role stands for the role chosen for it: keep that as its role_key.
+        rolesMap.set(r.id, { ...r, role_key: effectiveRoleKey(r.role_key, r.metadata) });
       }
     }
 

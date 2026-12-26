@@ -7,6 +7,7 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from app.middleware.tenant_context import TenantContext, get_tenant_context
+from app.utils.roles import SCHOOL_ASSIGNABLE_ROLES, effective_role_of_row
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 
@@ -451,6 +452,17 @@ def validate_role_input(role: str) -> str:
     return normalized
 
 
+def validate_access_control_role(role: str) -> str:
+    """Access Control makes staff logins: students and parents get theirs from Portal Access, and platform admins are not made here."""
+    normalized = validate_role_input(role)
+    if normalized not in SCHOOL_ASSIGNABLE_ROLES:
+        raise HTTPException(
+            status_code=400,
+            detail="Choose School Admin, Teacher, Staff, Store Manager or Viewer. Student and parent logins are made in Portal Access.",
+        )
+    return normalized
+
+
 def validate_user_type_input(user_type: str) -> str:
     normalized = (user_type or "").strip().lower()
     if normalized not in ALLOWED_USER_TYPES:
@@ -486,22 +498,9 @@ def _legacy_role_for_selected_role(role_key: str) -> str:
 
 
 def _selected_role_from_supabase_role(role_row: dict[str, Any] | None) -> str:
-    if not isinstance(role_row, dict):
-        return "viewer"
-    metadata = role_row.get("metadata")
-    if isinstance(metadata, dict):
-        selected_role = _normalize_supabase_text(metadata.get("role_key")).lower()
-        if selected_role in ALLOWED_ROLE_VALUES:
-            return selected_role
-        legacy_role = _normalize_supabase_text(metadata.get("legacy_role")).lower()
-        if legacy_role == "admin":
-            return "school_admin"
-        if legacy_role in {"teacher", "store_manager", "viewer"}:
-            return legacy_role
-    role_key = _normalize_supabase_role_key(role_row.get("role_key") or "")
-    if role_key in ALLOWED_ROLE_VALUES:
-        return role_key
-    return "viewer"
+    """The role a membership's role row stands for (app.utils.roles): never platform admin from metadata."""
+    role = effective_role_of_row(role_row)
+    return role if role in ALLOWED_ROLE_VALUES else "viewer"
 
 
 def _is_school_admin_role(role_row: dict[str, Any] | None) -> bool:
@@ -601,7 +600,7 @@ def _serialize_supabase_role_user(
     membership_row: dict[str, Any],
     permissions_by_role: dict[str, list[str]],
     *,
-    plain_password: str = "",
+    staff_link: dict[str, Any] | None = None,
 ) -> UserRolePowerResponse:
     profile = membership_row.get("profiles")
     if isinstance(profile, list):
@@ -625,23 +624,90 @@ def _serialize_supabase_role_user(
         or f"user_{_normalize_supabase_text(profile.get('id'))[:8]}"
     )
     role_id = _normalize_supabase_text(membership_row.get("role_id"))
-    normalized_user_type = _normalize_supabase_text(profile_metadata.get("user_type")).lower()
-    if normalized_user_type not in ALLOWED_USER_TYPES:
-        normalized_user_type = "non_teaching"
+    selected_role = _selected_role_from_supabase_role(role)
+    # The user type follows the role (as the login does): no second opinion from the profile.
+    normalized_user_type = "teaching" if selected_role == "teacher" else "student" if selected_role == "student" else "non_teaching"
 
     return UserRolePowerResponse(
         id=_normalize_supabase_text(profile.get("id")),
         username=username,
         full_name=_normalize_supabase_text(profile.get("full_name")) or username,
         email=_normalize_supabase_text(profile.get("email")) or None,
-        password=plain_password,
-        role=_selected_role_from_supabase_role(role),
+        password="",
+        role=selected_role,
         user_type=normalized_user_type,
         permissions=normalize_permissions(permissions_by_role.get(role_id, [])),
         is_active=bool(membership_row.get("is_active", True) and profile.get("is_active", True)),
         is_primary=bool(membership_row.get("is_primary", False)),
         created_at=membership_row.get("created_at") or profile.get("created_at"),
+        staff_member_id=_normalize_supabase_text((staff_link or {}).get("id")) or None,
+        staff_member_name=_normalize_supabase_text((staff_link or {}).get("full_name")) or None,
+        staff_member_type=_normalize_supabase_text((staff_link or {}).get("staff_type")) or None,
     )
+
+
+STAFF_LINK_REQUIRED_ROLES = {"teacher"}
+_STAFF_TYPE_FOR_ROLE = {"teacher": {"teaching"}}
+
+
+def _staff_links_by_profile(school_id: str, supabase=None) -> dict[str, dict[str, Any]]:
+    """The staff record each login of this school belongs to (staff_members.profile_id)."""
+    supabase = supabase or create_supabase_admin_client()
+    rows = (
+        supabase.table("staff_members")
+        .select("id,full_name,staff_type,profile_id")
+        .eq("school_id", school_id)
+        .not_.is_("profile_id", "null")
+        .execute()
+        .data
+        or []
+    )
+    return {_normalize_supabase_text(row.get("profile_id")): dict(row) for row in rows if row.get("profile_id")}
+
+
+def _check_staff_member_for_login(
+    school_id: str, staff_member_id: str, *, role: str, profile_id: str | None, supabase=None
+) -> dict[str, Any]:
+    """The staff record a login may be linked to: in this school, active, of the role's kind, not another login's."""
+    supabase = supabase or create_supabase_admin_client()
+    rows = (
+        supabase.table("staff_members")
+        .select("id,full_name,staff_type,profile_id,is_active")
+        .eq("school_id", school_id)
+        .eq("id", staff_member_id)
+        .limit(1)
+        .execute()
+        .data
+        or []
+    )
+    if not rows or not rows[0].get("is_active", True):
+        raise HTTPException(status_code=400, detail="That staff record was not found in this school.")
+    row = dict(rows[0])
+    allowed_types = _STAFF_TYPE_FOR_ROLE.get(role)
+    if allowed_types and _normalize_supabase_text(row.get("staff_type")).lower() not in allowed_types:
+        raise HTTPException(status_code=400, detail=f"{row.get('full_name')} is not in Teacher Management: a teacher login needs a teacher record.")
+    linked = _normalize_supabase_text(row.get("profile_id"))
+    if linked and linked != (profile_id or ""):
+        raise HTTPException(status_code=409, detail=f"{row.get('full_name')} already has a login. Edit that login instead of making a second one.")
+    return row
+
+
+def _link_staff_member(school_id: str, profile_id: str, staff_member_id: str | None, supabase=None) -> dict[str, Any] | None:
+    """Points exactly one staff record of this school at the login (none when staff_member_id is empty)."""
+    supabase = supabase or create_supabase_admin_client()
+    supabase.table("staff_members").update({"profile_id": None}).eq("school_id", school_id).eq("profile_id", profile_id).execute()
+    if not staff_member_id:
+        return None
+    updated = (
+        supabase.table("staff_members")
+        .update({"profile_id": profile_id})
+        .eq("school_id", school_id)
+        .eq("id", staff_member_id)
+        .execute()
+        .data
+        or []
+    )
+    return dict(updated[0]) if updated else None
 
 
 def _find_membership_or_404(school_id: str, profile_id: str, supabase=None) -> dict[str, Any]:
@@ -692,6 +758,8 @@ def _ensure_managed_role(
         .execute()
     )
     rows = list(role_response.data or [])
+    # An edit keeps what the role already carries (e.g. scope_assignments from Portal Access).
+    previous_metadata = dict(rows[0].get("metadata") or {}) if rows and isinstance(rows[0].get("metadata"), dict) else {}
     role_payload = {
         "school_id": school_id,
         "role_key": role_key,
@@ -701,6 +769,7 @@ def _ensure_managed_role(
         "is_system": False,
         "is_active": True,
         "metadata": {
+            **previous_metadata,
             "role_key": selected_role,
             "legacy_role": legacy_role,
             "user_type": user_type,
@@ -1057,11 +1126,18 @@ async def list_role_users(
 ):
     school_id = tenant.school_id
     supabase = create_supabase_admin_client()
-    membership_rows = _load_school_role_user_rows(school_id, supabase)
+    # Access Control lists staff logins; students and parents are managed in Portal Access.
+    membership_rows = [
+        row
+        for row in _load_school_role_user_rows(school_id, supabase)
+        if _selected_role_from_supabase_role(row.get("roles")[0] if isinstance(row.get("roles"), list) and row.get("roles") else row.get("roles"))
+        not in {"student", "parent"}
+    ]
     role_ids = [_normalize_supabase_text(row.get("role_id")) for row in membership_rows]
     permissions_by_role = _load_role_permissions_map(role_ids, supabase)
+    links = _staff_links_by_profile(school_id, supabase)
     return [
-        _serialize_supabase_role_user(row, permissions_by_role)
+        _serialize_supabase_role_user(row, permissions_by_role, staff_link=links.get(_normalize_supabase_text(row.get("profile_id"))))
         for row in membership_rows
     ]
 
@@ -1106,11 +1182,16 @@ async def create_role_user(
     if not username:
         raise HTTPException(status_code=400, detail="Username is required")
 
-    role_value = validate_role_input(payload.role)
+    role_value = validate_access_control_role(payload.role)
     user_type = coerce_user_type_for_role(role_value, payload.user_type)
     permissions = normalize_permissions(payload.permissions)
     if not permissions:
         raise HTTPException(status_code=400, detail="At least one permission is required")
+    staff_member_id = _normalize_supabase_text(payload.staff_member_id)
+    if role_value in STAFF_LINK_REQUIRED_ROLES and not staff_member_id:
+        raise HTTPException(status_code=400, detail="Choose the teacher record this login belongs to (add the teacher in Teacher Management first).")
+    if staff_member_id:
+        _check_staff_member_for_login(school_id, staff_member_id, role=role_value, profile_id=None, supabase=supabase)
 
     email = (payload.email or f"{username}@local.app").strip().lower()
     profile_id = ""
@@ -1222,7 +1303,8 @@ async def create_role_user(
     }
     membership_row["roles"] = role_row
     permissions_by_role = {role_row["id"]: permissions}
-    return _serialize_supabase_role_user(membership_row, permissions_by_role, plain_password=payload.password)
+    staff_link = _link_staff_member(school_id, profile_id, staff_member_id or None, supabase) if staff_member_id else None
+    return _serialize_supabase_role_user(membership_row, permissions_by_role, staff_link=staff_link)
 
 
 @router.put("/users/{user_id}", response_model=UserRolePowerResponse)
@@ -1245,7 +1327,17 @@ async def update_role_user(
     if not isinstance(role, dict):
         role = {}
     current_role = _selected_role_from_supabase_role(role)
-    next_role = validate_role_input(payload.role) if payload.role is not None else current_role
+    next_role = validate_access_control_role(payload.role) if payload.role is not None else current_role
+    # The staff record this login belongs to: checked before anything is changed.
+    current_link = _staff_links_by_profile(school_id, supabase).get(user_id)
+    if payload.staff_member_id is not None:
+        wanted_staff_member_id = _normalize_supabase_text(payload.staff_member_id)
+    else:
+        wanted_staff_member_id = _normalize_supabase_text((current_link or {}).get("id"))
+    if next_role in STAFF_LINK_REQUIRED_ROLES and not wanted_staff_member_id and payload.is_active is not False:
+        raise HTTPException(status_code=400, detail="Choose the teacher record this login belongs to (add the teacher in Teacher Management first).")
+    if wanted_staff_member_id:
+        _check_staff_member_for_login(school_id, wanted_staff_member_id, role=next_role, profile_id=user_id, supabase=supabase)
 
     if current_role in ADMIN_ROLE_VALUES and next_role not in ADMIN_ROLE_VALUES:
         if _count_active_admins(membership_rows) < 2:
@@ -1308,6 +1400,10 @@ async def update_role_user(
         membership_update["is_active"] = bool(payload.is_active)
         membership_update["status"] = "active" if payload.is_active else "suspended"
     supabase.table("school_memberships").update(membership_update).eq("id", membership["id"]).execute()
+    if payload.staff_member_id is not None:
+        staff_link = _link_staff_member(school_id, user_id, wanted_staff_member_id or None, supabase)
+    else:
+        staff_link = current_link
 
     updated_membership = dict(membership)
     updated_membership.update(membership_update)
@@ -1320,11 +1416,7 @@ async def update_role_user(
     }
     updated_membership["roles"] = role_row
     permissions_by_role = {role_row["id"]: permissions}
-    return _serialize_supabase_role_user(
-        updated_membership,
-        permissions_by_role,
-        plain_password=payload.password.strip() if payload.password else "",
-    )
+    return _serialize_supabase_role_user(updated_membership, permissions_by_role, staff_link=staff_link)
 
 
 @router.delete("/users/{user_id}")

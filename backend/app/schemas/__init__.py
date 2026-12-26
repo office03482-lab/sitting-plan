@@ -90,6 +90,9 @@ class UserRolePowerBase(BaseModel):
     role: str
     user_type: str = "non_teaching"
     permissions: List[str] = Field(default_factory=list)
+    # The staff record (Teacher / Staff Management) this login belongs to: the timetable,
+    # attendance and the teacher's own views find their data through it.
+    staff_member_id: Optional[str] = None
 
 
 class UserRolePowerCreate(UserRolePowerBase):
@@ -105,6 +108,8 @@ class UserRolePowerUpdate(BaseModel):
     user_type: Optional[str] = None
     permissions: Optional[List[str]] = None
     is_active: Optional[bool] = None
+    # A staff record id links it; "" removes the link; left out keeps it.
+    staff_member_id: Optional[str] = None
 
 
 class PermissionSectionInfo(BaseModel):
@@ -124,6 +129,8 @@ class UserRolePowerResponse(UserRolePowerBase):
     is_active: bool
     is_primary: bool = False
     created_at: Optional[datetime] = None
+    staff_member_name: Optional[str] = None
+    staff_member_type: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
 

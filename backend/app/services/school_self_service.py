@@ -9,6 +9,7 @@ from typing import Any
 from fastapi import HTTPException, UploadFile
 
 from app.services.supabase_admin import get_supabase_admin_client
+from app.utils.roles import effective_role_of_row
 from app.services.supabase_storage import upload_file_to_supabase_storage
 
 MODULE_KEY = "school_self_service"
@@ -198,7 +199,7 @@ def list_manageable_schools(*, actor: dict[str, Any], is_platform_admin: bool) -
 
     membership_rows = list(
         _public_table("school_memberships")
-        .select("school_id,roles(role_key)")
+        .select("school_id,roles(role_key,metadata)")
         .eq("profile_id", profile_id)
         .eq("is_active", True)
         .eq("status", "active")
@@ -210,12 +211,9 @@ def list_manageable_schools(*, actor: dict[str, Any], is_platform_admin: bool) -
         _normalize(row.get("school_id"))
         for row in membership_rows
         if _normalize(row.get("school_id"))
-        and _normalize(
-            (
-                (row.get("roles")[0] if isinstance(row.get("roles"), list) and row.get("roles") else row.get("roles"))
-                or {}
-            ).get("role_key")
-        ).lower() in {"school_admin", "platform_admin"}
+        and effective_role_of_row(
+            row.get("roles")[0] if isinstance(row.get("roles"), list) and row.get("roles") else row.get("roles")
+        ) in {"school_admin", "platform_admin"}
     })
     if not school_ids:
         return {"items": [], "total_count": 0}
