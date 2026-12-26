@@ -53,8 +53,8 @@ type AuthContextValue = {
   /** Resolves to null when signed in, or to the code step for staff and admins (two-step sign-in). */
   signIn: (identifier: string, password: string, options?: { forceTakeover?: boolean; portalIntent?: PortalIntent; schoolHint?: string }) => Promise<TwoStepChallenge | null>;
   completeTwoStepSignIn: (ticket: string, code: string) => Promise<void>;
-  /** Staff and admins with the authenticator set up: sign-in name and the app's code, no password. */
-  signInWithCode: (identifier: string, code: string, options?: { portalIntent?: PortalIntent; schoolHint?: string }) => Promise<void>;
+  /** Staff with the authenticator set up: mobile number and the app's code (not admins). */
+  staffSignInWithCode: (mobile: string, code: string, options?: { schoolHint?: string }) => Promise<void>;
   signOut: () => Promise<void>;
   reloadUserProfile: () => Promise<void>;
   retrySessionRegistration: () => Promise<void>;
@@ -1385,6 +1385,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   /** Hands the server-issued session to Supabase and waits for the app start-up (profile, school, session). */
   const startSignedInSession = async (tokens: SignInSession) => {
+    if (tokens.portal) {
+      // The server decides the portal from the account's role (a school admin works in the school).
+      portalIntentRef.current = tokens.portal;
+      persistPortalIntent(tokens.portal);
+    }
     const { data, error } = await supabase.auth.setSession({
       access_token: tokens.access_token,
       refresh_token: tokens.refresh_token,
@@ -1485,8 +1490,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           return await failSignIn(error);
         }
       },
-      async signInWithCode(identifier: string, code: string, _options?: { portalIntent?: PortalIntent; schoolHint?: string }) {
-        portalIntentRef.current = _options?.portalIntent || 'school_erp';
+      async staffSignInWithCode(mobile: string, code: string, _options?: { schoolHint?: string }) {
+        portalIntentRef.current = 'school_erp';
         if (typeof window !== 'undefined') {
           window.localStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY);
           clearRegisteredActiveSessionKey();
@@ -1498,7 +1503,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         try {
           let session: SignInSession;
           try {
-            session = (await apiService.signInWithCode(identifier.trim(), code, portalIntentRef.current, _options?.schoolHint)).data;
+            session = (await apiService.staffSignInWithCode(mobile.trim(), code, _options?.schoolHint)).data;
           } catch (codeError: any) {
             const refused = new Error(codeError?.response?.data?.detail || 'That sign-in name or code is not right.') as Error & { status?: number };
             refused.status = codeError?.response?.status;

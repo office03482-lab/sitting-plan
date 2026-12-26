@@ -104,6 +104,9 @@ def _session_out(body: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+NO_AUTHENTICATOR = "Your authenticator app is not set up yet. Choose \"First time or new phone\" and sign in with your password once."
+
+
 def _login_email(identifier: str, *, school_id: str | None, portal_intent: str | None) -> str | None:
     """find_login_email, with a lookup failure treated as an unknown name (never shown to the person)."""
     try:
@@ -113,17 +116,60 @@ def _login_email(identifier: str, *, school_id: str | None, portal_intent: str |
         return None
 
 
-def _needs_two_step(body: dict[str, Any]) -> bool:
-    """Staff and admins enter a code from their authenticator app; students and parents do not.
-    The same rule (by the person's role) is enforced on every request in middleware.auth."""
+def _account_role(body: dict[str, Any]) -> str | None:
+    """The role of the account that just gave the right password (from its membership), or None."""
     account = body.get("user") or {}
     try:
         principal = _fetch_supabase_principal({"sub": account.get("id"), "email": account.get("email")})
     except HTTPException:
         principal = None
     if not principal:
-        return False  # no active membership: the app refuses this login anyway
-    return role_needs_two_step(principal.get("role_key"))
+        return None
+    return str(principal.get("role_key") or "").strip().lower() or None
+
+
+# Each login page admits only its own accounts, checked here on the server (never only in the page):
+#   /admin-login  "platform_admin"  platform admins and school admins: mobile + password + app code
+#   /login Staff  "school_erp"      every other staff role: mobile + app code
+#   /login Student / Parent         students / parents: username + password from the school
+ADMIN_ROLES = frozenset({"platform_admin", "school_admin"})
+PORTAL_NAMES = {
+    "school_erp": "Staff",
+    "student_portal": "Student",
+    "parent_portal": "Parent",
+    "platform_admin": "Admin",
+}
+
+
+def portal_for_role(role: str | None) -> str | None:
+    if not role:
+        return None
+    if role in ADMIN_ROLES:
+        return "platform_admin"
+    if role == "student":
+        return "student_portal"
+    if role == "parent":
+        return "parent_portal"
+    return "school_erp"
+
+
+def app_portal_for_role(role: str | None) -> str:
+    """The portal the app runs in after sign-in (a school admin works inside the school)."""
+    if role == "platform_admin":
+        return "platform_admin"
+    if role == "school_admin":
+        return "school_erp"
+    return portal_for_role(role) or "school_erp"
+
+
+def _wrong_portal(expected: str | None) -> HTTPException:
+    if expected == "platform_admin":
+        hint = "Admins sign in at the admin login page."
+    elif expected in PORTAL_NAMES:
+        hint = f"Use the {PORTAL_NAMES[expected]} login."
+    else:
+        hint = "This account has no active school access. Ask your school admin."
+    return HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=f"This account cannot sign in here. {hint}")
 
 
 @router.post("/sign-in")
@@ -163,58 +209,66 @@ def api_sign_in(payload: SignInRequest, request: Request, db: Session = Depends(
         raise fail()
     body = response.json()
     reset_failures(db, action="sign_in", email=identifier, request=request)
-    if _needs_two_step(body):
+    role = _account_role(body)
+    portal = payload.portal_intent if payload.portal_intent in PORTAL_NAMES else "school_erp"
+    if portal_for_role(role) != portal:
+        two_step.end_session(body.get("access_token") or "")
+        record_auth_event(db, event_type="sign_in", outcome="wrong_portal", email=identifier, request=request)
+        db.commit()
+        raise _wrong_portal(portal_for_role(role))
+    if role_needs_two_step(role):
         step = two_step.start(body.get("access_token") or "", account_label=email)
         record_auth_event(db, event_type="sign_in", outcome="password_ok", email=identifier, request=request)
         db.commit()
         return {
             "two_step": True,
             "ticket": two_step.make_ticket(
-                {"access_token": body.get("access_token"), "factor_id": step["factor_id"], "identifier": identifier}
+                {
+                    "access_token": body.get("access_token"),
+                    "factor_id": step["factor_id"],
+                    "identifier": identifier,
+                    "portal": app_portal_for_role(role),
+                }
             ),
             "setup": step["setup"],
         }
     record_auth_event(db, event_type="sign_in", outcome="success", email=identifier, request=request)
     db.commit()
-    return _session_out(body)
+    return {**_session_out(body), "portal": app_portal_for_role(role)}
 
 
-class CodeSignInRequest(BaseModel):
-    identifier: str = Field(min_length=1, max_length=200)
+class StaffCodeSignInRequest(BaseModel):
+    mobile: str = Field(min_length=10, max_length=20, pattern=r"^\+?[0-9][0-9 \-]{8,18}[0-9]$")
     code: str = Field(min_length=6, max_length=6, pattern=r"^[0-9]{6}$")
-    portal_intent: str | None = Field(default=None, max_length=40)
     school_hint: str | None = Field(default=None, max_length=200)
 
 
-NO_AUTHENTICATOR = "This account has no authenticator app yet. Choose \"First time or new phone\" and sign in with your password."
-
-
-@router.post("/sign-in/code")
-def api_sign_in_with_code(payload: CodeSignInRequest, request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
-    """Everyday sign-in for staff and admins once their authenticator app is set up: email, username
-    or mobile number plus the app's 6-digit code, no password (like the exam app's admin login).
-    Wrong codes count towards the same lockout as wrong passwords."""
-    identifier = payload.identifier.strip().lower()
+@router.post("/sign-in/staff-code")
+def api_staff_sign_in_with_code(payload: StaffCodeSignInRequest, request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Staff sign-in: mobile number + the authenticator app's 6-digit code. Staff only (admins use
+    /admin-login with their password too). The first time, or with a new phone, staff set up the app
+    through the password sign-in. Wrong codes count towards the lockout."""
+    identifier = "".join(ch for ch in payload.mobile if ch.isdigit())[-10:]
     assert_not_rate_limited(db, action="sign_in_code", email=identifier, request=request)
 
-    def fail(detail: str = "That sign-in name or code is not right.") -> HTTPException:
+    def fail() -> HTTPException:
         register_failure(db, action="sign_in_code", email=identifier, request=request, email_max_attempts=settings.login_max_attempts, ip_max_attempts=settings.login_ip_max_attempts)
         record_auth_event(db, event_type="sign_in_code", outcome="failed", email=identifier, request=request)
         db.commit()
-        return HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=detail)
+        return HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="That mobile number or code is not right.")
 
-    school_id = None
-    if "@" not in identifier and payload.portal_intent != "platform_admin":
-        school_id = resolve_public_school_id(school_hint=payload.school_hint, hostname=request.headers.get("x-forwarded-host") or request.headers.get("host")) or None
-    email = _login_email(identifier, school_id=school_id, portal_intent=payload.portal_intent)
+    school_id = resolve_public_school_id(school_hint=payload.school_hint, hostname=request.headers.get("x-forwarded-host") or request.headers.get("host")) or None
+    email = _login_email(payload.mobile, school_id=school_id, portal_intent="school_erp")
     if not email or not settings.supabase_url or not settings.supabase_service_role_key:
         raise fail()
     first = two_step.password_free_session(email)
-    if not first or not _needs_two_step(first):
-        if first:
-            two_step.end_session(first.get("access_token") or "")
-        raise fail()  # students and parents always sign in with their password
+    if not first:
+        raise fail()
     access_token = first.get("access_token") or ""
+    role = _account_role(first)
+    if portal_for_role(role) != "school_erp":
+        two_step.end_session(access_token)
+        raise fail()  # admins, students and parents never sign in with a code alone
     verified = [f for f in two_step.totp_factors(access_token) if f.get("status") == "verified"]
     if not verified:
         two_step.end_session(access_token)
@@ -226,7 +280,7 @@ def api_sign_in_with_code(payload: CodeSignInRequest, request: Request, db: Sess
     reset_failures(db, action="sign_in_code", email=identifier, request=request)
     record_auth_event(db, event_type="sign_in", outcome="success", email=identifier, request=request)
     db.commit()
-    return _session_out(session)
+    return {**_session_out(session), "portal": "school_erp"}
 
 
 @router.post("/sign-in/verify-code")
@@ -245,7 +299,7 @@ def api_sign_in_verify_code(payload: SignInCodeRequest, request: Request, db: Se
     reset_failures(db, action="sign_in_code", email=identifier, request=request)
     record_auth_event(db, event_type="sign_in", outcome="success", email=identifier, request=request)
     db.commit()
-    return _session_out(session)
+    return {**_session_out(session), "portal": str(ticket.get("portal") or "school_erp")}
 
 
 @router.post("/two-step/reset/{profile_id}")

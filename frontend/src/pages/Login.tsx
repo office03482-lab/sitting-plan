@@ -9,7 +9,6 @@ import {
   GraduationCap,
   KeyRound,
   Lock,
-  Monitor,
   School,
   ShieldCheck,
   Smartphone,
@@ -40,74 +39,29 @@ const DEFAULT_BRANDING: SchoolPublicBranding = {
   theme: 'auto',
 };
 
-const SCHOOL_CONTEXT_MESSAGE = 'Open your school’s own login link to sign in with a username, or sign in with your email.';
+/*
+ * Who signs in where (the server checks the same rules; a wrong page is refused there):
+ *   /login        Staff    mobile number + authenticator code (first time: mobile + password, then QR)
+ *                 Student  username + password given by the school
+ *                 Parent   username + password given by the school
+ *   /admin-login  Admin    mobile number (or email) + password + authenticator code
+ */
+type Tab = 'staff' | 'student' | 'parent';
 
-type PortalOption = {
-  key: PortalIntent;
-  label: string;
-  hint: string;
-  Icon: typeof School;
-  idLabel: string;
-  idPlaceholder: string;
-  twoStep: boolean;
-  color: string;
-  color2: string;
-};
-
-// Staff and admins enter a code from an authenticator app after the password; students and
-// parents sign in with the username and password their school gave them.
-const PORTALS: PortalOption[] = [
-  {
-    key: 'school_erp',
-    label: 'Staff',
-    hint: 'Teachers, office staff and school admins',
-    Icon: School,
-    idLabel: 'Email or username',
-    idPlaceholder: 'Email, username or mobile number',
-    twoStep: true,
-    color: '#2563eb',
-    color2: '#7c3aed',
-  },
-  {
-    key: 'student_portal',
-    label: 'Student',
-    hint: 'Use the username and password from your school',
-    Icon: GraduationCap,
-    idLabel: 'Username',
-    idPlaceholder: 'Your student username',
-    twoStep: false,
-    color: '#7c3aed',
-    color2: '#db2777',
-  },
-  {
-    key: 'parent_portal',
-    label: 'Parent',
-    hint: 'Use the username and password from your child’s school',
-    Icon: Users,
-    idLabel: 'Username',
-    idPlaceholder: 'Your parent username',
-    twoStep: false,
-    color: '#ea580c',
-    color2: '#e11d48',
-  },
-  {
-    key: 'platform_admin',
-    label: 'Platform',
-    hint: 'Platform administrators only',
-    Icon: Monitor,
-    idLabel: 'Email or mobile number',
-    idPlaceholder: 'admin@company.com or 98765 43210',
-    twoStep: true,
-    color: '#0d9488',
-    color2: '#2563eb',
-  },
+const TABS: { key: Tab; label: string; hint: string; Icon: typeof School; color: string; color2: string }[] = [
+  { key: 'staff', label: 'Staff', hint: 'Teachers and office staff: your mobile number and the code from your authenticator app.', Icon: School, color: '#2563eb', color2: '#7c3aed' },
+  { key: 'student', label: 'Student', hint: 'Use the username and password your school gave you.', Icon: GraduationCap, color: '#7c3aed', color2: '#db2777' },
+  { key: 'parent', label: 'Parent', hint: 'Use the username and password your child’s school gave you.', Icon: Users, color: '#ea580c', color2: '#e11d48' },
 ];
 
-function looksLikeEmail(value: string): boolean {
-  return /\S+@\S+\.\S+/.test(value.trim());
-}
+const ADMIN_COLORS = { color: '#0d9488', color2: '#2563eb' };
 
-/** Supabase gives the QR code as an SVG data URL that is not URL-encoded; encode it for <img>. */
+const PORTAL_OF_TAB: Record<Tab, PortalIntent> = {
+  staff: 'school_erp',
+  student: 'student_portal',
+  parent: 'parent_portal',
+};
+
 /** Supabase gives the QR code as SVG, as "data:img/svg+xml;utf-8,<svg…>" (note: "img", and the
  * SVG not URL-encoded), so browsers cannot show it as it is. Turn any of its forms into a proper URL. */
 export function qrImageSource(qr: string): string {
@@ -150,6 +104,9 @@ function CodeBoxes({ value, onChange, autoFocus }: { value: string; onChange: (n
   useEffect(() => {
     if (autoFocus) refs.current[0]?.focus();
   }, [autoFocus]);
+  useEffect(() => {
+    if (value === '') refs.current[0]?.focus({ preventScroll: true });
+  }, [value]);
   const digits = Array.from({ length: CODE_LENGTH }, (_, index) => value[index] || '');
   const setAt = (index: number, digit: string) => {
     const next = digits.slice();
@@ -196,29 +153,28 @@ function CodeBoxes({ value, onChange, autoFocus }: { value: string; onChange: (n
   );
 }
 
-export default function Login() {
-  const { signIn, signInWithCode, completeTwoStepSignIn, user, authError, getDefaultRoute } = useAuth();
+export default function Login({ admin = false }: { admin?: boolean }) {
+  const { signIn, staffSignInWithCode, completeTwoStepSignIn, user, authError, getDefaultRoute } = useAuth();
   const location = useLocation();
+  const [tab, setTab] = useState<Tab>('staff');
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [code, setCode] = useState('');
+  // Staff only: the first time (or with a new phone) they set up the app with their password.
+  const [staffSetup, setStaffSetup] = useState(false);
+  const [challenge, setChallenge] = useState<TwoStepChallenge | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [sessionConflict, setSessionConflict] = useState<any | null>(null);
   const [branding, setBranding] = useState<SchoolPublicBranding>(DEFAULT_BRANDING);
-  const [portalIntent, setPortalIntent] = useState<PortalIntent>('school_erp');
-  const [challenge, setChallenge] = useState<TwoStepChallenge | null>(null);
-  const [code, setCode] = useState('');
-  // Staff and admins: everyday sign-in is name + authenticator code (no password), like the exam
-  // app's admin login. The password form is for the first time or a new phone (QR setup).
-  const [preferCode, setPreferCode] = useState(true);
 
-  const portal = PORTALS.find((item) => item.key === portalIntent) || PORTALS[0];
-  const codeMode = portal.twoStep && preferCode && !challenge;
-  const idLabel = codeMode && portalIntent === 'school_erp' ? 'Email, username or mobile number' : portal.idLabel;
-  const primary = branding.primary_color || DEFAULT_BRANDING.primary_color;
-  const accent = branding.accent_color || DEFAULT_BRANDING.accent_color;
+  const activeTab = TABS.find((item) => item.key === tab) || TABS[0];
+  const colors = admin ? ADMIN_COLORS : activeTab;
+  const portalIntent: PortalIntent = admin ? 'platform_admin' : PORTAL_OF_TAB[tab];
+  const staffCodeMode = !admin && tab === 'staff' && !staffSetup && !challenge;
+  const usesMobile = admin || tab === 'staff';
 
   const schoolHint = useMemo(() => {
     const params = new URLSearchParams(location.search);
@@ -248,7 +204,7 @@ export default function Login() {
 
   useEffect(() => {
     if (typeof document !== 'undefined') {
-      document.title = branding.school_name || branding.portal_name || 'Sign in';
+      document.title = admin ? 'Admin login' : branding.school_name || branding.portal_name || 'Sign in';
     }
     const faviconUrl = branding.favicon_url;
     if (!faviconUrl || typeof document === 'undefined') return;
@@ -259,56 +215,62 @@ export default function Login() {
       document.head.appendChild(favicon);
     }
     favicon.href = faviconUrl;
-  }, [branding.favicon_url, branding.portal_name, branding.school_name]);
+  }, [admin, branding.favicon_url, branding.portal_name, branding.school_name]);
 
   if (user) return <Navigate to={getDefaultRoute(user)} replace />;
 
-  const choosePortal = (key: PortalIntent) => {
-    setPortalIntent(key);
-    setCode('');
+  const resetMessages = () => {
     setError(null);
     setNotice(null);
     setSessionConflict(null);
   };
 
-  const submitPassword = async () => {
-    const trimmedIdentifier = identifier.trim();
-    if (!trimmedIdentifier || !password) {
-      setError(`Please enter your ${portal.idLabel.toLowerCase()} and password.`);
+  const chooseTab = (key: Tab) => {
+    setTab(key);
+    setIdentifier('');
+    setPassword('');
+    setCode('');
+    setStaffSetup(false);
+    resetMessages();
+  };
+
+  const handleFailure = (requestError: any, fallback: string) => {
+    if (requestError?.code === 'session_limit_exceeded') {
+      setSessionConflict(requestError?.conflict || null);
       return;
     }
+    setError(errorText(requestError, fallback));
+  };
 
+  const idLabel = admin ? 'Mobile number or email' : tab === 'staff' ? 'Mobile number' : 'Username';
+  const idPlaceholder = admin ? '98765 43210' : tab === 'staff' ? '98765 43210' : tab === 'student' ? 'Your student username' : 'Your parent username';
+
+  const submitPassword = async () => {
+    const name = identifier.trim();
+    if (!name || !password) {
+      setError(`Please enter your ${idLabel.toLowerCase()} and password.`);
+      return;
+    }
     setLoading(true);
-    setError(null);
-    setNotice(null);
-    setSessionConflict(null);
+    resetMessages();
     try {
-      const next = await signIn(trimmedIdentifier, password, { portalIntent, schoolHint });
+      const next = await signIn(name, password, { portalIntent, schoolHint });
       if (next) {
         setChallenge(next);
         setCode('');
         setPassword('');
       }
     } catch (requestError: any) {
-      if (requestError?.code === 'session_limit_exceeded') {
-        setSessionConflict(requestError?.conflict || null);
-        return;
-      }
-      const text = errorText(requestError, 'Sign-in failed. Please try again.');
-      setError(
-        portalIntent === 'school_erp' && !looksLikeEmail(trimmedIdentifier) && !schoolHint && text.includes('not right')
-          ? `${text} ${SCHOOL_CONTEXT_MESSAGE}`
-          : text,
-      );
+      handleFailure(requestError, 'Sign-in failed. Please try again.');
     } finally {
       setLoading(false);
     }
   };
 
-  const submitCodeOnly = async () => {
-    const trimmedIdentifier = identifier.trim();
-    if (!trimmedIdentifier) {
-      setError(`Please enter your ${idLabel.toLowerCase()}.`);
+  const submitStaffCode = async () => {
+    const mobile = identifier.trim();
+    if (mobile.replace(/\D/g, '').length < 10) {
+      setError('Enter your 10-digit mobile number.');
       return;
     }
     if (!/^\d{6}$/.test(code)) {
@@ -316,51 +278,37 @@ export default function Login() {
       return;
     }
     setLoading(true);
-    setError(null);
-    setNotice(null);
-    setSessionConflict(null);
+    resetMessages();
     try {
-      await signInWithCode(trimmedIdentifier, code, { portalIntent, schoolHint });
+      await staffSignInWithCode(mobile, code, { schoolHint });
     } catch (requestError: any) {
-      if (requestError?.code === 'session_limit_exceeded') {
-        setSessionConflict(requestError?.conflict || null);
-        return;
-      }
       setCode('');
       if (requestError?.status === 409) {
-        // No authenticator yet: set it up with the password first.
-        setPreferCode(false);
+        setStaffSetup(true);
         setNotice(errorText(requestError, 'Set up your authenticator app with your password first.'));
         return;
       }
-      setError(errorText(requestError, 'That sign-in name or code is not right.'));
+      handleFailure(requestError, 'That mobile number or code is not right.');
     } finally {
       setLoading(false);
     }
   };
 
-  const submitCode = async () => {
+  const submitChallengeCode = async () => {
     if (!challenge) return;
     if (!/^\d{6}$/.test(code)) {
       setError('Enter the 6-digit code shown in your authenticator app.');
       return;
     }
     setLoading(true);
-    setError(null);
-    setSessionConflict(null);
+    resetMessages();
     try {
       await completeTwoStepSignIn(challenge.ticket, code);
     } catch (requestError: any) {
-      if (requestError?.code === 'session_limit_exceeded') {
-        setSessionConflict(requestError?.conflict || null);
-        return;
-      }
       const message = errorText(requestError, 'That code is not right.');
-      if (message.toLowerCase().includes('expired')) {
-        setChallenge(null);
-      }
+      if (message.toLowerCase().includes('expired')) setChallenge(null);
       setCode('');
-      setError(message);
+      handleFailure(requestError, message);
     } finally {
       setLoading(false);
     }
@@ -368,16 +316,15 @@ export default function Login() {
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (challenge) await submitCode();
-    else if (codeMode) await submitCodeOnly();
+    if (challenge) await submitChallengeCode();
+    else if (staffCodeMode) await submitStaffCode();
     else await submitPassword();
   };
 
-  const backToPassword = () => {
+  const backToStart = () => {
     setChallenge(null);
     setCode('');
-    setError(null);
-    setSessionConflict(null);
+    resetMessages();
   };
 
   const copySecret = async () => {
@@ -393,14 +340,45 @@ export default function Login() {
   const message = error || (!challenge ? authError : null) || null;
   const setup = challenge?.setup || null;
 
+  const title = challenge
+    ? setup
+      ? 'Set up your authenticator app'
+      : 'Enter your code'
+    : admin
+      ? 'Admin Secure Login'
+      : staffSetup
+        ? 'Staff: first-time setup'
+        : branding.welcome_message || 'Welcome back';
+  const subtitle = challenge
+    ? setup
+      ? 'Scan the QR code once. From then on you sign in with the code from the app.'
+      : 'Open your authenticator app and enter the 6-digit code for this account.'
+    : admin
+      ? 'Mobile number, password, then the code from your authenticator app.'
+      : staffSetup
+        ? 'Sign in once with the password your school admin gave you, then scan the QR code.'
+        : 'Choose who you are, then sign in.';
+
+  const submitLabel = loading
+    ? 'Please wait…'
+    : challenge
+      ? setup
+        ? 'Verify and sign in'
+        : 'Verify & Login'
+      : staffCodeMode
+        ? 'Verify & Login'
+        : admin || staffSetup
+          ? 'Next'
+          : 'Sign in';
+
   return (
     <div
       className="lp"
       style={{
-        ['--lp-primary' as any]: primary,
-        ['--lp-accent' as any]: accent,
-        ['--lp-tab' as any]: portal.color,
-        ['--lp-tab2' as any]: portal.color2,
+        ['--lp-primary' as any]: branding.primary_color || DEFAULT_BRANDING.primary_color,
+        ['--lp-accent' as any]: branding.accent_color || DEFAULT_BRANDING.accent_color,
+        ['--lp-tab' as any]: colors.color,
+        ['--lp-tab2' as any]: colors.color2,
       }}
     >
       <div className="lp-blob lp-blob--one" aria-hidden />
@@ -412,62 +390,69 @@ export default function Login() {
             <img src={branding.logo_url || bhavyaAxisLogo} alt="" className="lp-brand__logo" />
             <div>
               <p className="lp-brand__name">{branding.school_name || branding.portal_name}</p>
-              {branding.tagline ? <p className="lp-brand__tagline">{branding.tagline}</p> : null}
+              {admin ? <p className="lp-brand__tagline">Administrators only</p> : branding.tagline ? <p className="lp-brand__tagline">{branding.tagline}</p> : null}
             </div>
           </header>
 
-          {!challenge ? (
-            <>
-              <h1 className="lp-title">
-                {codeMode ? (portalIntent === 'platform_admin' ? 'Admin Secure Login' : 'Staff Secure Login') : branding.welcome_message || 'Welcome back'}
-              </h1>
-              <p className="lp-subtitle">
-                {codeMode ? 'Sign in with the code from your authenticator app.' : 'Choose who you are, then sign in.'}
-              </p>
+          {challenge ? (
+            <button type="button" className="lp-back" onClick={backToStart} disabled={loading}>
+              <ArrowLeft className="lp-back__icon" aria-hidden /> Back
+            </button>
+          ) : null}
 
-              <div className="lp-portals" role="tablist" aria-label="Who is signing in">
-                {PORTALS.map(({ key, label, Icon, color, color2 }) => (
+          <h1 className="lp-title">{title}</h1>
+          <p className="lp-subtitle">{subtitle}</p>
+
+          {!admin && !challenge ? (
+            <>
+              <div className="lp-portals lp-portals--three" role="tablist" aria-label="Who is signing in">
+                {TABS.map(({ key, label, Icon, color, color2 }) => (
                   <button
                     key={key}
-                    style={{ ['--tab' as any]: color, ['--tab2' as any]: color2 }}
                     type="button"
                     role="tab"
-                    aria-selected={portalIntent === key}
-                    className={`lp-portal ${portalIntent === key ? 'lp-portal--active' : ''}`}
-                    onClick={() => choosePortal(key)}
+                    aria-selected={tab === key}
+                    style={{ ['--tab' as any]: color, ['--tab2' as any]: color2 }}
+                    className={`lp-portal ${tab === key ? 'lp-portal--active' : ''}`}
+                    onClick={() => chooseTab(key)}
                   >
-                    <span className="lp-portal__bubble"><Icon className="lp-portal__icon" aria-hidden /></span>
+                    <span className="lp-portal__bubble">
+                      <Icon className="lp-portal__icon" aria-hidden />
+                    </span>
                     <span>{label}</span>
                   </button>
                 ))}
               </div>
-              <p className="lp-portal-hint">{portal.hint}</p>
-              {portal.twoStep && !codeMode ? (
-                <ol className="lp-progress" aria-label="Sign-in steps">
-                  <li className="lp-progress__step lp-progress__step--on"><span>1</span>Password</li>
-                  <li className="lp-progress__bar" aria-hidden />
-                  <li className="lp-progress__step"><span>2</span><ShieldCheck className="lp-progress__icon" aria-hidden />Authenticator code</li>
-                </ol>
-              ) : null}
+              <p className="lp-portal-hint">{staffSetup ? 'First time or new phone: mobile number and password, then scan the QR code.' : activeTab.hint}</p>
             </>
-          ) : (
-            <>
-              <button type="button" className="lp-back" onClick={backToPassword} disabled={loading}>
-                <ArrowLeft className="lp-back__icon" aria-hidden /> Back
-              </button>
-              <ol className="lp-progress" aria-label="Sign-in steps">
-                <li className="lp-progress__step lp-progress__step--done"><span>✓</span>Password</li>
-                <li className="lp-progress__bar lp-progress__bar--on" aria-hidden />
-                <li className="lp-progress__step lp-progress__step--on"><span>2</span><ShieldCheck className="lp-progress__icon" aria-hidden />Authenticator code</li>
-              </ol>
-              <h1 className="lp-title">{setup ? 'Set up two-step sign-in' : 'Enter your code'}</h1>
-              <p className="lp-subtitle">
-                {setup
-                  ? 'Your account needs a code from an authenticator app each time you sign in. This takes a minute, once.'
-                  : 'Open your authenticator app and enter the 6-digit code for this account.'}
-              </p>
-            </>
-          )}
+          ) : null}
+
+          {(admin || staffSetup) && !challenge ? (
+            <ol className="lp-progress" aria-label="Sign-in steps">
+              <li className="lp-progress__step lp-progress__step--on">
+                <span>1</span>Password
+              </li>
+              <li className="lp-progress__bar" aria-hidden />
+              <li className="lp-progress__step">
+                <span>2</span>
+                <ShieldCheck className="lp-progress__icon" aria-hidden />
+                Authenticator code
+              </li>
+            </ol>
+          ) : null}
+          {challenge ? (
+            <ol className="lp-progress" aria-label="Sign-in steps">
+              <li className="lp-progress__step lp-progress__step--done">
+                <span>✓</span>Password
+              </li>
+              <li className="lp-progress__bar lp-progress__bar--on" aria-hidden />
+              <li className="lp-progress__step lp-progress__step--on">
+                <span>2</span>
+                <ShieldCheck className="lp-progress__icon" aria-hidden />
+                Authenticator code
+              </li>
+            </ol>
+          ) : null}
 
           <form onSubmit={handleSubmit} className="lp-form" noValidate>
             {!challenge ? (
@@ -475,61 +460,62 @@ export default function Login() {
                 <label className="lp-field">
                   <span className="lp-field__label">{idLabel}</span>
                   <span className="lp-input">
-                    <User className="lp-input__icon" aria-hidden />
+                    {usesMobile ? <Smartphone className="lp-input__icon" aria-hidden /> : <User className="lp-input__icon" aria-hidden />}
                     <input
-                      type="text"
+                      type={usesMobile && !admin ? 'tel' : 'text'}
+                      inputMode={usesMobile && !admin ? 'numeric' : undefined}
                       value={identifier}
                       autoComplete="username"
                       onChange={(event) => setIdentifier(event.target.value)}
-                      placeholder={portal.idPlaceholder}
+                      placeholder={idPlaceholder}
                     />
                   </span>
                 </label>
 
-                {codeMode ? (
+                {staffCodeMode ? (
                   <div className="lp-field">
                     <span className="lp-field__label">
-                      <ShieldCheck className="lp-field__icon" aria-hidden /> Google Authenticator code
+                      <ShieldCheck className="lp-field__icon" aria-hidden /> Authenticator app code
                     </span>
                     <CodeBoxes value={code} onChange={setCode} />
                   </div>
                 ) : (
-                <label className="lp-field">
-                  <span className="lp-field__label">Password</span>
-                  <span className="lp-input">
-                    <Lock className="lp-input__icon" aria-hidden />
-                    <input
-                      type={showPassword ? 'text' : 'password'}
-                      value={password}
-                      autoComplete="current-password"
-                      onChange={(event) => setPassword(event.target.value)}
-                      placeholder="Your password"
-                    />
-                    <button
-                      type="button"
-                      className="lp-input__toggle"
-                      aria-label={showPassword ? 'Hide password' : 'Show password'}
-                      onClick={() => setShowPassword((current) => !current)}
-                    >
-                      {showPassword ? <EyeOff className="lp-input__icon" /> : <Eye className="lp-input__icon" />}
-                    </button>
-                  </span>
-                </label>
+                  <label className="lp-field">
+                    <span className="lp-field__label">Password</span>
+                    <span className="lp-input">
+                      <Lock className="lp-input__icon" aria-hidden />
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        value={password}
+                        autoComplete="current-password"
+                        onChange={(event) => setPassword(event.target.value)}
+                        placeholder="Your password"
+                      />
+                      <button
+                        type="button"
+                        className="lp-input__toggle"
+                        aria-label={showPassword ? 'Hide password' : 'Show password'}
+                        onClick={() => setShowPassword((current) => !current)}
+                      >
+                        {showPassword ? <EyeOff className="lp-input__icon" /> : <Eye className="lp-input__icon" />}
+                      </button>
+                    </span>
+                  </label>
                 )}
 
                 <div className="lp-row">
-                  {portal.twoStep ? (
+                  {!admin && tab === 'staff' ? (
                     <button
                       type="button"
                       className="lp-link"
                       onClick={() => {
-                        setPreferCode(!preferCode);
-                        setError(null);
-                        setNotice(null);
+                        setStaffSetup(!staffSetup);
+                        setPassword('');
                         setCode('');
+                        resetMessages();
                       }}
                     >
-                      {codeMode ? 'First time or new phone? Use password' : 'App already set up? Use code'}
+                      {staffSetup ? 'App already set up? Sign in with code' : 'First time or new phone?'}
                     </button>
                   ) : (
                     <span />
@@ -539,13 +525,15 @@ export default function Login() {
                     className="lp-link lp-link--muted"
                     onClick={() =>
                       setNotice(
-                        codeMode
-                          ? 'Lost your phone? Ask your school admin to reset your authenticator, then sign in with your password to set it up again.'
-                          : 'Ask your school admin to reset your password. They will give you a new one.',
+                        staffCodeMode
+                          ? 'Lost your phone? Ask your school admin to reset your authenticator, then use “First time or new phone?”.'
+                          : admin
+                            ? 'Lost your password or phone? Ask another platform admin to reset it.'
+                            : 'Ask your school admin to reset your password. They will give you a new one.',
                       )
                     }
                   >
-                    {codeMode ? 'Lost phone?' : 'Forgot password?'}
+                    {staffCodeMode ? 'Lost phone?' : 'Forgot password?'}
                   </button>
                 </div>
               </>
@@ -561,7 +549,7 @@ export default function Login() {
                     </li>
                     <li>
                       <KeyRound className="lp-steps__icon" aria-hidden />
-                      <span>In the app, add an account and scan this QR code.</span>
+                      <span>In the app, tap + and scan this QR code.</span>
                     </li>
                     <li className="lp-qr">
                       <img src={qrImageSource(setup.qr_code)} alt="QR code for your authenticator app" />
@@ -575,11 +563,10 @@ export default function Login() {
                     </li>
                   </ol>
                 ) : null}
-
-                <label className="lp-field">
+                <div className="lp-field">
                   <span className="lp-field__label">{setup ? 'Enter the 6-digit code the app shows' : '6-digit code'}</span>
                   <CodeBoxes value={code} onChange={setCode} autoFocus />
-                </label>
+                </div>
               </>
             )}
 
@@ -592,9 +579,6 @@ export default function Login() {
                       {sessionConflict?.current_session?.device_name || 'Another device'} · {sessionConflict?.current_session?.browser || 'Browser'}
                     </p>
                   </div>
-                  <button type="button" disabled={loading} onClick={() => void (challenge ? submitCode() : submitPassword())} className="lp-conflict__btn">
-                    Continue here
-                  </button>
                 </div>
               ) : message ? (
                 <p className="lp-error" role="alert">
@@ -608,17 +592,15 @@ export default function Login() {
             </div>
 
             <button type="submit" disabled={loading} className="lp-submit">
-              {loading ? (
-                <span className="lp-spinner" aria-hidden />
-              ) : null}
-              <span>{loading ? 'Please wait…' : challenge ? (setup ? 'Verify and sign in' : 'Verify') : codeMode ? 'Verify & Login' : 'Sign in'}</span>
+              {loading ? <span className="lp-spinner" aria-hidden /> : null}
+              <span>{submitLabel}</span>
               {!loading ? <ArrowRight className="lp-submit__icon" aria-hidden /> : null}
             </button>
           </form>
 
           <footer className="lp-footer">
             <ShieldCheck className="lp-footer__icon" aria-hidden />
-            <span>{branding.footer_text || DEFAULT_BRANDING.footer_text}</span>
+            <span>{admin ? 'Every admin sign-in needs your password and your authenticator app.' : branding.footer_text || DEFAULT_BRANDING.footer_text}</span>
           </footer>
         </section>
 
@@ -739,6 +721,7 @@ export default function Login() {
           background: linear-gradient(135deg, var(--tab), var(--tab2)); color: #ffffff;
         }
         .lp-portal__icon { width: 19px; height: 19px; }
+        .lp-portals--three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
         .lp-progress {
           list-style: none; margin: -6px 0 16px; padding: 10px 12px;
           display: flex; align-items: center; gap: 8px;

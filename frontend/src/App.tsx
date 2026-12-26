@@ -833,6 +833,12 @@ export function App() {
               }
             />
             <Route
+              path="/admin-login"
+              element={
+                initialized && !loading && user ? <Navigate to={user.must_change_password ? '/force-password-change' : getDefaultRoute(user)} replace /> : <Login admin />
+              }
+            />
+            <Route
               path="/force-password-change"
               element={
                 <ProtectedRoute>

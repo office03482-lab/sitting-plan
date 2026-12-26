@@ -2790,11 +2790,22 @@ def find_login_email(identifier: str, *, school_id: str | None = None, portal_in
     digits = _phone_digits(normalized)
     if PHONE_PATTERN.match(normalized) and 8 <= len(digits) <= 15:
         # A mobile number: the last 10 digits must match the profile's phone (with or without +91).
+        # A mobile number: the last 10 digits must match the phone on the person's profile, or on
+        # their staff record (the number the school admin entered in Staff Management).
         tail = digits[-10:]  # matched with "*", not "%": "%98..." would read as a URL escape
-        rows = list(
-            _public_table("profiles").select("id,email,display_name,metadata,phone").ilike("phone", f"*{tail}").limit(20).execute().data or []
-        )
-        matches = [dict(row) for row in rows if _normalize(row.get("email")) and _phone_digits(row.get("phone")).endswith(tail)]
+        by_id: dict[str, dict[str, Any]] = {}
+        for row in _public_table("profiles").select("id,email,phone").ilike("phone", f"*{tail}").limit(20).execute().data or []:
+            if _phone_digits(row.get("phone")).endswith(tail):
+                by_id[_normalize(row.get("id"))] = dict(row)
+        staff_profile_ids = {
+            _normalize(row.get("profile_id"))
+            for row in _public_table("staff_members").select("profile_id,phone,is_active").ilike("phone", f"*{tail}").limit(20).execute().data or []
+            if _normalize(row.get("profile_id")) and row.get("is_active") is not False and _phone_digits(row.get("phone")).endswith(tail)
+        } - set(by_id)
+        if staff_profile_ids:
+            for row in _public_table("profiles").select("id,email,phone").in_("id", sorted(staff_profile_ids)).execute().data or []:
+                by_id[_normalize(row.get("id"))] = dict(row)
+        matches = [row for row in by_id.values() if _normalize(row.get("email"))]
     elif USERNAME_PATTERN.match(normalized):
         pattern = normalized.replace("*", "")
         rows = list(

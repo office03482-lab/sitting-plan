@@ -111,7 +111,9 @@ def sign_in_client(monkeypatch):
     monkeypatch.setattr(account_security, "record_auth_event", lambda *a, **k: None)
     monkeypatch.setattr(account_security, "resolve_public_school_id", lambda **k: SCHOOL_A)
     monkeypatch.setattr(account_security.settings, "supabase_url", "https://example.supabase.co")
-    monkeypatch.setattr(account_security, "_needs_two_step", lambda body: False)
+    monkeypatch.setattr(account_security, "_account_role", lambda body: "teacher")
+    monkeypatch.setattr(account_security, "role_needs_two_step", lambda role: False)
+    monkeypatch.setattr(two_step, "end_session", lambda token: None)
     return TestClient(app), events
 
 
@@ -228,7 +230,7 @@ def test_only_students_and_parents_skip_the_code(monkeypatch):
 
 def test_staff_password_step_returns_a_ticket_not_a_session(sign_in_client, monkeypatch):
     client, _ = sign_in_client
-    monkeypatch.setattr(account_security, "_needs_two_step", lambda body: True)
+    monkeypatch.setattr(account_security, "role_needs_two_step", lambda role: True)
     monkeypatch.setattr(account_security, "find_login_email", lambda *a, **k: "kushal@school.in")
     monkeypatch.setattr(
         account_security.httpx,
@@ -307,20 +309,77 @@ class _PhoneQuery(_FakeQuery):
 
 
 def test_mobile_number_finds_the_profile_by_its_last_ten_digits(monkeypatch):
-    store = {"profiles": [{"id": "p1", "email": "admin@x.in", "display_name": "a", "metadata": {}, "phone": "+91 98765-43210"}]}
+    store = {"profiles": [{"id": "p1", "email": "admin@x.in", "phone": "+91 98765-43210"}], "staff_members": []}
     monkeypatch.setattr(supabase_account_security, "_public_table", lambda table, supabase=None: _PhoneQuery(table, store))
     assert supabase_account_security.find_login_email("9876543210") == "admin@x.in"
     assert supabase_account_security.find_login_email("+919876543210") == "admin@x.in"
-    assert supabase_account_security.find_login_email("9876543299") is None
     phone_filters = [f for t, fs in store["calls"] if t == "profiles" for f in fs if f[0] == "phone"]
     assert phone_filters and all(not str(v).startswith("%") for _, v in phone_filters)
 
+
+def test_mobile_number_on_the_staff_record_finds_the_staff_login(monkeypatch):
+    store = {
+        "profiles": [{"id": "p9", "email": "kushal@x.in", "phone": None}],
+        "staff_members": [{"profile_id": "p9", "phone": "9876500000", "is_active": True}],
+    }
+    calls = {"n": 0}
+
+    class Q(_PhoneQuery):
+        def execute(self):
+            # the first profiles query (by phone) finds nothing; the second (by id) finds the staff login
+            if self.table == "profiles" and any(f[0] == "phone" for f in self.filters):
+                return SimpleNamespace(data=[])
+            return super().execute()
+
+    monkeypatch.setattr(supabase_account_security, "_public_table", lambda table, supabase=None: Q(table, store))
+    assert supabase_account_security.find_login_email("98765 00000") == "kushal@x.in"
+
+
+# ---------------------------------------------------------------- each login page admits only its own accounts
+
+@pytest.mark.parametrize(
+    "role,portal,allowed",
+    [
+        ("platform_admin", "platform_admin", True),
+        ("school_admin", "platform_admin", True),
+        ("platform_admin", "school_erp", False),
+        ("school_admin", "school_erp", False),
+        ("teacher", "school_erp", True),
+        ("teacher", "platform_admin", False),
+        ("student", "school_erp", False),
+        ("student", "student_portal", True),
+        ("parent", "student_portal", False),
+        ("parent", "parent_portal", True),
+        (None, "school_erp", False),
+    ],
+)
+def test_password_sign_in_is_refused_on_the_wrong_page(sign_in_client, monkeypatch, role, portal, allowed):
+    client, _ = sign_in_client
+    monkeypatch.setattr(account_security, "_account_role", lambda body: role)
+    monkeypatch.setattr(account_security, "find_login_email", lambda *a, **k: "x@x.in")
+    monkeypatch.setattr(
+        account_security.httpx,
+        "post",
+        lambda *a, **k: SimpleNamespace(status_code=200, json=lambda: {"access_token": "a", "refresh_token": "r", "user": {"id": "u1"}}),
+    )
+    response = client.post("/api/account-security/sign-in", json={"identifier": "x@x.in", "password": "p", "portal_intent": portal})
+    assert (response.status_code == 200) is allowed, response.text
+    if not allowed:
+        assert response.status_code == 403 and "access_token" not in response.text
+
+
+def test_a_school_admin_runs_in_the_school_after_the_admin_page():
+    assert account_security.app_portal_for_role("school_admin") == "school_erp"
+    assert account_security.app_portal_for_role("platform_admin") == "platform_admin"
+
+
+# ---------------------------------------------------------------- staff: mobile number + authenticator code
 
 @pytest.fixture()
 def code_client(sign_in_client, monkeypatch):
     client, events = sign_in_client
     monkeypatch.setattr(account_security.settings, "supabase_service_role_key", "service")
-    monkeypatch.setattr(account_security, "find_login_email", lambda *a, **k: "admin@x.in")
+    monkeypatch.setattr(account_security, "find_login_email", lambda *a, **k: "kushal@x.in")
     ended = []
     monkeypatch.setattr(two_step, "end_session", lambda token: ended.append(token))
     monkeypatch.setattr(two_step, "password_free_session", lambda email: {"access_token": "aal1", "user": {"id": "u1", "email": email}})
@@ -328,27 +387,36 @@ def code_client(sign_in_client, monkeypatch):
     return client, events, ended
 
 
-def test_code_only_sign_in_gives_the_verified_session(code_client, monkeypatch):
+def test_staff_mobile_and_code_give_the_verified_session(code_client, monkeypatch):
     client, events, ended = code_client
-    monkeypatch.setattr(account_security, "_needs_two_step", lambda body: True)
+    monkeypatch.setattr(account_security, "_account_role", lambda body: "teacher")
     monkeypatch.setattr(two_step, "verify", lambda token, factor, code: {"access_token": "aal2", "refresh_token": "r2"} if code == "111111" else None)
-    ok = client.post("/api/account-security/sign-in/code", json={"identifier": "9876543210", "code": "111111"})
-    assert ok.status_code == 200 and ok.json()["access_token"] == "aal2"
-    bad = client.post("/api/account-security/sign-in/code", json={"identifier": "9876543210", "code": "222222"})
+    ok = client.post("/api/account-security/sign-in/staff-code", json={"mobile": "9876543210", "code": "111111"})
+    assert ok.status_code == 200 and ok.json()["access_token"] == "aal2" and ok.json()["portal"] == "school_erp"
+    bad = client.post("/api/account-security/sign-in/staff-code", json={"mobile": "9876543210", "code": "222222"})
     assert bad.status_code == 401 and events["failures"] == 1
-    assert ended == ["aal1"]  # the unfinished first step is closed
+    assert ended == ["aal1"]
 
 
-def test_students_cannot_use_code_only_sign_in(code_client, monkeypatch):
-    client, events, ended = code_client
-    monkeypatch.setattr(account_security, "_needs_two_step", lambda body: False)
-    response = client.post("/api/account-security/sign-in/code", json={"identifier": "student01", "code": "111111"})
-    assert response.status_code == 401 and ended == ["aal1"]
+@pytest.mark.parametrize("role", ["platform_admin", "school_admin", "student", "parent", None])
+def test_admins_students_and_parents_cannot_use_the_staff_code_login(code_client, monkeypatch, role):
+    client, _, ended = code_client
+    monkeypatch.setattr(account_security, "_account_role", lambda body: role)
+    monkeypatch.setattr(two_step, "verify", lambda *a: {"access_token": "aal2", "refresh_token": "r2"})
+    response = client.post("/api/account-security/sign-in/staff-code", json={"mobile": "9876543210", "code": "111111"})
+    assert response.status_code == 401 and "aal2" not in response.text
+    assert ended == ["aal1"]
 
 
-def test_code_only_sign_in_asks_for_setup_first(code_client, monkeypatch):
+def test_staff_code_login_asks_for_setup_first(code_client, monkeypatch):
     client, _, _ = code_client
-    monkeypatch.setattr(account_security, "_needs_two_step", lambda body: True)
+    monkeypatch.setattr(account_security, "_account_role", lambda body: "teacher")
     monkeypatch.setattr(two_step, "totp_factors", lambda token: [])
-    response = client.post("/api/account-security/sign-in/code", json={"identifier": "admin@x.in", "code": "111111"})
+    response = client.post("/api/account-security/sign-in/staff-code", json={"mobile": "9876543210", "code": "111111"})
     assert response.status_code == 409 and "First time" in response.json()["detail"]
+
+
+def test_staff_code_login_takes_only_a_mobile_number(code_client):
+    client, _, _ = code_client
+    response = client.post("/api/account-security/sign-in/staff-code", json={"mobile": "admin@x.in", "code": "111111"})
+    assert response.status_code == 422

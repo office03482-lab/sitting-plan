@@ -332,7 +332,8 @@ function isSafeRetryableRequest(error: any): boolean {
   return SAFE_RETRY_STATUS_CODES.has(status);
 }
 
-export type SignInSession = { access_token: string; refresh_token: string; expires_in?: number };
+/** `portal`: where the app runs after sign-in, decided by the server from the account's role. */
+export type SignInSession = { access_token: string; refresh_token: string; expires_in?: number; portal?: 'school_erp' | 'student_portal' | 'parent_portal' | 'platform_admin' };
 export type TwoStepSetup = { qr_code: string; secret: string; account: string };
 export type TwoStepChallenge = { two_step: true; ticket: string; setup: TwoStepSetup | null };
 export type SignInResult = SignInSession | TwoStepChallenge;
@@ -740,17 +741,16 @@ class ApiService {
     return this.api.post('/account-security/password/change-complete');
   }
 
-  /** Sign-in on the server: a username is matched there, never turned into an email in the browser. */
-  /** Everyday sign-in for staff and admins: email, username or mobile number plus the app's code. */
-  async signInWithCode(identifier: string, code: string, portalIntent?: string, schoolHint?: string) {
-    return this.api.post<SignInSession>('/account-security/sign-in/code', {
-      identifier,
+  /** Staff sign-in: mobile number + the authenticator app's 6-digit code (staff only, not admins). */
+  async staffSignInWithCode(mobile: string, code: string, schoolHint?: string) {
+    return this.api.post<SignInSession>('/account-security/sign-in/staff-code', {
+      mobile,
       code,
-      portal_intent: portalIntent,
       school_hint: schoolHint,
     });
   }
 
+  /** Sign-in on the server: a username is matched there, never turned into an email in the browser. */
   /** Second step for staff and admins: the 6-digit code from the authenticator app. */
   async verifySignInCode(ticket: string, code: string) {
     return this.api.post<SignInSession>('/account-security/sign-in/verify-code', { ticket, code });
