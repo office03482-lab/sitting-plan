@@ -1,0 +1,209 @@
+"""Login and permission rules: the server's own sign-in, and a permission part never opening its module."""
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
+import pytest
+
+from app.database import get_db
+from app.middleware.auth import user_has_permission
+from app.models import UserRole
+from app.routes import account_security, edupay
+from app.services import supabase_account_security
+from app.services.scope_engine import PermissionScopeContext
+
+SCHOOL_A = "11111111-1111-1111-1111-111111111111"
+
+
+# ---------------------------------------------------------------- find_login_email
+
+class _FakeQuery:
+    def __init__(self, table: str, store: dict):
+        self.table = table
+        self.store = store
+        self.filters: list = []
+
+    def select(self, *_a, **_k):
+        return self
+
+    def or_(self, expr):
+        self.filters.append(("or", expr))
+        return self
+
+    def eq(self, column, value):
+        self.filters.append((column, value))
+        return self
+
+    def in_(self, column, values):
+        self.filters.append((column, tuple(values)))
+        return self
+
+    def limit(self, *_a, **_k):
+        return self
+
+    def execute(self):
+        self.store.setdefault("calls", []).append((self.table, list(self.filters)))
+        return SimpleNamespace(data=self.store.get(self.table, []))
+
+
+def _fake_tables(monkeypatch, store):
+    monkeypatch.setattr(supabase_account_security, "_public_table", lambda table, supabase=None: _FakeQuery(table, store))
+
+
+def test_email_is_used_as_it_is(monkeypatch):
+    _fake_tables(monkeypatch, {})
+    assert supabase_account_security.find_login_email("Kushal@School.in") == "kushal@school.in"
+
+
+def test_school_username_needs_the_login_pages_school(monkeypatch):
+    _fake_tables(monkeypatch, {})
+    assert supabase_account_security.find_login_email("student01") is None
+
+
+def test_username_with_filter_characters_is_refused(monkeypatch):
+    store: dict = {}
+    _fake_tables(monkeypatch, store)
+    assert supabase_account_security.find_login_email("a,b", school_id=SCHOOL_A) is None
+    assert "calls" not in store
+
+
+def test_username_must_belong_to_an_active_member_of_the_school(monkeypatch):
+    store = {
+        "profiles": [{"id": "p1", "email": "s1@school.local", "display_name": "student01", "metadata": {}}],
+        "school_memberships": [],
+    }
+    _fake_tables(monkeypatch, store)
+    assert supabase_account_security.find_login_email("student01", school_id=SCHOOL_A) is None
+
+    store["school_memberships"] = [{"profile_id": "p1"}]
+    assert supabase_account_security.find_login_email("STUDENT01", school_id=SCHOOL_A) == "s1@school.local"
+    membership_filters = [f for t, f in store["calls"] if t == "school_memberships"][-1]
+    assert ("school_id", SCHOOL_A) in membership_filters
+
+
+def test_two_people_with_one_username_get_no_email(monkeypatch):
+    store = {
+        "profiles": [
+            {"id": "p1", "email": "a@x.in", "display_name": "ravi", "metadata": {}},
+            {"id": "p2", "email": "b@x.in", "display_name": "x", "metadata": {"portal_access": {"username": "ravi"}}},
+        ],
+        "school_memberships": [{"profile_id": "p1"}, {"profile_id": "p2"}],
+    }
+    _fake_tables(monkeypatch, store)
+    assert supabase_account_security.find_login_email("ravi", school_id=SCHOOL_A) is None
+
+
+# ---------------------------------------------------------------- POST /sign-in
+
+@pytest.fixture()
+def sign_in_client(monkeypatch):
+    app = FastAPI()
+    app.include_router(account_security.router)
+    app.dependency_overrides[get_db] = lambda: SimpleNamespace(commit=lambda: None)
+    events: dict = {"failures": 0, "resets": 0}
+    monkeypatch.setattr(account_security, "assert_not_rate_limited", lambda *a, **k: None)
+    monkeypatch.setattr(account_security, "register_failure", lambda *a, **k: events.__setitem__("failures", events["failures"] + 1))
+    monkeypatch.setattr(account_security, "reset_failures", lambda *a, **k: events.__setitem__("resets", events["resets"] + 1))
+    monkeypatch.setattr(account_security, "record_auth_event", lambda *a, **k: None)
+    monkeypatch.setattr(account_security, "resolve_public_school_id", lambda **k: SCHOOL_A)
+    monkeypatch.setattr(account_security.settings, "supabase_url", "https://example.supabase.co")
+    return TestClient(app), events
+
+
+def test_sign_in_unknown_name_and_wrong_password_look_the_same(sign_in_client, monkeypatch):
+    client, events = sign_in_client
+    monkeypatch.setattr(account_security, "find_login_email", lambda *a, **k: None)
+    unknown = client.post("/api/account-security/sign-in", json={"identifier": "nobody", "password": "x"})
+
+    monkeypatch.setattr(account_security, "find_login_email", lambda *a, **k: "kushal@school.in")
+    monkeypatch.setattr(account_security.httpx, "post", lambda *a, **k: SimpleNamespace(status_code=400, json=lambda: {}))
+    wrong = client.post("/api/account-security/sign-in", json={"identifier": "kushal", "password": "x"})
+
+    assert unknown.status_code == wrong.status_code == 401
+    assert unknown.json() == wrong.json()
+    assert events["failures"] == 2
+
+
+def test_sign_in_returns_the_session_and_never_the_email(sign_in_client, monkeypatch):
+    client, events = sign_in_client
+    seen: dict = {}
+
+    def fake_find(identifier, *, school_id=None, portal_intent=None):
+        seen.update(identifier=identifier, school_id=school_id)
+        return "kushal@school.in"
+
+    monkeypatch.setattr(account_security, "find_login_email", fake_find)
+    monkeypatch.setattr(
+        account_security.httpx,
+        "post",
+        lambda *a, **k: SimpleNamespace(status_code=200, json=lambda: {"access_token": "a", "refresh_token": "r", "expires_in": 3600}),
+    )
+    response = client.post("/api/account-security/sign-in", json={"identifier": "Kushal", "password": "x", "school_hint": "demo"})
+    assert response.status_code == 200
+    assert response.json()["access_token"] == "a"
+    assert "kushal@school.in" not in response.text
+    assert seen == {"identifier": "kushal", "school_id": SCHOOL_A}
+    assert events["resets"] == 1
+
+
+# ---------------------------------------------------------------- permission rule
+
+def _user(permissions: str, role_key: str = "teacher"):
+    return SimpleNamespace(role=UserRole.VIEWER, role_key=role_key, permissions=permissions, user_type="staff", metadata={})
+
+
+def test_a_permission_part_never_opens_its_module():
+    user = _user("edupay.parent_portal")
+    assert user_has_permission(user, "edupay.parent_portal")
+    assert not user_has_permission(user, "edupay")
+    assert not user_has_permission(user, "edupay.payments")
+
+
+def test_a_module_permission_opens_its_parts():
+    user = _user("timetable")
+    assert user_has_permission(user, "timetable.view")
+    assert user_has_permission(user, "timetable")
+    assert not user_has_permission(user, "timetable_extra")
+
+
+# ---------------------------------------------------------------- EduPay parent portal
+
+def _parent_scope(student_ids, scope="self"):
+    return PermissionScopeContext(
+        user=_user("edupay.parent_portal", role_key="parent"),
+        permission_key="edupay.parent_portal",
+        scope=scope,
+        role_key="parent",
+        school_id=SCHOOL_A,
+        student_ids=list(student_ids),
+    )
+
+
+def _call_parent_portal(monkeypatch, scope, parent_id=None):
+    monkeypatch.setattr(edupay, "ensure_supabase_school_exists", lambda school_id: None)
+    monkeypatch.setattr(edupay, "build_scope_context", lambda **k: scope)
+    monkeypatch.setattr(edupay, "get_supabase_edupay_parent_portal", lambda school_id, pid: {"student_id": pid})
+    return edupay.get_parent_portal(
+        tenant=SimpleNamespace(school_id=SCHOOL_A),
+        parent_id=parent_id,
+        actor={"profile_id": "parent-1"},
+        user=scope.user,
+    )
+
+
+def test_parent_sees_their_own_child_by_default(monkeypatch):
+    assert _call_parent_portal(monkeypatch, _parent_scope(["kid-1"])) == {"student_id": "kid-1"}
+
+
+def test_parent_cannot_open_another_students_fees(monkeypatch):
+    with pytest.raises(HTTPException) as exc:
+        _call_parent_portal(monkeypatch, _parent_scope(["kid-1"]), parent_id="someone-else")
+    assert exc.value.status_code == 403
+
+
+def test_parent_with_no_linked_child_gets_no_one_elses_data(monkeypatch):
+    with pytest.raises(HTTPException) as exc:
+        _call_parent_portal(monkeypatch, _parent_scope([]))
+    assert exc.value.status_code == 404

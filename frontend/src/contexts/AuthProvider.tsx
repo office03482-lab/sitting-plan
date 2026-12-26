@@ -49,7 +49,7 @@ type AuthContextValue = {
   user: User | null;
   session: Session | null;
   authError: string | null;
-  signIn: (identifier: string, password: string, options?: { forceTakeover?: boolean; portalIntent?: PortalIntent }) => Promise<void>;
+  signIn: (identifier: string, password: string, options?: { forceTakeover?: boolean; portalIntent?: PortalIntent; schoolHint?: string }) => Promise<void>;
   signOut: () => Promise<void>;
   reloadUserProfile: () => Promise<void>;
   retrySessionRegistration: () => Promise<void>;
@@ -233,10 +233,6 @@ async function normalizeAuthError(error: unknown): Promise<Error> {
   }
 
   return new Error('Authentication failed.');
-}
-
-function isEmailIdentifier(value: string): boolean {
-  return /\S+@\S+\.\S+/.test(value.trim());
 }
 
 function mapRoleKeyToLegacyRole(roleKey?: string | null): UserRole {
@@ -1402,7 +1398,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       user: storeUser,
       session,
       authError,
-      async signIn(identifier: string, password: string, _options?: { forceTakeover?: boolean; portalIntent?: PortalIntent }) {
+      async signIn(identifier: string, password: string, _options?: { forceTakeover?: boolean; portalIntent?: PortalIntent; schoolHint?: string }) {
         portalIntentRef.current = _options?.portalIntent || 'school_erp';
         if (typeof window !== 'undefined') {
           window.localStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY);
@@ -1417,12 +1413,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           if (!trimmedIdentifier) {
             throw new Error('Email or username is required.');
           }
-          const loginEmail = isEmailIdentifier(trimmedIdentifier)
-            ? trimmedIdentifier
-            : String((await apiService.resolveLoginIdentifier(trimmedIdentifier, portalIntentRef.current)).data?.email || trimmedIdentifier).trim();
-          const { data, error } = await supabase.auth.signInWithPassword({
-            email: loginEmail,
-            password,
+          // The server checks the name and password (with lockout after repeated failures) and
+          // hands back Supabase's own session; the rest of the start-up is unchanged.
+          let tokens: { access_token: string; refresh_token: string };
+          try {
+            tokens = (await apiService.signInOnServer(trimmedIdentifier, password, portalIntentRef.current, _options?.schoolHint)).data;
+          } catch (signInError: any) {
+            throw new Error(signInError?.response?.data?.detail || 'Invalid login credentials');
+          }
+          const { data, error } = await supabase.auth.setSession({
+            access_token: tokens.access_token,
+            refresh_token: tokens.refresh_token,
           });
 
           if (error) {

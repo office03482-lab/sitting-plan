@@ -85,6 +85,10 @@ app = FastAPI(
     description="Dr. Girish App - Professional Examination Seating System API",
     version=settings.api_version,
     lifespan=lifespan,
+    # The API map is for developers: not public in production.
+    docs_url=None if settings.environment == "production" else "/docs",
+    redoc_url=None if settings.environment == "production" else "/redoc",
+    openapi_url=None if settings.environment == "production" else "/openapi.json",
 )
 
 app.add_middleware(SystemObservabilityEngine)
@@ -221,6 +225,13 @@ async def unhandled_exception_handler(request, exc):
 
 # Import routes after app creation
 from app.routes import attendance, auth, students, rooms, seating, reports, exams, teachers, timetable, settings as settings_router, batches, invigilators, inventory, edupay, hostels, dashboard, staff, admin_office, bulk_action_requests, platform, entitlement, credits, online_tests, analytics, offline_exams, lms, live_classes, parent_portal, parent_links, ai_tutor, doubts, monetization, bi, predictions, ai_provider, uploads, account_security, billing, school_self_service, question_bank
+from app.routes.auth import PERMISSION_CHILDREN
+
+
+def permission_family(key: str) -> tuple[str, ...]:
+    """A module key and all its parts: who holds any of them may enter the module's router.
+    Each endpoint then checks the exact part it needs (a part never opens the whole module)."""
+    return (key, *PERMISSION_CHILDREN.get(key, []))
 
 # Include routers
 app.include_router(auth.router, prefix=f"{settings.api_prefix}/auth", tags=["Authentication"])
@@ -290,13 +301,13 @@ app.include_router(
     timetable.router,
     prefix=f"{settings.api_prefix}/timetable",
     tags=["Timetable"],
-    dependencies=[Depends(get_authenticated_user), Depends(require_permissions("timetable"))],
+    dependencies=[Depends(get_authenticated_user), Depends(require_permissions(*permission_family("timetable")))],
 )
 app.include_router(
     settings_router.router,
     prefix=f"{settings.api_prefix}/settings",
     tags=["Settings"],
-    dependencies=[Depends(get_authenticated_user), Depends(require_permissions("settings"))],
+    dependencies=[Depends(get_authenticated_user), Depends(require_permissions(*permission_family("settings")))],
 )
 app.include_router(school_self_service.router)
 app.include_router(
@@ -306,11 +317,11 @@ app.include_router(
 )
 app.include_router(
     inventory.router,
-    dependencies=[Depends(get_authenticated_user), Depends(require_permissions("inventory"))],
+    dependencies=[Depends(get_authenticated_user), Depends(require_permissions(*permission_family("inventory")))],
 )
 app.include_router(
     edupay.router,
-    dependencies=[Depends(get_authenticated_user), Depends(require_permissions("edupay"))],
+    dependencies=[Depends(get_authenticated_user), Depends(require_permissions(*permission_family("edupay")))],
 )
 app.include_router(
     hostels.router,
@@ -319,7 +330,7 @@ app.include_router(
 
 app.include_router(
     attendance.router,
-    dependencies=[Depends(get_authenticated_user), Depends(require_permissions("attendance"))],
+    dependencies=[Depends(get_authenticated_user), Depends(require_permissions(*permission_family("attendance")))],
 )
 
 app.include_router(
@@ -344,42 +355,42 @@ app.include_router(
 
 app.include_router(
     online_tests.router,
-    dependencies=[Depends(get_authenticated_user), Depends(require_permissions("online_tests", "edupay.parent_portal"))],
+    dependencies=[Depends(get_authenticated_user), Depends(require_permissions(*permission_family("online_tests"), "edupay.parent_portal"))],
 )
 
 app.include_router(
     question_bank.router,
-    dependencies=[Depends(get_authenticated_user), Depends(require_permissions("online_tests"))],
+    dependencies=[Depends(get_authenticated_user), Depends(require_permissions(*permission_family("online_tests")))],
 )
 
 app.include_router(
     analytics.router,
-    dependencies=[Depends(get_authenticated_user), Depends(require_permissions("online_tests"))],
+    dependencies=[Depends(get_authenticated_user), Depends(require_permissions(*permission_family("online_tests")))],
 )
 
 app.include_router(
     offline_exams.router,
-    dependencies=[Depends(get_authenticated_user), Depends(require_permissions("offline_exams", "online_tests"))],
+    dependencies=[Depends(get_authenticated_user), Depends(require_permissions(*permission_family("offline_exams"), *permission_family("online_tests")))],
 )
 
 app.include_router(
     lms.router,
-    dependencies=[Depends(get_authenticated_user), Depends(require_permissions("lms", "edupay.parent_portal"))],
+    dependencies=[Depends(get_authenticated_user), Depends(require_permissions(*permission_family("lms"), "edupay.parent_portal"))],
 )
 
 app.include_router(
     live_classes.router,
-    dependencies=[Depends(get_authenticated_user), Depends(require_permissions("live_classes", "edupay.parent_portal"))],
+    dependencies=[Depends(get_authenticated_user), Depends(require_permissions(*permission_family("live_classes"), "edupay.parent_portal"))],
 )
 
 app.include_router(
     uploads.router,
-    dependencies=[Depends(get_authenticated_user), Depends(require_permissions("lms", "online_tests", "live_classes"))],
+    dependencies=[Depends(get_authenticated_user), Depends(require_permissions(*permission_family("lms"), *permission_family("online_tests"), *permission_family("live_classes")))],
 )
 
 app.include_router(
     parent_portal.router,
-    dependencies=[Depends(get_authenticated_user), Depends(require_permissions("parent_intelligence", "edupay.parent_portal"))],
+    dependencies=[Depends(get_authenticated_user), Depends(require_permissions(*permission_family("parent_intelligence"), "edupay.parent_portal"))],
 )
 app.include_router(
     parent_links.router,
@@ -389,7 +400,7 @@ app.include_router(account_security.router)
 
 app.include_router(
     ai_tutor.router,
-    dependencies=[Depends(get_authenticated_user), Depends(require_permissions("ai_tutor"))],
+    dependencies=[Depends(get_authenticated_user), Depends(require_permissions(*permission_family("ai_tutor")))],
 )
 
 app.include_router(
@@ -403,19 +414,19 @@ app.include_router(
 
 app.include_router(
     monetization.router,
-    dependencies=[Depends(get_authenticated_user), Depends(require_permissions("edupay"))],
+    dependencies=[Depends(get_authenticated_user), Depends(require_permissions(*permission_family("edupay")))],
 )
 
 app.include_router(billing.router)
 
 app.include_router(
     bi.router,
-    dependencies=[Depends(get_authenticated_user), Depends(require_permissions("bi"))],
+    dependencies=[Depends(get_authenticated_user), Depends(require_permissions(*permission_family("bi")))],
 )
 
 app.include_router(
     predictions.router,
-    dependencies=[Depends(get_authenticated_user), Depends(require_permissions("predictions", "edupay.parent_portal"))],
+    dependencies=[Depends(get_authenticated_user), Depends(require_permissions(*permission_family("predictions"), "edupay.parent_portal"))],
 )
 
 app.include_router(
@@ -428,7 +439,7 @@ app.include_router(
     admin_office.router,
     prefix=f"{settings.api_prefix}/admin-office",
     tags=["Admin Office"],
-    dependencies=[Depends(get_authenticated_user), Depends(require_permissions("admin_office"))],
+    dependencies=[Depends(get_authenticated_user), Depends(require_permissions(*permission_family("admin_office")))],
 )
 
 if __name__ == "__main__":

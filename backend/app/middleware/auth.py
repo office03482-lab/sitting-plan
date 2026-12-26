@@ -832,10 +832,9 @@ def user_has_permission(user: User, permission: str) -> bool:
     if wanted in permissions:
         return True
 
-    return any(
-        item.startswith(f"{wanted}.") or wanted.startswith(f"{item}.")
-        for item in permissions
-    )
+    # A module permission opens its parts ("timetable" opens "timetable.view"), never the other
+    # way round: holding "edupay.parent_portal" must not pass a check for "edupay".
+    return any(wanted.startswith(f"{item}.") for item in permissions)
 
 
 def require_permissions(*permissions: str) -> Callable[[User], User]:

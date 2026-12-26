@@ -6,7 +6,15 @@ import logging
 import time
 from typing import Any
 
-from fastapi import APIRouter, Body, Depends, Header, HTTPException, Query, Response, status
+from fastapi import APIRouter, Body, Depends, Header, HTTPException, Query, Request, Response, status
+import httpx
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from app.config import settings
+from app.database import get_db
+from app.services.auth_security import assert_not_rate_limited, record_auth_event, register_failure, reset_failures
+from app.services.school_self_service import resolve_public_school_id
 
 from app.middleware.auth import get_authenticated_actor_context, get_authenticated_user, require_permissions
 from app.middleware.tenant_context import TenantContext, get_tenant_context
@@ -36,7 +44,7 @@ from app.services.supabase_account_security import (
     logout_session,
     register_active_session,
     reset_user_permissions_to_template,
-    resolve_login_email,
+    find_login_email,
     set_account_enabled,
     update_user_permissions,
 )
@@ -64,13 +72,61 @@ def require_access_control_user(
     raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access control permission required")
 
 
-@router.get("/resolve-login")
-async def api_resolve_login(
-    identifier: str = Query(..., min_length=1),
-    school_id: str | None = Query(default=None),
-    portal_intent: str | None = Query(default=None),
-):
-    return resolve_login_email(identifier, school_id=school_id, portal_intent=portal_intent)
+WRONG_SIGN_IN = "That email/username or password is not right."
+
+
+class SignInRequest(BaseModel):
+    identifier: str = Field(min_length=1, max_length=200)
+    password: str = Field(min_length=1, max_length=200)
+    portal_intent: str | None = Field(default=None, max_length=40)
+    school_hint: str | None = Field(default=None, max_length=200)
+
+
+@router.post("/sign-in")
+def api_sign_in(payload: SignInRequest, request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Sign-in on the server, so a username never has to be turned into an email in the browser.
+
+    The same answer is given for an unknown name and a wrong password; failures are counted per
+    account and per address (LOGIN_MAX_ATTEMPTS / LOGIN_IP_MAX_ATTEMPTS) and lock for a while.
+    The session returned is Supabase's own: the browser hands it to supabase.auth.setSession.
+    """
+    identifier = payload.identifier.strip().lower()
+    assert_not_rate_limited(db, action="sign_in", email=identifier, request=request)
+    school_id = None
+    if "@" not in identifier and payload.portal_intent not in ("platform_admin", "student_portal", "parent_portal"):
+        school_id = resolve_public_school_id(school_hint=payload.school_hint, hostname=request.headers.get("x-forwarded-host") or request.headers.get("host")) or None
+    email = find_login_email(identifier, school_id=school_id, portal_intent=payload.portal_intent)
+
+    def fail() -> HTTPException:
+        register_failure(db, action="sign_in", email=identifier, request=request, email_max_attempts=settings.login_max_attempts, ip_max_attempts=settings.login_ip_max_attempts)
+        record_auth_event(db, event_type="sign_in", outcome="failed", email=identifier, request=request)
+        db.commit()
+        return HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=WRONG_SIGN_IN)
+
+    if not email or not settings.supabase_url:
+        raise fail()
+    api_key = settings.supabase_anon_key or settings.supabase_service_role_key or ""
+    try:
+        response = httpx.post(
+            f"{settings.supabase_url.rstrip('/')}/auth/v1/token?grant_type=password",
+            headers={"apikey": api_key, "Content-Type": "application/json"},
+            json={"email": email, "password": payload.password},
+            timeout=15.0,
+        )
+    except httpx.HTTPError:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Sign-in is not reachable right now. Please try again.")
+    if response.status_code != 200:
+        raise fail()
+    body = response.json()
+    reset_failures(db, action="sign_in", email=identifier, request=request)
+    record_auth_event(db, event_type="sign_in", outcome="success", email=identifier, request=request)
+    db.commit()
+    return {
+        "access_token": body.get("access_token"),
+        "refresh_token": body.get("refresh_token"),
+        "expires_in": body.get("expires_in"),
+        "token_type": body.get("token_type", "bearer"),
+    }
 
 
 @router.get("/templates")

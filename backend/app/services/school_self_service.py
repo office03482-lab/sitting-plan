@@ -684,7 +684,8 @@ def get_public_school_branding(*, school_hint: str | None = None, hostname: str 
     return result
 
 
-def _get_public_school_branding_uncached(*, school_hint: str | None = None, hostname: str | None = None) -> dict[str, Any]:
+def _resolve_public_school(*, school_hint: str | None = None, hostname: str | None = None) -> tuple[dict[str, Any] | None, dict[str, dict[str, Any]]]:
+    """The school a login page belongs to (by ?school= hint or by host name), and the self-service profiles."""
     normalized_hint = _normalize(school_hint).lower()
     normalized_host = _normalize_hostname(hostname)
     query = _public_table("schools").select("id,name,slug,school_code,metadata,timezone,contact_email,contact_phone")
@@ -729,6 +730,17 @@ def _get_public_school_branding_uncached(*, school_hint: str | None = None, host
                 break
     if resolved_school is None and not normalized_hint and not normalized_host and len(rows) == 1:
         resolved_school = dict(rows[0])
+    return resolved_school, profiles
+
+
+def resolve_public_school_id(*, school_hint: str | None = None, hostname: str | None = None) -> str:
+    """The id of the school a login page belongs to, or "" (same rule as the login page branding)."""
+    resolved_school, _profiles = _resolve_public_school(school_hint=school_hint, hostname=hostname)
+    return _normalize((resolved_school or {}).get("id"))
+
+
+def _get_public_school_branding_uncached(*, school_hint: str | None = None, hostname: str | None = None) -> dict[str, Any]:
+    resolved_school, profiles = _resolve_public_school(school_hint=school_hint, hostname=hostname)
     if not resolved_school:
         return {
             "school_name": DEFAULT_BRANDING["portal_name"],

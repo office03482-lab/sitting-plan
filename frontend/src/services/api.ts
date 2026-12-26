@@ -748,9 +748,13 @@ class ApiService {
     return this.api.post('/account-security/password/change-complete');
   }
 
-  async resolveLoginIdentifier(identifier: string, portalIntent?: string) {
-    return this.api.get<{ email: string }>('/account-security/resolve-login', {
-      params: { identifier, portal_intent: portalIntent },
+  /** Sign-in on the server: a username is matched there, never turned into an email in the browser. */
+  async signInOnServer(identifier: string, password: string, portalIntent?: string, schoolHint?: string) {
+    return this.api.post<{ access_token: string; refresh_token: string; expires_in: number }>('/account-security/sign-in', {
+      identifier,
+      password,
+      portal_intent: portalIntent,
+      school_hint: schoolHint,
     });
   }
 

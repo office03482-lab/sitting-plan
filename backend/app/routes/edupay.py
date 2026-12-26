@@ -7,7 +7,9 @@ from typing import Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
-from app.middleware.auth import get_authenticated_actor_context
+from app.middleware.auth import get_authenticated_actor_context, require_permissions
+from app.models import User
+from app.services.scope_engine import build_scope_context
 from app.middleware.tenant_context import TenantContext, get_tenant_context
 from app.schemas import (
     EduPayDashboardResponse,
@@ -40,16 +42,8 @@ from app.utils.dashboard_tracing import begin_dashboard_request, finish_dashboar
 router = APIRouter(prefix="/api/edupay", tags=["EduPay"])
 logger = logging.getLogger(__name__)
 
-WRITE_ROLES = {"admin", "store_manager", "accountant", "staff"}
-
-
-def require_write_access(actor: Dict[str, str] = Depends(get_authenticated_actor_context)) -> Dict[str, str]:
-    if actor["role"] not in WRITE_ROLES:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Only Admin, Accountant, or Staff can modify EduPay records",
-        )
-    return actor
+# Each EduPay screen has its own permission (Access Control > EduPay). Holding one part, such as
+# the parent portal, never opens the others.
 
 
 @router.get("/dashboard", response_model=EduPayDashboardResponse)
@@ -57,6 +51,7 @@ async def get_dashboard(
     response: Response,
     tenant: TenantContext = Depends(get_tenant_context),
     actor: Dict[str, str] = Depends(get_authenticated_actor_context),
+    _allowed: User = Depends(require_permissions("edupay.dashboard")),
 ):
     school_id = tenant.school_id
     trace = begin_dashboard_request("edupay_dashboard", school_id)
@@ -80,6 +75,7 @@ async def get_dashboard(
 def list_students(
     tenant: TenantContext = Depends(get_tenant_context),
     actor: Dict[str, str] = Depends(get_authenticated_actor_context),
+    _allowed: User = Depends(require_permissions("edupay.students")),
 ):
     school_id = tenant.school_id
     ensure_supabase_school_exists(school_id)
@@ -97,7 +93,8 @@ def list_students(
 def create_student(
     payload: EduPayStudentCreate,
     tenant: TenantContext = Depends(get_tenant_context),
-    actor: Dict[str, str] = Depends(require_write_access),
+    actor: Dict[str, str] = Depends(get_authenticated_actor_context),
+    _allowed: User = Depends(require_permissions("edupay.students")),
 ):
     school_id = tenant.school_id
     ensure_supabase_school_exists(school_id)
@@ -114,6 +111,7 @@ def create_student(
 def list_fee_structures(
     tenant: TenantContext = Depends(get_tenant_context),
     actor: Dict[str, str] = Depends(get_authenticated_actor_context),
+    _allowed: User = Depends(require_permissions("edupay.fees")),
 ):
     school_id = tenant.school_id
     ensure_supabase_school_exists(school_id)
@@ -131,7 +129,8 @@ def list_fee_structures(
 def create_fee_structure(
     payload: EduPayFeeStructureCreate,
     tenant: TenantContext = Depends(get_tenant_context),
-    actor: Dict[str, str] = Depends(require_write_access),
+    actor: Dict[str, str] = Depends(get_authenticated_actor_context),
+    _allowed: User = Depends(require_permissions("edupay.fees")),
 ):
     school_id = tenant.school_id
     ensure_supabase_school_exists(school_id)
@@ -150,6 +149,7 @@ def list_assignments(
     status_filter: Optional[str] = Query(default=None, alias="status"),
     student_id: Optional[str] = Query(default=None),
     actor: Dict[str, str] = Depends(get_authenticated_actor_context),
+    _allowed: User = Depends(require_permissions("edupay.fees")),
 ):
     school_id = tenant.school_id
     ensure_supabase_school_exists(school_id)
@@ -171,6 +171,7 @@ def list_assignments(
 def list_payments(
     tenant: TenantContext = Depends(get_tenant_context),
     actor: Dict[str, str] = Depends(get_authenticated_actor_context),
+    _allowed: User = Depends(require_permissions("edupay.payments")),
 ):
     school_id = tenant.school_id
     ensure_supabase_school_exists(school_id)
@@ -188,7 +189,8 @@ def list_payments(
 def create_payment(
     payload: EduPayPaymentCreate,
     tenant: TenantContext = Depends(get_tenant_context),
-    actor: Dict[str, str] = Depends(require_write_access),
+    actor: Dict[str, str] = Depends(get_authenticated_actor_context),
+    _allowed: User = Depends(require_permissions("edupay.payments")),
 ):
     school_id = tenant.school_id
     ensure_supabase_school_exists(school_id)
@@ -210,10 +212,27 @@ def get_parent_portal(
     tenant: TenantContext = Depends(get_tenant_context),
     parent_id: Optional[str] = Query(default=None),
     actor: Dict[str, str] = Depends(get_authenticated_actor_context),
+    user: User = Depends(require_permissions("edupay.parent_portal")),
 ):
+    """`parent_id` is the student whose fees to show. A parent sees only their own linked
+    children; school-wide staff may open any student of the school."""
     school_id = tenant.school_id
     ensure_supabase_school_exists(school_id)
     pid = parent_id
+    scope = build_scope_context(
+        user=user,
+        actor=actor,
+        school_id=school_id,
+        permission_key="edupay.parent_portal",
+        include_students=True,
+    )
+    if not scope.is_school_wide:
+        linked = list(scope.student_ids or [])
+        if pid and pid not in linked:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This student is not linked to your account")
+        if not linked:
+            raise HTTPException(status_code=404, detail="No student is linked to your account yet")
+        pid = pid or linked[0]
     if not pid:
         first = (
             get_supabase_admin_client()

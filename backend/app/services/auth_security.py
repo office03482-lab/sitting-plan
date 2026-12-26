@@ -148,9 +148,10 @@ def _as_utc(value: datetime | None) -> datetime | None:
 def get_client_ip(request: Request | None) -> str:
     if request is None:
         return "unknown"
+    # The last address is the one our proxy (Render) saw; earlier ones can be made up by the client.
     forwarded_for = request.headers.get("x-forwarded-for", "")
     if forwarded_for:
-        return forwarded_for.split(",")[0].strip() or "unknown"
+        return forwarded_for.split(",")[-1].strip() or "unknown"
     if request.client and request.client.host:
         return request.client.host
     return "unknown"

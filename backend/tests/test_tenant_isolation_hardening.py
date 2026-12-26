@@ -35,64 +35,6 @@ def _school_scope(permission_key: str, school_id: str = SCHOOL_A) -> PermissionS
     )
 
 
-def test_resolve_login_requires_school_context_for_username():
-    with pytest.raises(HTTPException) as exc_info:
-        supabase_account_security.resolve_login_email("student01")
-    assert exc_info.value.status_code == 400
-    assert "School context is required" in str(exc_info.value.detail)
-
-
-def test_resolve_login_scopes_lookup_to_active_school_memberships(monkeypatch):
-    captured: dict[str, list[tuple[str, object]]] = {}
-
-    class FakeQuery:
-        def __init__(self, table_name: str):
-            self.table_name = table_name
-            self.filters: list[tuple[str, object]] = []
-
-        def select(self, *_args, **_kwargs):
-            return self
-
-        def eq(self, column: str, value: object):
-            self.filters.append((column, value))
-            return self
-
-        def in_(self, column: str, values: list[str]):
-            self.filters.append((column, tuple(values)))
-            return self
-
-        def limit(self, *_args, **_kwargs):
-            return self
-
-        def execute(self):
-            captured[self.table_name] = list(self.filters)
-            if self.table_name == "school_memberships":
-                return SimpleNamespace(data=[{"profile_id": "profile-a"}])
-            if self.table_name == "profiles":
-                return SimpleNamespace(
-                    data=[
-                        {
-                            "id": "profile-a",
-                            "email": "student01@school-a.student.local",
-                            "display_name": "student01",
-                            "metadata": {"portal_access": {"username": "student01"}},
-                        }
-                    ]
-                )
-            return SimpleNamespace(data=[])
-
-    monkeypatch.setattr(
-        supabase_account_security,
-        "_public_table",
-        lambda table_name, supabase=None: FakeQuery(table_name),
-    )
-
-    resolved = supabase_account_security.resolve_login_email("student01", school_id=SCHOOL_A)
-    assert resolved == {"email": "student01@school-a.student.local"}
-    assert ("school_id", SCHOOL_A) in captured["school_memberships"]
-    assert ("id", ("profile-a",)) in captured["profiles"]
-
-
 def test_analytics_batch_lookup_is_scoped_to_school(monkeypatch):
     captured: list[tuple[str, object]] = []
 
@@ -115,23 +57,6 @@ def test_analytics_batch_lookup_is_scoped_to_school(monkeypatch):
     assert row["school_id"] == SCHOOL_A
     assert ("school_id", SCHOOL_A) in captured
     assert ("id", "batch-1") in captured
-
-
-def test_account_security_route_forwards_school_context(monkeypatch):
-    app = FastAPI()
-    app.include_router(account_security.router)
-
-    captured: dict[str, str | None] = {}
-    monkeypatch.setattr(
-        account_security,
-        "resolve_login_email",
-        lambda identifier, school_id=None, portal_intent=None: captured.update({"identifier": identifier, "school_id": school_id, "portal_intent": portal_intent}) or {"email": "x@example.com"},
-    )
-
-    client = TestClient(app)
-    response = client.get("/api/account-security/resolve-login", params={"identifier": "student01", "school_id": SCHOOL_A})
-    assert response.status_code == 200
-    assert captured == {"identifier": "student01", "school_id": SCHOOL_A, "portal_intent": None}
 
 
 def test_school_analytics_blocks_cross_tenant_access_for_school_admin():

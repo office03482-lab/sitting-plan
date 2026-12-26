@@ -2764,73 +2764,58 @@ def _profile_login_usernames(profile: dict[str, Any]) -> set[str]:
     return {candidate.lower() for candidate in candidates if candidate}
 
 
-def resolve_login_email(identifier: str, *, school_id: str | None = None, portal_intent: str | None = None) -> dict[str, Any]:
+USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9._\-]{1,80}$")
+
+
+def find_login_email(identifier: str, *, school_id: str | None = None, portal_intent: str | None = None) -> str | None:
+    """The email a sign-in name belongs to, or None. Used only by the server's own sign-in.
+
+    - An email is used as it is.
+    - A username is looked up among all profiles by the same fields as before (display name,
+      metadata.username, metadata.portal_access.username), with a filter, not the first 500 rows.
+    - On the school ERP portal a username must belong to an active member of the login page's school.
+    - Two profiles with the same username: None (the person signs in with their email).
+    """
     normalized = _normalize(identifier)
     if not normalized:
-        raise HTTPException(status_code=400, detail="Identifier is required")
+        return None
     if "@" in normalized:
-        return {"email": normalized.lower()}
-    is_global_lookup = portal_intent in ("platform_admin", "student_portal", "parent_portal")
-    if is_global_lookup:
-        profile_rows = list(
-            _public_table("profiles")
-            .select("id,email,display_name,metadata")
-            .limit(500)
-            .execute()
-            .data
-            or []
-        )
-    else:
-        normalized_school_id = _normalize(school_id)
-        if not normalized_school_id:
-            raise HTTPException(
-                status_code=400,
-                detail="School context is required for username login. Please use your login email.",
+        return normalized.lower()
+    if not USERNAME_PATTERN.match(normalized):
+        return None
+    if portal_intent not in ("platform_admin", "student_portal", "parent_portal") and not _normalize(school_id):
+        return None
+    pattern = normalized.replace("*", "")
+    rows = list(
+        _public_table("profiles")
+        .select("id,email,display_name,metadata")
+        .or_(f"display_name.ilike.{pattern},metadata->>username.ilike.{pattern},metadata->portal_access->>username.ilike.{pattern}")
+        .limit(20)
+        .execute()
+        .data
+        or []
+    )
+    lookup = normalized.lower()
+    matches = [dict(row) for row in rows if _normalize(row.get("email")) and lookup in _profile_login_usernames(dict(row))]
+    if _normalize(school_id) and matches:
+        members = {
+            _normalize(row.get("profile_id"))
+            for row in (
+                _public_table("school_memberships")
+                .select("profile_id")
+                .eq("school_id", _normalize(school_id))
+                .eq("is_active", True)
+                .eq("status", "active")
+                .in_("profile_id", [_normalize(row.get("id")) for row in matches])
+                .execute()
+                .data
+                or []
             )
-        membership_rows = list(
-            _public_table("school_memberships")
-            .select("profile_id")
-            .eq("school_id", normalized_school_id)
-            .eq("is_active", True)
-            .eq("status", "active")
-            .limit(500)
-            .execute()
-            .data
-            or []
-        )
-        scoped_profile_ids = sorted(
-            {
-                _normalize(row.get("profile_id"))
-                for row in membership_rows
-                if _normalize(row.get("profile_id"))
-            }
-        )
-        if not scoped_profile_ids:
-            raise HTTPException(status_code=404, detail="Login account not found")
-        profile_rows = list(
-            _public_table("profiles")
-            .select("id,email,display_name,metadata")
-            .in_("id", scoped_profile_ids)
-            .limit(200)
-            .execute()
-            .data
-            or []
-        )
-    normalized_lookup = normalized.lower()
-    matches = [
-        dict(row)
-        for row in profile_rows
-        if _normalize(row.get("email"))
-        and (
-            normalized_lookup in _profile_login_usernames(dict(row))
-            or _normalize(row.get("email")).lower() == normalized_lookup
-        )
-    ]
-    if len(matches) > 1:
-        raise HTTPException(status_code=409, detail="Multiple accounts found for this username. Please use your login email.")
-    if matches:
-        return {"email": _normalize(matches[0].get("email")).lower()}
-    raise HTTPException(status_code=404, detail="Login account not found")
+        }
+        matches = [row for row in matches if _normalize(row.get("id")) in members]
+    if len(matches) != 1:
+        return None
+    return _normalize(matches[0].get("email")).lower()
 
 
 def start_test_session(

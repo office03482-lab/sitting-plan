@@ -153,7 +153,7 @@ export default function Login() {
     setError(null);
     setSessionConflict(null);
     try {
-      await signIn(identifier, password, { ...options, portalIntent });
+      await signIn(identifier, password, { ...options, portalIntent, schoolHint });
     } catch (requestError: any) {
       if (requestError?.code === 'session_limit_exceeded') {
         setSessionConflict(requestError?.conflict || null);

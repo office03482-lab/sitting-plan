@@ -757,6 +757,10 @@ def test_edupay_router_uses_tenant_context_school_id(monkeypatch):
     app.include_router(edupay.router)
     app.dependency_overrides[edupay.get_tenant_context] = lambda: TenantContext(school_id=SCHOOL_ID)
     app.dependency_overrides[edupay.get_authenticated_actor_context] = lambda: {"user_id": "user-1", "role": "admin"}
+    # Each EduPay screen now checks its own permission; a school admin holds them all.
+    from app.middleware.auth import get_authenticated_user
+    from app.models import UserRole
+    app.dependency_overrides[get_authenticated_user] = lambda: SimpleNamespace(role=UserRole.ADMIN, role_key="school_admin", permissions="", metadata={})
 
     captured: dict[str, object] = {}
     monkeypatch.setattr(edupay, "ensure_supabase_school_exists", lambda school_id: captured.update({"ensured": school_id}))
