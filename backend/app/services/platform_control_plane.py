@@ -1339,3 +1339,123 @@ def regenerate_school_admin_credentials(school_id: str, *, actor_profile_id: str
         "expires_at": (_utc_now() + timedelta(days=7)).isoformat(),
         "visible_once": True,
     }
+
+
+# ---------------------------------------------------------------- head office: every school / centre at a glance
+
+_CENTRES_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+_CENTRES_TTL_SECONDS = 60.0
+
+
+def _centre_today_attendance(school_id: str, today: str) -> dict[str, Any] | None:
+    from app.services.supabase_attendance import get_staff_dashboard, get_student_dashboard
+
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            students_f = pool.submit(get_student_dashboard, school_id, date_value=today)
+            staff_f = pool.submit(get_staff_dashboard, school_id, date_from=today, date_to=today)
+            students, staff = students_f.result(), staff_f.result()
+    except Exception:
+        return None
+    return {
+        "students_present": _safe_int(students.get("present_count")) + _safe_int(students.get("late_count")),
+        "students_absent": _safe_int(students.get("absent_count")),
+        "staff_present": _safe_int(staff.get("present_count")) + _safe_int(staff.get("late_count")) + _safe_int(staff.get("half_day_count")),
+        "staff_absent": _safe_int(staff.get("absent_count")),
+    }
+
+
+def _centre_fees(school_id: str) -> dict[str, Any] | None:
+    from app.services.supabase_metrics import get_edupay_dashboard_summary_rpc
+
+    try:
+        fees = get_edupay_dashboard_summary_rpc(school_id) or {}
+    except Exception:
+        return None
+    return {
+        "collected": _safe_float(fees.get("total_collected")),
+        "pending": _safe_float(fees.get("pending_amount") if fees.get("pending_amount") is not None else fees.get("total_pending")),
+        "overdue": _safe_float(fees.get("overdue_amount")),
+    }
+
+
+def _centre_exams(school_id: str, today: str) -> dict[str, Any] | None:
+    from app.services.supabase_seating import _execute_exam_seating_query
+
+    try:
+        supabase = get_supabase_admin_client()
+        upcoming = list(
+            supabase.schema("exam").table("exams").select("id").eq("school_id", school_id).gte("exam_date", today).execute().data or []
+        )
+        upcoming_ids = {str(row.get("id")) for row in upcoming}
+        planned_ids: set[str] = set()
+        if upcoming_ids:
+            response = _execute_exam_seating_query(
+                supabase,
+                lambda table_name: supabase.schema("exam").table(table_name).select("exam_id").eq("school_id", school_id).eq("is_active", True),
+            )
+            planned_ids = {str(row.get("exam_id")) for row in list(response.data or [])} & upcoming_ids
+    except Exception:
+        return None
+    return {"upcoming": len(upcoming_ids), "with_seating_plan": len(planned_ids)}
+
+
+def get_centres_overview() -> dict[str, Any]:
+    """Head office view: students, staff, today's attendance, fees and upcoming exams of every school,
+    with totals. The numbers come from the same services as each school's own dashboard."""
+    cached = _CENTRES_CACHE.get("all")
+    if cached and time.monotonic() - cached[0] < _CENTRES_TTL_SECONDS:
+        return cached[1]
+    today = date.today().isoformat()
+    schools = list_schools()["items"]
+
+    def centre(school: dict[str, Any]) -> dict[str, Any]:
+        school_id = school["id"]
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            attendance_f = pool.submit(_centre_today_attendance, school_id, today)
+            fees_f = pool.submit(_centre_fees, school_id)
+            exams_f = pool.submit(_centre_exams, school_id, today)
+            attendance, fees, exams = attendance_f.result(), fees_f.result(), exams_f.result()
+        return {
+            "school_id": school_id,
+            "school_name": school["name"],
+            "school_code": school["school_code"],
+            "status": school["status"],
+            "students": school["student_count"],
+            "teachers": school["teacher_count"],
+            "staff": school["staff_count"],
+            "attendance": attendance,
+            "fees": fees,
+            "exams": exams,
+        }
+
+    with ThreadPoolExecutor(max_workers=max(1, min(4, len(schools)))) as pool:
+        centres = list(pool.map(centre, schools))
+
+    def total(path: tuple[str, ...]) -> float:
+        value = 0.0
+        for item in centres:
+            node: Any = item
+            for key in path:
+                node = node.get(key) if isinstance(node, dict) else None
+            value += float(node or 0)
+        return value
+
+    totals = {
+        "schools": len(centres),
+        "students": int(total(("students",))),
+        "teachers": int(total(("teachers",))),
+        "staff": int(total(("staff",))),
+        "students_present": int(total(("attendance", "students_present"))),
+        "students_absent": int(total(("attendance", "students_absent"))),
+        "staff_present": int(total(("attendance", "staff_present"))),
+        "staff_absent": int(total(("attendance", "staff_absent"))),
+        "fees_collected": round(total(("fees", "collected")), 2),
+        "fees_pending": round(total(("fees", "pending")), 2),
+        "fees_overdue": round(total(("fees", "overdue")), 2),
+        "upcoming_exams": int(total(("exams", "upcoming"))),
+        "exams_with_seating_plan": int(total(("exams", "with_seating_plan"))),
+    }
+    result = {"date": today, "totals": totals, "centres": centres, "generated_at": _iso_now()}
+    _CENTRES_CACHE["all"] = (time.monotonic(), result)
+    return result

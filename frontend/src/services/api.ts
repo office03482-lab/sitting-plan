@@ -333,6 +333,23 @@ function isSafeRetryableRequest(error: any): boolean {
 }
 
 /** `portal`: where the app runs after sign-in, decided by the server from the account's role. */
+export type CentreOverview = {
+  school_id: string;
+  school_name: string;
+  school_code: string;
+  status: string;
+  students: number;
+  teachers: number;
+  staff: number;
+  attendance: { students_present: number; students_absent: number; staff_present: number; staff_absent: number } | null;
+  fees: { collected: number; pending: number; overdue: number } | null;
+  exams: { upcoming: number; with_seating_plan: number } | null;
+};
+export type PlatformCentresOverview = {
+  date: string;
+  totals: Record<string, number>;
+  centres: CentreOverview[];
+};
 export type SignInSession = { access_token: string; refresh_token: string; expires_in?: number; portal?: 'school_erp' | 'student_portal' | 'parent_portal' | 'platform_admin' };
 export type TwoStepSetup = { qr_code: string; secret: string; account: string };
 export type TwoStepChallenge = { two_step: true; ticket: string; setup: TwoStepSetup | null };
@@ -2304,6 +2321,11 @@ class ApiService {
 
   async getPlatformDashboardSummary() {
     return this.api.get<PlatformDashboardSummary>('/platform/dashboard-summary');
+  }
+
+  /** Head office: every school / centre with students, staff, today's attendance, fees and exams. */
+  async getPlatformCentresOverview() {
+    return this.api.get<PlatformCentresOverview>('/platform/centres-overview');
   }
 
   async getPlatformWorkflowRequestDetail(requestId: string | number) {

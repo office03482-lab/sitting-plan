@@ -497,7 +497,26 @@ export default function Dashboard() {
             setWidgetLoading((current) => ({ ...current, attendance: false }));
           });
 
-        await Promise.allSettled([metricsPromise, attendancePromise]);
+        // Today's student attendance (was never loaded, so the dashboard always showed 0 present).
+        const studentAttendancePromise = apiService
+          .getStudentAttendanceDashboardSummary(effectiveSchoolId ? { school_id: effectiveSchoolId, date: today } : { date: today })
+          .then((response) => {
+            if (!isCurrentRequest()) return;
+            const summary = response.data || {};
+            const present = Number(summary.present_count ?? 0);
+            const late = Number(summary.late_count ?? 0);
+            const absent = Number(summary.absent_count ?? 0);
+            setAttendanceToday((current) => ({
+              ...current,
+              studentPresent: present,
+              studentLate: late,
+              studentAbsent: absent,
+              studentMarked: present + late + absent,
+            }));
+          })
+          .catch(() => undefined);
+
+        await Promise.allSettled([metricsPromise, attendancePromise, studentAttendancePromise]);
         if (!isCurrentRequest()) return;
 
         lastDashboardLoadAtRef.current = Date.now();

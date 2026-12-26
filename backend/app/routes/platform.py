@@ -555,6 +555,14 @@ def search_platform_entities(
     return platform_control_plane.global_search(q, limit=limit)
 
 
+@router.get("/centres-overview")
+def get_platform_centres_overview(
+    _: User = Depends(require_platform_admin),
+):
+    """Head office: every school / centre with students, staff, today's attendance, fees and exams."""
+    return platform_control_plane.get_centres_overview()
+
+
 @router.get("/analytics-overview", response_model=PlatformAnalyticsOverviewResponse)
 def get_platform_analytics_overview(
     _: User = Depends(require_platform_admin),
