@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
-import { Navigate, useLocation, useParams } from 'react-router-dom';
+import { Navigate, useLocation } from 'react-router-dom';
 import {
   ArrowLeft,
   ArrowRight,
@@ -44,8 +44,7 @@ const DEFAULT_BRANDING: SchoolPublicBranding = {
  *   /login        Staff    mobile number + authenticator code (first time: mobile + password, then QR)
  *                 Student  username + password given by the school
  *                 Parent   username + password given by the school
- *   /a/<key>      Admin    mobile number (or email) + password + authenticator code. The key is
- *                          ADMIN_LOGIN_KEY on the server; with a wrong key this page is just /login.
+ *   lock icon     Admin    (on /login) mobile number (or email) + password + authenticator code
  */
 type Tab = 'staff' | 'student' | 'parent';
 
@@ -154,12 +153,11 @@ function CodeBoxes({ value, onChange, autoFocus }: { value: string; onChange: (n
   );
 }
 
-export default function Login({ admin = false }: { admin?: boolean }) {
+export default function Login() {
   const { signIn, staffSignInWithCode, completeTwoStepSignIn, user, authError, getDefaultRoute } = useAuth();
   const location = useLocation();
-  const { adminKey = '' } = useParams();
-  // Hidden admin login: the page shows only after the server says the link's key is right.
-  const [adminGate, setAdminGate] = useState<'checking' | 'open' | 'closed'>(admin ? 'checking' : 'open');
+  // The lock icon on the page opens the admin sign-in (the server still checks the role).
+  const [admin, setAdmin] = useState(false);
   const [tab, setTab] = useState<Tab>('staff');
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
@@ -192,18 +190,6 @@ export default function Login({ admin = false }: { admin?: boolean }) {
   }, [location.search]);
 
   useEffect(() => {
-    if (!admin) return;
-    let active = true;
-    apiService
-      .checkAdminGate(adminKey)
-      .then(() => active && setAdminGate('open'))
-      .catch(() => active && setAdminGate('closed'));
-    return () => {
-      active = false;
-    };
-  }, [admin, adminKey]);
-
-  useEffect(() => {
     let active = true;
     (async () => {
       try {
@@ -220,7 +206,7 @@ export default function Login({ admin = false }: { admin?: boolean }) {
 
   useEffect(() => {
     if (typeof document !== 'undefined') {
-      document.title = admin ? 'Sign in' : branding.school_name || branding.portal_name || 'Sign in';
+      document.title = admin ? 'Admin login' : branding.school_name || branding.portal_name || 'Sign in';
     }
     const faviconUrl = branding.favicon_url;
     if (!faviconUrl || typeof document === 'undefined') return;
@@ -234,13 +220,22 @@ export default function Login({ admin = false }: { admin?: boolean }) {
   }, [admin, branding.favicon_url, branding.portal_name, branding.school_name]);
 
   if (user) return <Navigate to={getDefaultRoute(user)} replace />;
-  if (admin && adminGate === 'closed') return <Navigate to="/login" replace />;
-  if (admin && adminGate === 'checking') return null;
 
   const resetMessages = () => {
     setError(null);
     setNotice(null);
     setSessionConflict(null);
+  };
+
+  const toggleAdmin = () => {
+    setAdmin(!admin);
+    setTab('staff');
+    setIdentifier('');
+    setPassword('');
+    setCode('');
+    setStaffSetup(false);
+    setChallenge(null);
+    resetMessages();
   };
 
   const chooseTab = (key: Tab) => {
@@ -272,7 +267,7 @@ export default function Login({ admin = false }: { admin?: boolean }) {
     setLoading(true);
     resetMessages();
     try {
-      const next = await signIn(name, password, { portalIntent, schoolHint, adminKey: admin ? adminKey : undefined });
+      const next = await signIn(name, password, { portalIntent, schoolHint });
       if (next) {
         setChallenge(next);
         setCode('');
@@ -405,16 +400,25 @@ export default function Login({ admin = false }: { admin?: boolean }) {
       <div className="lp-shell">
         <section className="lp-form-side">
           <header className="lp-brand">
+            {!admin && !challenge ? (
+              <button type="button" className="lp-lock" onClick={toggleAdmin} aria-label="Admin sign in" title="Admin sign in">
+                <Lock className="lp-lock__icon" aria-hidden />
+              </button>
+            ) : null}
             <img src={branding.logo_url || bhavyaAxisLogo} alt="" className="lp-brand__logo" />
             <div>
               <p className="lp-brand__name">{branding.school_name || branding.portal_name}</p>
-              {branding.tagline ? <p className="lp-brand__tagline">{branding.tagline}</p> : null}
+              {admin ? <p className="lp-brand__tagline">Administrators only</p> : branding.tagline ? <p className="lp-brand__tagline">{branding.tagline}</p> : null}
             </div>
           </header>
 
           {challenge ? (
             <button type="button" className="lp-back" onClick={backToStart} disabled={loading}>
               <ArrowLeft className="lp-back__icon" aria-hidden /> Back
+            </button>
+          ) : admin ? (
+            <button type="button" className="lp-back" onClick={toggleAdmin} disabled={loading}>
+              <ArrowLeft className="lp-back__icon" aria-hidden /> Back to sign in
             </button>
           ) : null}
 
@@ -546,7 +550,7 @@ export default function Login({ admin = false }: { admin?: boolean }) {
                         staffCodeMode
                           ? 'Lost your phone? Ask your school admin to reset your authenticator, then use “First time or new phone?”.'
                           : admin
-                            ? 'Lost your password or phone? Another platform admin can reset it.'
+                            ? 'Lost your password or phone? Ask another platform admin to reset it.'
                             : 'Ask your school admin to reset your password. They will give you a new one.',
                       )
                     }
@@ -686,7 +690,15 @@ export default function Login({ admin = false }: { admin?: boolean }) {
           overflow-y: auto;
         }
 
-        .lp-brand { display: flex; align-items: center; gap: 12px; margin-bottom: 28px; }
+        .lp-brand { position: relative; display: flex; align-items: center; gap: 12px; margin-bottom: 28px; padding-right: 44px; }
+        .lp-lock {
+          position: absolute; right: 0; top: 50%; transform: translateY(-50%);
+          display: grid; place-items: center; width: 36px; height: 36px;
+          border: 1px solid var(--lp-line); border-radius: 12px; background: #ffffff;
+          color: #94a3b8; cursor: pointer; transition: color 0.15s, border-color 0.15s, box-shadow 0.15s;
+        }
+        .lp-lock:hover, .lp-lock:focus-visible { color: var(--lp-tab); border-color: var(--lp-tab); box-shadow: 0 4px 12px color-mix(in srgb, var(--lp-tab) 20%, transparent); outline: none; }
+        .lp-lock__icon { width: 16px; height: 16px; }
         .lp-brand__logo { width: 48px; height: 48px; object-fit: contain; border-radius: 12px; background: #f5f7fb; padding: 4px; }
         .lp-brand__name { margin: 0; font-weight: 800; font-size: 17px; line-height: 1.2; }
         .lp-brand__tagline { margin: 2px 0 0; font-size: 13px; color: var(--lp-muted); }

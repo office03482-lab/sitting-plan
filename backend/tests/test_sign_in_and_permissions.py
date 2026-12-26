@@ -367,7 +367,6 @@ def test_password_sign_in_is_refused_on_the_wrong_page(sign_in_client, monkeypat
     if not allowed:
         assert response.status_code in (401, 403) and "access_token" not in response.text
         if role in ("platform_admin", "school_admin"):
-            # never a hint that a separate admin login exists
             assert response.status_code == 401 and response.json()["detail"] == account_security.WRONG_SIGN_IN
 
 
@@ -423,32 +422,3 @@ def test_staff_code_login_takes_only_a_mobile_number(code_client):
     client, _, _ = code_client
     response = client.post("/api/account-security/sign-in/staff-code", json={"mobile": "admin@x.in", "code": "111111"})
     assert response.status_code == 422
-
-
-# ---------------------------------------------------------------- hidden admin login (/a/<ADMIN_LOGIN_KEY>)
-
-def test_admin_sign_in_needs_the_hidden_key(sign_in_client, monkeypatch):
-    client, events = sign_in_client
-    monkeypatch.setattr(account_security.settings, "admin_login_key", "k" * 40)
-    monkeypatch.setattr(account_security, "_account_role", lambda body: "platform_admin")
-    monkeypatch.setattr(account_security, "find_login_email", lambda *a, **k: "admin@x.in")
-    posted = []
-    monkeypatch.setattr(
-        account_security.httpx,
-        "post",
-        lambda *a, **k: posted.append(1) or SimpleNamespace(status_code=200, json=lambda: {"access_token": "a", "refresh_token": "r", "user": {"id": "u1"}}),
-    )
-    for key in (None, "", "wrong"):
-        response = client.post("/api/account-security/sign-in", json={"identifier": "admin@x.in", "password": "p", "portal_intent": "platform_admin", "admin_key": key})
-        assert response.status_code == 401 and response.json()["detail"] == account_security.WRONG_SIGN_IN
-    assert posted == []  # the password is not even tried without the key
-    ok = client.post("/api/account-security/sign-in", json={"identifier": "admin@x.in", "password": "p", "portal_intent": "platform_admin", "admin_key": "k" * 40})
-    assert ok.status_code == 200
-
-
-def test_admin_gate_answers_like_a_missing_page(sign_in_client, monkeypatch):
-    client, _ = sign_in_client
-    monkeypatch.setattr(account_security.settings, "admin_login_key", "k" * 40)
-    monkeypatch.setattr(account_security, "assert_not_rate_limited", lambda *a, **k: None)
-    assert client.post("/api/account-security/admin-gate", json={"key": "nope"}).status_code == 404
-    assert client.post("/api/account-security/admin-gate", json={"key": "k" * 40}).json() == {"ok": True}
