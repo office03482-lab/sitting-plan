@@ -63,7 +63,7 @@ const PORTALS: PortalOption[] = [
     hint: 'Teachers, office staff and school admins',
     Icon: School,
     idLabel: 'Email or username',
-    idPlaceholder: 'you@school.in or your username',
+    idPlaceholder: 'Email, username or mobile number',
     twoStep: true,
     color: '#2563eb',
     color2: '#7c3aed',
@@ -95,8 +95,8 @@ const PORTALS: PortalOption[] = [
     label: 'Platform',
     hint: 'Platform administrators only',
     Icon: Monitor,
-    idLabel: 'Email',
-    idPlaceholder: 'admin@company.com',
+    idLabel: 'Email or mobile number',
+    idPlaceholder: 'admin@company.com or 98765 43210',
     twoStep: true,
     color: '#0d9488',
     color2: '#2563eb',
@@ -125,8 +125,62 @@ function errorText(requestError: any, fallback: string): string {
   );
 }
 
+const CODE_LENGTH = 6;
+
+/** Six boxes for the authenticator code (typing moves on, Backspace moves back, paste fills all). */
+function CodeBoxes({ value, onChange, autoFocus }: { value: string; onChange: (next: string) => void; autoFocus?: boolean }) {
+  const refs = useRef<(HTMLInputElement | null)[]>([]);
+  useEffect(() => {
+    if (autoFocus) refs.current[0]?.focus();
+  }, [autoFocus]);
+  const digits = Array.from({ length: CODE_LENGTH }, (_, index) => value[index] || '');
+  const setAt = (index: number, digit: string) => {
+    const next = digits.slice();
+    next[index] = digit;
+    onChange(next.join('').slice(0, CODE_LENGTH));
+  };
+  return (
+    <div className="lp-code" role="group" aria-label="6-digit code">
+      {digits.map((digit, index) => (
+        <input
+          key={index}
+          ref={(element) => {
+            refs.current[index] = element;
+          }}
+          type="text"
+          inputMode="numeric"
+          autoComplete={index === 0 ? 'one-time-code' : 'off'}
+          maxLength={1}
+          value={digit}
+          aria-label={`Digit ${index + 1}`}
+          onChange={(event) => {
+            const cleaned = event.target.value.replace(/\D/g, '').slice(-1);
+            setAt(index, cleaned);
+            if (cleaned && index < CODE_LENGTH - 1) refs.current[index + 1]?.focus();
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Backspace' && !digit && index > 0) {
+              event.preventDefault();
+              setAt(index - 1, '');
+              refs.current[index - 1]?.focus();
+            }
+            if (event.key === 'ArrowLeft' && index > 0) refs.current[index - 1]?.focus();
+            if (event.key === 'ArrowRight' && index < CODE_LENGTH - 1) refs.current[index + 1]?.focus();
+          }}
+          onPaste={(event) => {
+            event.preventDefault();
+            const pasted = (event.clipboardData?.getData('text') || '').replace(/\D/g, '').slice(0, CODE_LENGTH);
+            onChange(pasted);
+            refs.current[Math.min(pasted.length, CODE_LENGTH - 1)]?.focus();
+          }}
+        />
+      ))}
+    </div>
+  );
+}
+
 export default function Login() {
-  const { signIn, completeTwoStepSignIn, user, authError, getDefaultRoute } = useAuth();
+  const { signIn, signInWithCode, completeTwoStepSignIn, user, authError, getDefaultRoute } = useAuth();
   const location = useLocation();
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
@@ -139,9 +193,13 @@ export default function Login() {
   const [portalIntent, setPortalIntent] = useState<PortalIntent>('school_erp');
   const [challenge, setChallenge] = useState<TwoStepChallenge | null>(null);
   const [code, setCode] = useState('');
-  const codeInputRef = useRef<HTMLInputElement | null>(null);
+  // Staff and admins: everyday sign-in is name + authenticator code (no password), like the exam
+  // app's admin login. The password form is for the first time or a new phone (QR setup).
+  const [preferCode, setPreferCode] = useState(true);
 
   const portal = PORTALS.find((item) => item.key === portalIntent) || PORTALS[0];
+  const codeMode = portal.twoStep && preferCode && !challenge;
+  const idLabel = codeMode && portalIntent === 'school_erp' ? 'Email, username or mobile number' : portal.idLabel;
   const primary = branding.primary_color || DEFAULT_BRANDING.primary_color;
   const accent = branding.accent_color || DEFAULT_BRANDING.accent_color;
 
@@ -186,14 +244,11 @@ export default function Login() {
     favicon.href = faviconUrl;
   }, [branding.favicon_url, branding.portal_name, branding.school_name]);
 
-  useEffect(() => {
-    if (challenge) codeInputRef.current?.focus();
-  }, [challenge]);
-
   if (user) return <Navigate to={getDefaultRoute(user)} replace />;
 
   const choosePortal = (key: PortalIntent) => {
     setPortalIntent(key);
+    setCode('');
     setError(null);
     setNotice(null);
     setSessionConflict(null);
@@ -233,6 +288,40 @@ export default function Login() {
     }
   };
 
+  const submitCodeOnly = async () => {
+    const trimmedIdentifier = identifier.trim();
+    if (!trimmedIdentifier) {
+      setError(`Please enter your ${idLabel.toLowerCase()}.`);
+      return;
+    }
+    if (!/^\d{6}$/.test(code)) {
+      setError('Enter the 6-digit code shown in your authenticator app.');
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    setNotice(null);
+    setSessionConflict(null);
+    try {
+      await signInWithCode(trimmedIdentifier, code, { portalIntent, schoolHint });
+    } catch (requestError: any) {
+      if (requestError?.code === 'session_limit_exceeded') {
+        setSessionConflict(requestError?.conflict || null);
+        return;
+      }
+      setCode('');
+      if (requestError?.status === 409) {
+        // No authenticator yet: set it up with the password first.
+        setPreferCode(false);
+        setNotice(errorText(requestError, 'Set up your authenticator app with your password first.'));
+        return;
+      }
+      setError(errorText(requestError, 'That sign-in name or code is not right.'));
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const submitCode = async () => {
     if (!challenge) return;
     if (!/^\d{6}$/.test(code)) {
@@ -263,6 +352,7 @@ export default function Login() {
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (challenge) await submitCode();
+    else if (codeMode) await submitCodeOnly();
     else await submitPassword();
   };
 
@@ -311,8 +401,12 @@ export default function Login() {
 
           {!challenge ? (
             <>
-              <h1 className="lp-title">{branding.welcome_message || 'Welcome back'}</h1>
-              <p className="lp-subtitle">Choose who you are, then sign in.</p>
+              <h1 className="lp-title">
+                {codeMode ? (portalIntent === 'platform_admin' ? 'Admin Secure Login' : 'Staff Secure Login') : branding.welcome_message || 'Welcome back'}
+              </h1>
+              <p className="lp-subtitle">
+                {codeMode ? 'Sign in with the code from your authenticator app.' : 'Choose who you are, then sign in.'}
+              </p>
 
               <div className="lp-portals" role="tablist" aria-label="Who is signing in">
                 {PORTALS.map(({ key, label, Icon, color, color2 }) => (
@@ -331,7 +425,7 @@ export default function Login() {
                 ))}
               </div>
               <p className="lp-portal-hint">{portal.hint}</p>
-              {portal.twoStep ? (
+              {portal.twoStep && !codeMode ? (
                 <ol className="lp-progress" aria-label="Sign-in steps">
                   <li className="lp-progress__step lp-progress__step--on"><span>1</span>Password</li>
                   <li className="lp-progress__bar" aria-hidden />
@@ -362,7 +456,7 @@ export default function Login() {
             {!challenge ? (
               <>
                 <label className="lp-field">
-                  <span className="lp-field__label">{portal.idLabel}</span>
+                  <span className="lp-field__label">{idLabel}</span>
                   <span className="lp-input">
                     <User className="lp-input__icon" aria-hidden />
                     <input
@@ -375,6 +469,14 @@ export default function Login() {
                   </span>
                 </label>
 
+                {codeMode ? (
+                  <div className="lp-field">
+                    <span className="lp-field__label">
+                      <ShieldCheck className="lp-field__icon" aria-hidden /> Google Authenticator code
+                    </span>
+                    <CodeBoxes value={code} onChange={setCode} />
+                  </div>
+                ) : (
                 <label className="lp-field">
                   <span className="lp-field__label">Password</span>
                   <span className="lp-input">
@@ -396,15 +498,37 @@ export default function Login() {
                     </button>
                   </span>
                 </label>
+                )}
 
                 <div className="lp-row">
-                  <span />
+                  {portal.twoStep ? (
+                    <button
+                      type="button"
+                      className="lp-link"
+                      onClick={() => {
+                        setPreferCode(!preferCode);
+                        setError(null);
+                        setNotice(null);
+                        setCode('');
+                      }}
+                    >
+                      {codeMode ? 'First time or new phone? Use password' : 'App already set up? Use code'}
+                    </button>
+                  ) : (
+                    <span />
+                  )}
                   <button
                     type="button"
-                    className="lp-link"
-                    onClick={() => setNotice('Ask your school admin to reset your password. They will give you a new one.')}
+                    className="lp-link lp-link--muted"
+                    onClick={() =>
+                      setNotice(
+                        codeMode
+                          ? 'Lost your phone? Ask your school admin to reset your authenticator, then sign in with your password to set it up again.'
+                          : 'Ask your school admin to reset your password. They will give you a new one.',
+                      )
+                    }
                   >
-                    Forgot password?
+                    {codeMode ? 'Lost phone?' : 'Forgot password?'}
                   </button>
                 </div>
               </>
@@ -437,19 +561,7 @@ export default function Login() {
 
                 <label className="lp-field">
                   <span className="lp-field__label">{setup ? 'Enter the 6-digit code the app shows' : '6-digit code'}</span>
-                  <span className="lp-input lp-input--code">
-                    <input
-                      ref={codeInputRef}
-                      type="text"
-                      inputMode="numeric"
-                      autoComplete="one-time-code"
-                      maxLength={6}
-                      value={code}
-                      onChange={(event) => setCode(event.target.value.replace(/\D/g, '').slice(0, 6))}
-                      placeholder="000000"
-                      aria-label="6-digit code"
-                    />
-                  </span>
+                  <CodeBoxes value={code} onChange={setCode} autoFocus />
                 </label>
               </>
             )}
@@ -482,7 +594,7 @@ export default function Login() {
               {loading ? (
                 <span className="lp-spinner" aria-hidden />
               ) : null}
-              <span>{loading ? 'Please wait…' : challenge ? (setup ? 'Verify and sign in' : 'Verify') : 'Sign in'}</span>
+              <span>{loading ? 'Please wait…' : challenge ? (setup ? 'Verify and sign in' : 'Verify') : codeMode ? 'Verify & Login' : 'Sign in'}</span>
               {!loading ? <ArrowRight className="lp-submit__icon" aria-hidden /> : null}
             </button>
           </form>
@@ -644,7 +756,7 @@ export default function Login() {
 
         .lp-form { display: flex; flex-direction: column; gap: 14px; }
         .lp-field { display: flex; flex-direction: column; gap: 6px; }
-        .lp-field__label { font-size: 13.5px; font-weight: 700; }
+        .lp-field__label { display: inline-flex; align-items: center; gap: 6px; font-size: 13.5px; font-weight: 700; }
         .lp-input {
           display: flex; align-items: center; gap: 10px;
           height: 50px; padding: 0 14px;
@@ -664,8 +776,19 @@ export default function Login() {
         }
         .lp-input__icon { width: 18px; height: 18px; color: #8a93a6; flex: none; }
         .lp-input__toggle { display: flex; border: 0; background: transparent; padding: 4px; cursor: pointer; border-radius: 8px; }
-        .lp-input--code { height: 60px; }
-        .lp-input--code input { text-align: center; font-size: 28px; font-weight: 800; letter-spacing: 0.5em; padding-left: 0.5em; }
+        .lp-field__icon { width: 15px; height: 15px; vertical-align: -2px; color: var(--lp-tab); }
+        .lp-code { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
+        .lp-code input {
+          width: 100%; height: 56px; text-align: center;
+          border: 1.5px solid var(--lp-line); border-radius: 14px; background: #fbfcfe;
+          font: inherit; font-size: 24px; font-weight: 800; color: var(--lp-ink); outline: 0;
+          transition: border-color 0.15s, box-shadow 0.15s, background 0.15s;
+        }
+        .lp-code input:focus {
+          border-color: var(--lp-tab); background: #ffffff;
+          box-shadow: 0 0 0 4px color-mix(in srgb, var(--lp-tab) 16%, transparent);
+        }
+        .lp-link--muted { color: var(--lp-muted); }
 
         .lp-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
         .lp-badge {

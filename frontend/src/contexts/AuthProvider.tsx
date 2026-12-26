@@ -53,6 +53,8 @@ type AuthContextValue = {
   /** Resolves to null when signed in, or to the code step for staff and admins (two-step sign-in). */
   signIn: (identifier: string, password: string, options?: { forceTakeover?: boolean; portalIntent?: PortalIntent; schoolHint?: string }) => Promise<TwoStepChallenge | null>;
   completeTwoStepSignIn: (ticket: string, code: string) => Promise<void>;
+  /** Staff and admins with the authenticator set up: sign-in name and the app's code, no password. */
+  signInWithCode: (identifier: string, code: string, options?: { portalIntent?: PortalIntent; schoolHint?: string }) => Promise<void>;
   signOut: () => Promise<void>;
   reloadUserProfile: () => Promise<void>;
   retrySessionRegistration: () => Promise<void>;
@@ -1481,6 +1483,33 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           return null;
         } catch (error: any) {
           return await failSignIn(error);
+        }
+      },
+      async signInWithCode(identifier: string, code: string, _options?: { portalIntent?: PortalIntent; schoolHint?: string }) {
+        portalIntentRef.current = _options?.portalIntent || 'school_erp';
+        if (typeof window !== 'undefined') {
+          window.localStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY);
+          clearRegisteredActiveSessionKey();
+        }
+        setLoading(true);
+        setAuthStatus('INITIALIZING');
+        AuthInitializationRegistry.reset('INITIALIZING');
+        setAuthError(null);
+        try {
+          let session: SignInSession;
+          try {
+            session = (await apiService.signInWithCode(identifier.trim(), code, portalIntentRef.current, _options?.schoolHint)).data;
+          } catch (codeError: any) {
+            const refused = new Error(codeError?.response?.data?.detail || 'That sign-in name or code is not right.') as Error & { status?: number };
+            refused.status = codeError?.response?.status;
+            setLoading(false);
+            setAuthStatus('UNAUTHENTICATED');
+            AuthInitializationRegistry.resolve('UNAUTHENTICATED');
+            throw refused;
+          }
+          await startSignedInSession(session);
+        } catch (error: any) {
+          await failSignIn(error);
         }
       },
       async completeTwoStepSignIn(ticket: string, code: string) {

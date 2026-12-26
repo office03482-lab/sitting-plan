@@ -49,7 +49,7 @@ def _auth_url(path: str) -> str:
 
 def _headers(access_token: str) -> dict[str, str]:
     api_key = settings.supabase_anon_key or settings.supabase_service_role_key or ""
-    return {"apikey": api_key, "Authorization": f"Bearer {access_token}", "Content-Type": "application/json"}
+    return {"apikey": api_key, "Authorization": f"Bearer {access_token or api_key}", "Content-Type": "application/json"}
 
 
 def _call(method: str, path: str, access_token: str, body: dict[str, Any] | None = None) -> httpx.Response:
@@ -100,6 +100,48 @@ def start(access_token: str, *, account_label: str) -> dict[str, Any]:
         "factor_id": body.get("id"),
         "setup": {"qr_code": totp.get("qr_code"), "secret": totp.get("secret"), "account": account_label},
     }
+
+
+def _admin_headers() -> dict[str, str]:
+    key = settings.supabase_service_role_key or ""
+    return {"apikey": key, "Authorization": f"Bearer {key}", "Content-Type": "application/json"}
+
+
+def password_free_session(email: str) -> dict[str, Any] | None:
+    """A first-step session (aal1) for the code-only sign-in, made on the server with the service key
+    (a magic link that is never sent anywhere). It stays on the server: only the session that the
+    authenticator code verifies goes to the browser."""
+    try:
+        link = httpx.post(
+            _auth_url("/admin/generate_link"),
+            headers=_admin_headers(),
+            json={"type": "magiclink", "email": email},
+            timeout=15.0,
+        )
+        if link.status_code not in (200, 201):
+            return None
+        body = link.json()
+        token_hash = body.get("hashed_token") or (body.get("properties") or {}).get("hashed_token")
+        if not token_hash:
+            return None
+        verified = httpx.post(
+            _auth_url("/verify"),
+            headers=_headers(""),
+            json={"type": "magiclink", "token_hash": token_hash},
+            timeout=15.0,
+        )
+    except httpx.HTTPError:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Sign-in is not reachable right now. Please try again.")
+    if verified.status_code != 200:
+        return None
+    return verified.json()
+
+
+def end_session(access_token: str) -> None:
+    try:
+        _call("POST", "/logout?scope=local", access_token, {})
+    except HTTPException:
+        pass
 
 
 def verify(access_token: str, factor_id: str, code: str) -> dict[str, Any] | None:

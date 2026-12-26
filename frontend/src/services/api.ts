@@ -741,6 +741,16 @@ class ApiService {
   }
 
   /** Sign-in on the server: a username is matched there, never turned into an email in the browser. */
+  /** Everyday sign-in for staff and admins: email, username or mobile number plus the app's code. */
+  async signInWithCode(identifier: string, code: string, portalIntent?: string, schoolHint?: string) {
+    return this.api.post<SignInSession>('/account-security/sign-in/code', {
+      identifier,
+      code,
+      portal_intent: portalIntent,
+      school_hint: schoolHint,
+    });
+  }
+
   /** Second step for staff and admins: the 6-digit code from the authenticator app. */
   async verifySignInCode(ticket: string, code: string) {
     return this.api.post<SignInSession>('/account-security/sign-in/verify-code', { ticket, code });

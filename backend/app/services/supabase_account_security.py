@@ -2765,6 +2765,11 @@ def _profile_login_usernames(profile: dict[str, Any]) -> set[str]:
 
 
 USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9._\-]{1,80}$")
+PHONE_PATTERN = re.compile(r"^\+?[0-9][0-9 \-]{6,18}[0-9]$")
+
+
+def _phone_digits(value: Any) -> str:
+    return re.sub(r"\D", "", _normalize(value))
 
 
 def find_login_email(identifier: str, *, school_id: str | None = None, portal_intent: str | None = None) -> str | None:
@@ -2782,20 +2787,29 @@ def find_login_email(identifier: str, *, school_id: str | None = None, portal_in
         return None
     if "@" in normalized:
         return normalized.lower()
-    if not USERNAME_PATTERN.match(normalized):
+    digits = _phone_digits(normalized)
+    if PHONE_PATTERN.match(normalized) and 8 <= len(digits) <= 15:
+        # A mobile number: the last 10 digits must match the profile's phone (with or without +91).
+        tail = digits[-10:]  # matched with "*", not "%": "%98..." would read as a URL escape
+        rows = list(
+            _public_table("profiles").select("id,email,display_name,metadata,phone").ilike("phone", f"*{tail}").limit(20).execute().data or []
+        )
+        matches = [dict(row) for row in rows if _normalize(row.get("email")) and _phone_digits(row.get("phone")).endswith(tail)]
+    elif USERNAME_PATTERN.match(normalized):
+        pattern = normalized.replace("*", "")
+        rows = list(
+            _public_table("profiles")
+            .select("id,email,display_name,metadata")
+            .or_(f"display_name.ilike.{pattern},metadata->>username.ilike.{pattern},metadata->portal_access->>username.ilike.{pattern}")
+            .limit(20)
+            .execute()
+            .data
+            or []
+        )
+        lookup = normalized.lower()
+        matches = [dict(row) for row in rows if _normalize(row.get("email")) and lookup in _profile_login_usernames(dict(row))]
+    else:
         return None
-    pattern = normalized.replace("*", "")
-    rows = list(
-        _public_table("profiles")
-        .select("id,email,display_name,metadata")
-        .or_(f"display_name.ilike.{pattern},metadata->>username.ilike.{pattern},metadata->portal_access->>username.ilike.{pattern}")
-        .limit(20)
-        .execute()
-        .data
-        or []
-    )
-    lookup = normalized.lower()
-    matches = [dict(row) for row in rows if _normalize(row.get("email")) and lookup in _profile_login_usernames(dict(row))]
     if _normalize(school_id) and matches:
         members = {
             _normalize(row.get("profile_id"))

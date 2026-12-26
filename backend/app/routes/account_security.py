@@ -104,6 +104,15 @@ def _session_out(body: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _login_email(identifier: str, *, school_id: str | None, portal_intent: str | None) -> str | None:
+    """find_login_email, with a lookup failure treated as an unknown name (never shown to the person)."""
+    try:
+        return find_login_email(identifier, school_id=school_id, portal_intent=portal_intent)
+    except Exception:  # noqa: BLE001 - PostgREST/network errors must not reach the login page
+        logging.getLogger(__name__).exception("sign_in.lookup_failed")
+        return None
+
+
 def _needs_two_step(body: dict[str, Any]) -> bool:
     """Staff and admins enter a code from their authenticator app; students and parents do not.
     The same rule (by the person's role) is enforced on every request in middleware.auth."""
@@ -130,7 +139,7 @@ def api_sign_in(payload: SignInRequest, request: Request, db: Session = Depends(
     school_id = None
     if "@" not in identifier and payload.portal_intent not in ("platform_admin", "student_portal", "parent_portal"):
         school_id = resolve_public_school_id(school_hint=payload.school_hint, hostname=request.headers.get("x-forwarded-host") or request.headers.get("host")) or None
-    email = find_login_email(identifier, school_id=school_id, portal_intent=payload.portal_intent)
+    email = _login_email(identifier, school_id=school_id, portal_intent=payload.portal_intent)
 
     def fail() -> HTTPException:
         register_failure(db, action="sign_in", email=identifier, request=request, email_max_attempts=settings.login_max_attempts, ip_max_attempts=settings.login_ip_max_attempts)
@@ -168,6 +177,56 @@ def api_sign_in(payload: SignInRequest, request: Request, db: Session = Depends(
     record_auth_event(db, event_type="sign_in", outcome="success", email=identifier, request=request)
     db.commit()
     return _session_out(body)
+
+
+class CodeSignInRequest(BaseModel):
+    identifier: str = Field(min_length=1, max_length=200)
+    code: str = Field(min_length=6, max_length=6, pattern=r"^[0-9]{6}$")
+    portal_intent: str | None = Field(default=None, max_length=40)
+    school_hint: str | None = Field(default=None, max_length=200)
+
+
+NO_AUTHENTICATOR = "This account has no authenticator app yet. Choose \"First time or new phone\" and sign in with your password."
+
+
+@router.post("/sign-in/code")
+def api_sign_in_with_code(payload: CodeSignInRequest, request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Everyday sign-in for staff and admins once their authenticator app is set up: email, username
+    or mobile number plus the app's 6-digit code, no password (like the exam app's admin login).
+    Wrong codes count towards the same lockout as wrong passwords."""
+    identifier = payload.identifier.strip().lower()
+    assert_not_rate_limited(db, action="sign_in_code", email=identifier, request=request)
+
+    def fail(detail: str = "That sign-in name or code is not right.") -> HTTPException:
+        register_failure(db, action="sign_in_code", email=identifier, request=request, email_max_attempts=settings.login_max_attempts, ip_max_attempts=settings.login_ip_max_attempts)
+        record_auth_event(db, event_type="sign_in_code", outcome="failed", email=identifier, request=request)
+        db.commit()
+        return HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=detail)
+
+    school_id = None
+    if "@" not in identifier and payload.portal_intent != "platform_admin":
+        school_id = resolve_public_school_id(school_hint=payload.school_hint, hostname=request.headers.get("x-forwarded-host") or request.headers.get("host")) or None
+    email = _login_email(identifier, school_id=school_id, portal_intent=payload.portal_intent)
+    if not email or not settings.supabase_url or not settings.supabase_service_role_key:
+        raise fail()
+    first = two_step.password_free_session(email)
+    if not first or not _needs_two_step(first):
+        if first:
+            two_step.end_session(first.get("access_token") or "")
+        raise fail()  # students and parents always sign in with their password
+    access_token = first.get("access_token") or ""
+    verified = [f for f in two_step.totp_factors(access_token) if f.get("status") == "verified"]
+    if not verified:
+        two_step.end_session(access_token)
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=NO_AUTHENTICATOR)
+    session = two_step.verify(access_token, verified[0]["id"], payload.code)
+    if not session:
+        two_step.end_session(access_token)
+        raise fail()
+    reset_failures(db, action="sign_in_code", email=identifier, request=request)
+    record_auth_event(db, event_type="sign_in", outcome="success", email=identifier, request=request)
+    db.commit()
+    return _session_out(session)
 
 
 @router.post("/sign-in/verify-code")

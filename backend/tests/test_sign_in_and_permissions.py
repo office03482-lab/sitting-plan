@@ -296,3 +296,59 @@ def test_staff_token_with_the_code_and_student_token_pass(monkeypatch):
     assert _resolve({"sub": "u1", "_token_source": "supabase", "aal": "aal2"})["user"].id == "u1"
     _principal_for(monkeypatch, "student")
     assert _resolve({"sub": "u1", "_token_source": "supabase", "aal": "aal1"})["user"].id == "u1"
+
+
+# ---------------------------------------------------------------- code-only sign-in (staff and admins)
+
+class _PhoneQuery(_FakeQuery):
+    def ilike(self, column, value):
+        self.filters.append((column, value))
+        return self
+
+
+def test_mobile_number_finds_the_profile_by_its_last_ten_digits(monkeypatch):
+    store = {"profiles": [{"id": "p1", "email": "admin@x.in", "display_name": "a", "metadata": {}, "phone": "+91 98765-43210"}]}
+    monkeypatch.setattr(supabase_account_security, "_public_table", lambda table, supabase=None: _PhoneQuery(table, store))
+    assert supabase_account_security.find_login_email("9876543210") == "admin@x.in"
+    assert supabase_account_security.find_login_email("+919876543210") == "admin@x.in"
+    assert supabase_account_security.find_login_email("9876543299") is None
+    phone_filters = [f for t, fs in store["calls"] if t == "profiles" for f in fs if f[0] == "phone"]
+    assert phone_filters and all(not str(v).startswith("%") for _, v in phone_filters)
+
+
+@pytest.fixture()
+def code_client(sign_in_client, monkeypatch):
+    client, events = sign_in_client
+    monkeypatch.setattr(account_security.settings, "supabase_service_role_key", "service")
+    monkeypatch.setattr(account_security, "find_login_email", lambda *a, **k: "admin@x.in")
+    ended = []
+    monkeypatch.setattr(two_step, "end_session", lambda token: ended.append(token))
+    monkeypatch.setattr(two_step, "password_free_session", lambda email: {"access_token": "aal1", "user": {"id": "u1", "email": email}})
+    monkeypatch.setattr(two_step, "totp_factors", lambda token: [{"id": "f1", "status": "verified"}])
+    return client, events, ended
+
+
+def test_code_only_sign_in_gives_the_verified_session(code_client, monkeypatch):
+    client, events, ended = code_client
+    monkeypatch.setattr(account_security, "_needs_two_step", lambda body: True)
+    monkeypatch.setattr(two_step, "verify", lambda token, factor, code: {"access_token": "aal2", "refresh_token": "r2"} if code == "111111" else None)
+    ok = client.post("/api/account-security/sign-in/code", json={"identifier": "9876543210", "code": "111111"})
+    assert ok.status_code == 200 and ok.json()["access_token"] == "aal2"
+    bad = client.post("/api/account-security/sign-in/code", json={"identifier": "9876543210", "code": "222222"})
+    assert bad.status_code == 401 and events["failures"] == 1
+    assert ended == ["aal1"]  # the unfinished first step is closed
+
+
+def test_students_cannot_use_code_only_sign_in(code_client, monkeypatch):
+    client, events, ended = code_client
+    monkeypatch.setattr(account_security, "_needs_two_step", lambda body: False)
+    response = client.post("/api/account-security/sign-in/code", json={"identifier": "student01", "code": "111111"})
+    assert response.status_code == 401 and ended == ["aal1"]
+
+
+def test_code_only_sign_in_asks_for_setup_first(code_client, monkeypatch):
+    client, _, _ = code_client
+    monkeypatch.setattr(account_security, "_needs_two_step", lambda body: True)
+    monkeypatch.setattr(two_step, "totp_factors", lambda token: [])
+    response = client.post("/api/account-security/sign-in/code", json={"identifier": "admin@x.in", "code": "111111"})
+    assert response.status_code == 409 and "First time" in response.json()["detail"]
