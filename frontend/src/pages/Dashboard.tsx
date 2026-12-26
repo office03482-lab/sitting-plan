@@ -116,16 +116,28 @@ function SectionCard({
   action,
   children,
   className = '',
+  Icon,
+  tone,
 }: {
   title: string;
   action?: string;
   children: ReactNode;
   className?: string;
+  Icon?: typeof Users;
+  tone?: Tone;
 }) {
   return (
-    <section className={`rounded-2xl border border-slate-200/80 bg-white p-4 shadow-[0_12px_30px_-24px_rgba(15,23,42,0.45)] md:p-5 ${className}`}>
+    <section className={`relative overflow-hidden rounded-2xl border border-slate-200/80 bg-white p-4 shadow-[0_14px_34px_-24px_rgba(15,23,42,0.45)] md:p-5 ${className}`}>
+      {tone ? <div className={`absolute inset-x-0 top-0 h-1 bg-gradient-to-r ${toneMap[tone].surface}`} /> : null}
       <div className="mb-3 flex items-center justify-between gap-4">
-        <h3 className="text-base font-bold text-slate-900">{title}</h3>
+        <h3 className="flex items-center gap-2.5 text-base font-bold text-slate-900">
+          {Icon && tone ? (
+            <span className={`flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br ${toneMap[tone].surface} text-white shadow-sm`}>
+              <Icon className="h-4 w-4" />
+            </span>
+          ) : null}
+          {title}
+        </h3>
         {action ? (
           <button className="rounded-full border border-amber-300 bg-amber-50 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-amber-700 transition hover:bg-amber-100">
             {action}
@@ -756,24 +768,26 @@ export default function Dashboard() {
     tone: Tone;
     loading?: boolean;
   }) => (
-    <div className="flex items-center gap-3 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-[0_12px_30px_-24px_rgba(15,23,42,0.45)]">
-      <div className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${toneMap[tone].soft}`}>
+    <div className={`relative flex items-center gap-3 overflow-hidden rounded-2xl bg-gradient-to-br ${toneMap[tone].surface} p-4 text-white shadow-[0_16px_34px_-20px_rgba(15,23,42,0.6)]`}>
+      <div className="pointer-events-none absolute -right-6 -top-8 h-24 w-24 rounded-full bg-white/15" />
+      <div className="pointer-events-none absolute -bottom-10 right-10 h-20 w-20 rounded-full bg-white/10" />
+      <div className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white/20 ring-1 ring-white/30">
         <Icon className="h-5 w-5" />
       </div>
-      <div className="min-w-0">
-        <p className="text-[12px] font-medium text-slate-500">{label}</p>
+      <div className="relative min-w-0">
+        <p className="text-[12px] font-medium text-white/85">{label}</p>
         {loading ? (
-          <div className="mt-1 h-6 w-16 animate-pulse rounded bg-slate-200" />
+          <div className="mt-1 h-6 w-16 animate-pulse rounded bg-white/30" />
         ) : (
-          <p className={`truncate font-bold text-slate-900 ${typeof value === 'string' && value.length > 14 ? 'text-sm' : 'text-2xl'}`}>{value}</p>
+          <p className={`truncate font-bold ${typeof value === 'string' && value.length > 14 ? 'text-sm' : 'text-2xl'}`}>{value}</p>
         )}
-        {hint ? <p className="truncate text-[11px] text-slate-400">{hint}</p> : null}
+        {hint ? <p className="truncate text-[11px] text-white/80">{hint}</p> : null}
       </div>
     </div>
   );
 
-  const Bar = ({ parts, track = 'bg-slate-100' }: { parts: { pct: number; cls: string }[]; track?: string }) => (
-    <div className={`flex h-2.5 overflow-hidden rounded-full ${track}`}>
+  const Bar = ({ parts, track = 'bg-slate-200/70' }: { parts: { pct: number; cls: string }[]; track?: string }) => (
+    <div className={`flex h-3 overflow-hidden rounded-full ${track}`}>
       {parts.map((part, index) => (
         <div key={index} className={part.cls} style={{ width: `${part.pct}%` }} />
       ))}
@@ -781,26 +795,28 @@ export default function Dashboard() {
   );
 
   return (
-    <div className="min-h-screen bg-[#f3f6fb] text-slate-900">
+    <div className="min-h-screen bg-gradient-to-b from-[#eef2ff] via-[#f5f7fb] to-[#f5f7fb] text-slate-900">
       <main className="mx-auto max-w-[1400px] space-y-4 p-4 md:p-6">
         {/* Greeting */}
-        <section className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
-          <div>
-            <p className="text-[12px] font-semibold uppercase tracking-[0.18em] text-slate-400">Institute dashboard</p>
-            <h1 className="mt-1 text-2xl font-bold text-slate-900 md:text-[28px]">Hi {greetingName}, welcome back</h1>
-            <p className="mt-1 text-sm text-slate-500">Exam operations, students, attendance and fees at a glance.</p>
+        <section className="relative flex flex-col gap-3 overflow-hidden rounded-2xl bg-gradient-to-r from-[#0f1f45] via-[#1d3a8a] to-[#5b3fd6] p-5 text-white shadow-[0_20px_40px_-24px_rgba(30,58,138,0.8)] md:flex-row md:items-end md:justify-between md:p-6">
+          <div className="pointer-events-none absolute -right-10 -top-16 h-48 w-48 rounded-full bg-[#f4c95d]/25 blur-2xl" />
+          <div className="pointer-events-none absolute bottom-[-60px] left-1/3 h-40 w-40 rounded-full bg-cyan-400/20 blur-2xl" />
+          <div className="relative">
+            <p className="text-[12px] font-semibold uppercase tracking-[0.18em] text-[#f4c95d]">Institute dashboard</p>
+            <h1 className="mt-1 text-2xl font-bold md:text-[28px]">Hi {greetingName}, welcome back</h1>
+            <p className="mt-1 text-sm text-blue-100">Exam operations, students, attendance and fees at a glance.</p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2">
-              <Calendar className="h-4 w-4 text-slate-400" />
+          <div className="relative flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-2 rounded-xl bg-white/10 px-3 py-2 ring-1 ring-white/20">
+              <Calendar className="h-4 w-4 text-[#f4c95d]" />
               <div>
-                <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">Academic year</p>
-                <p className="text-sm font-semibold text-slate-900">{academicYearLabel}</p>
+                <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-blue-100">Academic year</p>
+                <p className="text-sm font-semibold">{academicYearLabel}</p>
               </div>
             </div>
             <button
               onClick={() => navigate('/attendance-management#overview')}
-              className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
+              className="inline-flex items-center gap-2 rounded-xl bg-white px-4 py-3 text-sm font-semibold text-[#1d3a8a] shadow-sm transition hover:bg-blue-50"
             >
               <Bell className="h-4 w-4" />
               Notifications
@@ -835,7 +851,7 @@ export default function Dashboard() {
 
         {/* Attendance + Fees */}
         <section className="grid gap-4 xl:grid-cols-2">
-          <SectionCard title="Today's attendance">
+          <SectionCard title="Today's attendance" Icon={ClipboardCheck} tone="teal">
             <div className={`space-y-4 ${widgetLoading.attendance || widgetLoading.metrics ? 'animate-pulse' : ''}`}>
               <div>
                 <div className="mb-1.5 flex items-center justify-between text-sm">
@@ -890,18 +906,18 @@ export default function Dashboard() {
             </div>
           </SectionCard>
 
-          <SectionCard title="Fees">
+          <SectionCard title="Fees" Icon={Wallet} tone="amber">
             <div className={`space-y-4 ${widgetLoading.edupay ? 'animate-pulse' : ''}`}>
               <div className="grid grid-cols-3 gap-2">
-                <div className="rounded-xl bg-emerald-50 p-3">
+                <div className="rounded-xl bg-gradient-to-br from-emerald-50 to-emerald-100 p-3 ring-1 ring-emerald-200/60">
                   <p className="text-[11px] font-medium text-emerald-700">Collected</p>
                   <p className="mt-0.5 text-lg font-bold text-slate-900">{formatCompactCurrency(incomeAmount)}</p>
                 </div>
-                <div className="rounded-xl bg-amber-50 p-3">
+                <div className="rounded-xl bg-gradient-to-br from-amber-50 to-amber-100 p-3 ring-1 ring-amber-200/60">
                   <p className="text-[11px] font-medium text-amber-700">Pending</p>
                   <p className="mt-0.5 text-lg font-bold text-slate-900">{formatCompactCurrency(pendingFees)}</p>
                 </div>
-                <div className="rounded-xl bg-rose-50 p-3">
+                <div className="rounded-xl bg-gradient-to-br from-rose-50 to-rose-100 p-3 ring-1 ring-rose-200/60">
                   <p className="text-[11px] font-medium text-rose-700">Overdue</p>
                   <p className="mt-0.5 text-lg font-bold text-slate-900">{formatCompactCurrency(Number(eduPayDashboardData?.overdue_amount || 0))}</p>
                 </div>
@@ -942,7 +958,7 @@ export default function Dashboard() {
 
         {/* Inventory, updates, shortcuts */}
         <section className="grid gap-4 lg:grid-cols-3">
-          <SectionCard title="Inventory">
+          <SectionCard title="Inventory" Icon={Package} tone="violet">
             <div className={`space-y-2 text-sm ${widgetLoading.metrics ? 'animate-pulse' : ''}`}>
               <div className="flex items-center justify-between rounded-xl bg-slate-50 px-3 py-2.5">
                 <span className="text-slate-600">Materials</span>
@@ -959,7 +975,7 @@ export default function Dashboard() {
             </div>
           </SectionCard>
 
-          <SectionCard title="Updates & holidays">
+          <SectionCard title="Updates & holidays" Icon={Bell} tone="sky">
             <div className={`space-y-2 ${widgetLoading.metrics ? 'animate-pulse' : ''}`}>
               {recentUpdates.slice(0, 3).map((activity) => (
                 <div key={activity} className="flex items-start gap-2 rounded-xl bg-slate-50 px-3 py-2.5">
@@ -979,7 +995,7 @@ export default function Dashboard() {
             </div>
           </SectionCard>
 
-          <SectionCard title="Quick actions">
+          <SectionCard title="Quick actions" Icon={Zap} tone="rose">
             <div className="grid grid-cols-2 gap-2">
               {quickActions.map((action, index) => {
                 const Icon = action.icon;
@@ -989,12 +1005,12 @@ export default function Dashboard() {
                   <button
                     key={`${action.key}-${action.path}`}
                     onClick={() => navigate(action.path)}
-                    className="flex items-center gap-2 rounded-xl border border-slate-100 bg-slate-50 px-2.5 py-2.5 text-left transition hover:border-slate-200 hover:bg-white"
+                    className="flex items-center gap-2 rounded-xl border border-slate-100 bg-gradient-to-br from-white to-slate-50 px-2.5 py-2.5 text-left shadow-sm transition hover:-translate-y-px hover:shadow-md"
                   >
-                    <div className={`rounded-lg p-1.5 ${colors.soft}`}>
+                    <div className={`rounded-lg bg-gradient-to-br p-1.5 text-white ${colors.surface}`}>
                       <Icon className="h-4 w-4" />
                     </div>
-                    <p className="truncate text-[12px] font-semibold text-slate-800">{action.label}</p>
+                    <p className="text-[12px] font-semibold leading-tight text-slate-800">{action.label}</p>
                   </button>
                 );
               })}
