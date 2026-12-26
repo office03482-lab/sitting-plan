@@ -8,7 +8,6 @@ import {
   Building2,
   CalendarClock,
   CalendarDays,
-  ChevronDown,
   ChevronRight,
   ClipboardCheck,
   Contact,
@@ -22,6 +21,8 @@ import {
   LogOut,
   Menu,
   Package,
+  PanelLeftClose,
+  PanelLeftOpen,
   Search,
   Settings,
   ShieldCheck,
@@ -65,36 +66,33 @@ type MenuSection = {
 };
 
 /* ── premium design tokens ─────────────────────────────────────────────── */
-const SIDEBAR_BG = 'linear-gradient(180deg, #081632 0%, #0b1c43 48%, #102a63 100%)';
+const SIDEBAR_BG = 'linear-gradient(180deg, #0b1734 0%, #0f1f45 55%, #13285a 100%)';
 const SIDEBAR_FONT = "'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif";
 
-const IconChip = ({ icon: Icon, color }: { icon: LucideIcon; color: string }) => (
+/* Icon in a soft tile of the module's colour (solid when the module is open). */
+const IconChip = ({ icon: Icon, color, active = false }: { icon: LucideIcon; color: string; active?: boolean }) => (
   <span
-    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl shadow-sm ring-1 ring-white/20"
-    style={{ background: color }}
+    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors duration-200"
+    style={{ background: active ? color : `color-mix(in srgb, ${color} 22%, transparent)`, color: active ? '#fff' : color }}
   >
-    <Icon className="h-[18px] w-[18px] text-white" />
+    <Icon className="h-[17px] w-[17px]" style={{ filter: active ? 'none' : 'brightness(1.35)' }} />
   </span>
 );
 
 const itemBase = (active: boolean) =>
-  `group relative flex w-full items-center gap-3 rounded-2xl pl-2 pr-3 text-left transition-all duration-200 h-[48px] ${
-    active
-      ? 'bg-gradient-to-r from-blue-500 to-blue-600 text-[#fff1b3] shadow-lg shadow-blue-500/40 ring-1 ring-white/25'
-      : 'bg-white/5 text-[#f4c95d] hover:bg-white/10 hover:text-[#fff1b3] hover:shadow-lg hover:-translate-y-px'
+  `group relative flex w-full items-center gap-3 rounded-xl pl-2 pr-2.5 text-left transition-colors duration-150 h-[44px] ${
+    active ? 'bg-white/[0.12] text-white' : 'text-slate-300 hover:bg-white/[0.07] hover:text-white'
   }`;
 
 const childBase = (active: boolean) =>
-  `group relative flex w-full items-center gap-3 rounded-xl pl-3 pr-3 text-left text-[13px] transition-all duration-200 h-[40px] ${
-    active
-      ? 'bg-gradient-to-r from-blue-500 to-blue-600 text-[#fff1b3] shadow-md shadow-blue-500/30 font-semibold'
-      : 'text-[#f4c95d] hover:bg-white/10 hover:text-[#fff1b3]'
+  `group relative flex w-full items-center gap-2.5 rounded-lg pl-3 pr-2.5 text-left text-[13px] transition-colors duration-150 h-[36px] ${
+    active ? 'bg-white text-[#0f1f45] font-semibold shadow-sm' : 'text-slate-400 hover:bg-white/[0.07] hover:text-white'
   }`;
 
 const labelCls = (active: boolean) =>
-  `min-w-0 flex-1 truncate text-[14px] ${active ? 'font-bold text-[#fff1b3]' : 'font-semibold text-[#f4c95d]'}`;
+  `min-w-0 flex-1 truncate text-[14px] ${active ? 'font-semibold text-white' : 'font-medium'}`;
 
-const LeftAccent = () => <span className="absolute inset-y-2.5 left-0 w-[3px] rounded-r-full bg-white" />;
+const LeftAccent = () => <span className="absolute inset-y-2 -left-3 w-1 rounded-r-full bg-[#f4c95d]" />;
 
 /* Per-category accent colours (rounded icon containers + category headers) */
 
@@ -519,7 +517,7 @@ export default function Layout({ children }: LayoutProps) {
     const activeSection = sections.find((section) => {
       if (section.path && (section.path === currentRoute || section.path === location.pathname)) return true;
       return (section.children || []).some(
-        (child) => child.path === currentRoute || child.path === location.pathname,
+        (child) => child.path === currentRoute || child.path === location.pathname || (child.path || "").split("#")[0] === location.pathname,
       );
     });
 
@@ -553,9 +551,11 @@ export default function Layout({ children }: LayoutProps) {
   const isChildActive = (path?: string) =>
     !!path && (currentRoute === path || location.pathname === path);
 
+  // A module is "open" also on its page without a #part (e.g. /students for /students#add).
+  const onPageOf = (path?: string) => !!path && path.split("#")[0] === location.pathname;
   const isSectionActive = (section: MenuSection) => {
-    if (section.path && isChildActive(section.path)) return true;
-    return (section.children || []).some((child) => isChildActive(child.path));
+    if (section.path && (isChildActive(section.path) || onPageOf(section.path))) return true;
+    return (section.children || []).some((child) => isChildActive(child.path) || onPageOf(child.path));
   };
 
   const searching = searchQuery.trim().length > 0;
@@ -589,12 +589,13 @@ export default function Layout({ children }: LayoutProps) {
               }
               toggleSection(section.key);
             }}
-            className={`flex w-full items-center justify-center rounded-2xl p-2 transition-all duration-200 ${
-              active ? 'bg-white/15 ring-1 ring-white/30' : 'hover:bg-white/10 hover:-translate-y-px hover:shadow-lg'
+            className={`flex w-full items-center justify-center rounded-xl p-1.5 transition-colors duration-150 ${
+              active ? 'bg-white/[0.12]' : 'hover:bg-white/[0.07]'
             }`}
+            aria-label={section.name}
             aria-expanded={isAccordion ? isOpen : undefined}
           >
-            <IconChip icon={Icon} color={color} />
+            <IconChip icon={Icon} color={color} active={active} />
           </button>
           {hoveredCollapsedKey === section.key && (
             <div className="absolute left-[calc(100%+10px)] top-0 z-40 w-60 overflow-hidden rounded-2xl border border-white/15 bg-[#1e3a8a]/95 shadow-2xl backdrop-blur-xl">
@@ -645,13 +646,9 @@ export default function Layout({ children }: LayoutProps) {
             aria-expanded={isOpen}
           >
             {active && <LeftAccent />}
-            <IconChip icon={Icon} color={color} />
+            <IconChip icon={Icon} color={color} active={active} />
             <span className={labelCls(active)}>{section.name}</span>
-            {isOpen ? (
-              <ChevronDown className={`h-4 w-4 shrink-0 ${active ? 'text-[#fff1b3]' : 'text-[#f4c95d]'}`} />
-            ) : (
-              <ChevronRight className={`h-4 w-4 shrink-0 ${active ? 'text-[#fff1b3]' : 'text-[#f4c95d]'}`} />
-            )}
+            <ChevronRight className={`h-4 w-4 shrink-0 text-slate-500 transition-transform duration-200 group-hover:text-slate-300 ${isOpen ? 'rotate-90' : ''}`} />
           </button>
           {isOpen && (
             <div
@@ -663,7 +660,7 @@ export default function Layout({ children }: LayoutProps) {
               }}
             >
               <div className="min-h-0">
-                <div className="ml-5 mt-1 space-y-1 border-l border-white/15 py-1 pl-[18px]">
+                <div className="ml-[22px] mt-0.5 space-y-0.5 border-l border-white/10 py-1 pl-3">
                   {shownChildren.map((child) => {
                     const cActive = isChildActive(child.path);
                     return (
@@ -672,10 +669,9 @@ export default function Layout({ children }: LayoutProps) {
                         onClick={() => handleNavigate(child.path)}
                         className={childBase(cActive)}
                       >
-                        {cActive && <LeftAccent />}
                         <span
-                          className="h-2 w-2 shrink-0 rounded-full"
-                          style={{ background: color, opacity: cActive ? 1 : 0.6 }}
+                          className="h-1.5 w-1.5 shrink-0 rounded-full"
+                          style={{ background: color, opacity: cActive ? 1 : 0.7 }}
                         />
                         <span className="min-w-0 flex-1 truncate">{child.name}</span>
                       </button>
@@ -696,7 +692,7 @@ export default function Layout({ children }: LayoutProps) {
         className={itemBase(active)}
       >
         {active && <LeftAccent />}
-        <IconChip icon={Icon} color={color} />
+        <IconChip icon={Icon} color={color} active={active} />
         <span className={labelCls(active)}>{section.name}</span>
       </button>
     );
@@ -756,27 +752,25 @@ export default function Layout({ children }: LayoutProps) {
     // ── Platform Workspace (default): Managing All Schools ──────────────────
     if (!activeSchoolId) {
       const platformCard = (
-        <div className="overflow-hidden rounded-2xl border border-white/15 bg-white/10 shadow-xl ring-1 ring-white/10 backdrop-blur-md">
-          <div className="h-1 w-full bg-gradient-to-r from-blue-400 to-blue-600" />
-          <div className="p-3">
+        <div className="rounded-xl border border-white/10 bg-white/[0.06] p-2.5">
+          <div className="p-0.5">
             <div className="flex items-center gap-2.5">
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-blue-400 to-blue-600 text-white shadow-md ring-1 ring-white/20">
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#f4c95d] text-[#0f1f45]">
                 <Building2 className="h-[18px] w-[18px]" />
               </div>
               <div className="min-w-0">
-                <p className="truncate text-[14px] font-bold text-white">Platform Workspace</p>
-                <p className="truncate text-[12px] font-medium text-blue-100">Managing All Schools</p>
+                <p className="truncate text-[13px] font-semibold text-white">Platform Workspace</p>
+                <p className="truncate text-[11px] font-medium text-slate-400">Managing all schools</p>
               </div>
             </div>
-            <div className="mt-3 flex items-center justify-between rounded-xl border border-white/10 bg-white/5 px-3 py-2">
-              <span className="text-[12px] font-medium text-blue-100">Total Schools</span>
-              <span className="text-[15px] font-bold text-white">{totalSchools ?? '—'}</span>
-            </div>
-            <div className="mt-3">
+            <div className="mt-2.5 flex items-center gap-1.5">
+              <span className="flex-1 rounded-lg px-2 py-1.5 text-[12px] font-medium text-slate-300 ring-1 ring-inset ring-white/10">
+                Total schools <b className="ml-1 text-white">{totalSchools ?? '—'}</b>
+              </span>
               <button
                 type="button"
                 onClick={() => handleNavigate('/platform/schools')}
-                className="w-full rounded-xl border border-white/20 bg-white/15 px-2 py-1.5 text-[12px] font-semibold text-white transition hover:bg-white/25"
+                className="flex-1 rounded-lg bg-white/10 px-2 py-1.5 text-[12px] font-semibold text-white transition hover:bg-white/20"
               >
                 Open Schools
               </button>
@@ -812,26 +806,24 @@ export default function Layout({ children }: LayoutProps) {
 
     // ── School Workspace: an individual school has been explicitly entered ───
     const card = (
-      <div className="overflow-hidden rounded-2xl border border-white/15 bg-white/10 shadow-xl ring-1 ring-white/10 backdrop-blur-md">
-        <div className="h-1 w-full bg-gradient-to-r from-blue-400 to-blue-600" />
-        <div className="p-3">
-          <p className="truncate text-[11px] font-semibold uppercase tracking-[0.16em] text-blue-100/80">School Workspace</p>
-          <div className="mt-2 flex items-center gap-2.5">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-blue-400 to-blue-600 text-[14px] font-bold text-white shadow-md ring-1 ring-white/20">
+      <div className="rounded-xl border border-white/10 bg-white/[0.06] p-2.5">
+        <div className="p-0.5">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#f4c95d] text-[13px] font-bold text-[#0f1f45]">
               {(activeSchoolName || 'S').charAt(0).toUpperCase()}
             </div>
             <div className="min-w-0">
-              <p className="truncate text-[14px] font-bold text-white">{activeSchoolName || activeSchoolId}</p>
-              <p className="truncate text-[12px] font-medium text-blue-100">Dr. Girish App Mode · Active</p>
+              <p className="truncate text-[11px] font-medium uppercase tracking-[0.12em] text-slate-400">School workspace</p>
+              <p className="truncate text-[13px] font-semibold text-white" title={activeSchoolName || activeSchoolId || ''}>{activeSchoolName || activeSchoolId}</p>
             </div>
           </div>
-          <div className="mt-3 flex gap-2">
+          <div className="mt-2.5 flex gap-1.5">
             <PlatformAdminSchoolSelector
               returnPath={location.pathname}
               trigger={
                 <button
                   type="button"
-                  className="flex-1 rounded-xl border border-white/20 bg-white/15 px-2 py-1.5 text-[12px] font-semibold text-white transition hover:bg-white/25"
+                  className="flex-1 whitespace-nowrap rounded-lg bg-white/10 px-1.5 py-1.5 text-[11.5px] font-semibold text-white transition hover:bg-white/20"
                 >
                   Change School
                 </button>
@@ -840,7 +832,7 @@ export default function Layout({ children }: LayoutProps) {
             <button
               type="button"
               onClick={() => clearActiveSchool()}
-              className="flex-1 rounded-xl border border-white/15 bg-white/5 px-2 py-1.5 text-[12px] font-semibold text-blue-100 transition hover:bg-white/10 hover:text-white"
+              className="flex-1 whitespace-nowrap rounded-lg px-1.5 py-1.5 text-[11.5px] font-semibold text-slate-300 ring-1 ring-inset ring-white/10 transition hover:bg-white/10 hover:text-white"
             >
               Exit Workspace
             </button>
@@ -881,16 +873,16 @@ export default function Layout({ children }: LayoutProps) {
         style={{ background: SIDEBAR_BG, fontFamily: SIDEBAR_FONT }}
       >
         {/* ── Header ── */}
-        <div className="shrink-0 border-b border-white/10 px-4 py-4">
-          <div className={`flex items-center ${expanded ? 'justify-between gap-3' : 'justify-center'}`}>
-            <div className="flex items-center gap-3 overflow-hidden">
-              <div className="flex h-11 w-16 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-white/95 px-1 shadow-lg ring-1 ring-white/30">
-                <img src={schoolBranding?.logo_url || bhavyaAxisLogo} alt="" className="h-8 w-auto object-contain" />
+        <div className={`shrink-0 py-4 ${expanded ? 'px-4' : 'px-2'}`}>
+          <div className={`flex items-center ${expanded ? 'justify-between gap-2' : 'flex-col gap-3'}`}>
+            <div className="flex min-w-0 items-center gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-white p-1 shadow-md">
+                <img src={schoolBranding?.logo_url || bhavyaAxisLogo} alt="" className="h-full w-full object-contain" />
               </div>
               {expanded && (
                 <div className="min-w-0">
-                  <p className="truncate text-[22px] font-bold leading-tight text-[#f4c95d]">{activeSchoolName || schoolBranding?.portal_name || 'Dr. Girish App'}</p>
-                  <p className="truncate text-[13px] font-medium uppercase tracking-[0.16em] text-blue-100/80">
+                  <p className="truncate text-[15px] font-bold leading-tight text-white" title={activeSchoolName || schoolBranding?.portal_name || 'Dr. Girish App'}>{activeSchoolName || schoolBranding?.portal_name || 'Dr. Girish App'}</p>
+                  <p className="mt-0.5 truncate text-[11px] font-medium uppercase tracking-[0.14em] text-[#f4c95d]">
                     {isPlatformAdmin
                       ? activeSchoolId
                         ? 'School Workspace'
@@ -900,13 +892,25 @@ export default function Layout({ children }: LayoutProps) {
                 </div>
               )}
             </div>
-            {expanded && mobile && (
+            {mobile ? (
               <button
                 onClick={() => setMobileMenuOpen(false)}
-                className="rounded-xl p-2 text-white transition hover:bg-white/10"
+                className="rounded-lg p-2 text-slate-300 transition hover:bg-white/10 hover:text-white"
                 aria-label="Close menu"
               >
                 <X className="h-5 w-5" />
+              </button>
+            ) : (
+              <button
+                onClick={() => {
+                  setSidebarExpanded((current) => !current);
+                  setHoveredCollapsedKey(null);
+                }}
+                className="rounded-lg p-2 text-slate-400 transition hover:bg-white/10 hover:text-white"
+                aria-label={expanded ? 'Collapse sidebar' : 'Expand sidebar'}
+                title={expanded ? 'Collapse sidebar' : 'Expand sidebar'}
+              >
+                {expanded ? <PanelLeftClose className="h-5 w-5" /> : <PanelLeftOpen className="h-5 w-5" />}
               </button>
             )}
           </div>
@@ -916,18 +920,18 @@ export default function Layout({ children }: LayoutProps) {
         {renderSchoolCard(!expanded)}
         <div className="shrink-0 px-3 py-3">
           <div className="relative">
-            <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-white/70" />
+            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
             {expanded ? (
               <input
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search modules..."
-                className="h-12 w-full rounded-2xl border border-white/15 bg-white/10 pl-11 pr-3 text-[14px] text-white outline-none shadow-inner backdrop-blur placeholder:text-white/55 transition focus:border-white/35 focus:bg-white/15"
+                className="h-10 w-full rounded-xl border border-white/10 bg-white/[0.06] pl-10 pr-3 text-[13px] text-white outline-none placeholder:text-slate-400 transition focus:border-[#f4c95d]/60 focus:bg-white/10"
               />
             ) : (
               <button
                 onClick={() => setSidebarExpanded(true)}
-                className="flex h-12 w-full items-center justify-center rounded-2xl border border-white/15 bg-white/10 text-white/70 shadow-inner backdrop-blur transition hover:bg-white/15"
+                className="flex h-10 w-full items-center justify-center rounded-xl border border-white/10 bg-white/[0.06] text-slate-300 transition hover:bg-white/10"
                 aria-label="Search"
               >
                 <Search className="h-5 w-5" />
@@ -937,7 +941,7 @@ export default function Layout({ children }: LayoutProps) {
         </div>
 
         {/* ── Navigation ── */}
-        <nav className="flex-1 space-y-1.5 overflow-y-auto px-3 py-2 [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-white/25 [&::-webkit-scrollbar-track]:bg-transparent">
+        <nav className="flex-1 space-y-0.5 overflow-y-auto px-3 py-1 [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-white/25 [&::-webkit-scrollbar-track]:bg-transparent">
           {!expanded ? (
             <div className="space-y-1.5">
               {dashboardSection && renderNavItem(dashboardSection, true)}
@@ -961,38 +965,30 @@ export default function Layout({ children }: LayoutProps) {
                   const open = searching || openSections.includes('__platform');
                   const platformActive = currentRoute.startsWith('/platform');
                   return (
-                    <div className="mt-2 rounded-2xl border border-white/15 bg-white/10 p-1.5 shadow-lg backdrop-blur-md">
+                    <div className="mt-0.5">
                       <button
                         onClick={() => toggleSection('__platform')}
-                        className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-all duration-200 ${
-                          platformActive
-                            ? 'bg-gradient-to-r from-[#f4c95d] to-[#d9a62d] text-[#0b1c43] shadow-md shadow-[#d9a62d]/30'
-                            : 'text-[#0b1c43] hover:bg-[#f4c95d] hover:text-[#0b1c43]'
-                        }`}
+                        className={itemBase(platformActive)}
+                        aria-expanded={open}
                       >
-                        <IconChip icon={ShieldCheck} color="#3b82f6" />
-                        <span className="flex-1 text-[13px] font-bold uppercase tracking-[0.1em] text-[#0b1c43]">
-                          Platform Management
-                        </span>
+                        {platformActive && <LeftAccent />}
+                        <IconChip icon={ShieldCheck} color="#f4c95d" active={platformActive} />
+                        <span className={labelCls(platformActive)}>Platform Management</span>
                         <ChevronRight
-                          className={`h-4 w-4 text-[#0b1c43] transition-transform duration-200 ${open ? 'rotate-90' : ''}`}
+                          className={`h-4 w-4 shrink-0 text-slate-500 transition-transform duration-200 ${open ? 'rotate-90' : ''}`}
                         />
                       </button>
                       {open && (
-                        <div className="mt-1 space-y-1 border-l border-white/15 py-1 pl-[14px] ml-3">
+                        <div className="ml-[22px] mt-0.5 space-y-0.5 border-l border-white/10 py-1 pl-3">
                           {items.map((item) => {
                             const a = isChildActive(item.path);
                             return (
                               <button
                                 key={item.path}
                                 onClick={() => handleNavigate(item.path)}
-                                className={`flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-[13px] transition-all duration-200 ${
-                                  a
-                                    ? 'bg-gradient-to-r from-[#f4c95d] to-[#d9a62d] text-[#0b1c43] shadow-md shadow-[#d9a62d]/30 font-semibold'
-                                    : 'text-[#0b1c43] hover:bg-[#f4c95d] hover:text-[#0b1c43]'
-                                }`}
+                                className={childBase(a)}
                               >
-                                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#0b1c43]/70" />
+                                <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: '#f4c95d', opacity: a ? 1 : 0.7 }} />
                                 <span className="min-w-0 flex-1 truncate">{item.name}</span>
                               </button>
                             );
@@ -1007,9 +1003,8 @@ export default function Layout({ children }: LayoutProps) {
 
               {/* ── Dr. Girish App divider (platform admins only) ── */}
               {isPlatformAdmin && (
-                <div className="mx-1 mt-4 flex items-center gap-2 border-t border-white/10 pt-3">
-                  <span className="h-1.5 w-1.5 rounded-full bg-white/50" />
-                  <span className="text-[11px] font-semibold uppercase tracking-[0.16em] text-white/50">
+                <div className="mx-1 mb-1 mt-4 border-t border-white/10 px-1 pt-3">
+                  <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500">
                     Dr. Girish App
                   </span>
                 </div>
@@ -1019,7 +1014,7 @@ export default function Layout({ children }: LayoutProps) {
               {sections
                 .filter((s) => s.key !== 'dashboard')
                 .map((s) => (
-                  <div key={s.key} className="mt-0.5">
+                  <div key={s.key}>
                     {renderNavItem(s, false)}
                   </div>
                 ))}
@@ -1028,28 +1023,26 @@ export default function Layout({ children }: LayoutProps) {
         </nav>
 
         {/* ── Logout ── */}
-        <div className="shrink-0 border-t border-white/10 px-3 py-3">
-          <button
-            onClick={handleLogout}
-            className={`flex w-full items-center gap-3 rounded-2xl border border-white/15 bg-white/5 px-3 py-3 text-left text-white shadow-lg transition-all duration-200 hover:bg-white/10 hover:-translate-y-px hover:shadow-xl ${
-              expanded ? '' : 'justify-center px-2'
-            }`}
-          >
-            <div
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-white shadow-md"
-              style={{
-                background: 'linear-gradient(180deg, #fca5a5 0%, #ef4444 100%)',
-                border: '1px solid rgba(255,255,255,0.28)',
-              }}
-            >
-              <LogOut className="h-5 w-5" />
+        <div className="shrink-0 border-t border-white/10 p-3">
+          <div className={`flex items-center gap-2.5 ${expanded ? '' : 'flex-col'}`}>
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/10 text-[13px] font-bold text-white" title={user?.full_name || user?.email || ''}>
+              {String(user?.full_name || user?.email || '?').trim().charAt(0).toUpperCase()}
             </div>
             {expanded && (
               <div className="min-w-0 flex-1">
-                <p className="text-[14px] font-bold">Logout</p>
+                <p className="truncate text-[13px] font-semibold text-white">{user?.full_name || user?.email || 'Signed in'}</p>
+                <p className="truncate text-[11px] capitalize text-slate-400">{String(user?.role_key || '').replace(/_/g, ' ')}</p>
               </div>
             )}
-          </button>
+            <button
+              onClick={handleLogout}
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-rose-500/15 hover:text-rose-300"
+              aria-label="Logout"
+              title="Logout"
+            >
+              <LogOut className="h-[18px] w-[18px]" />
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -1063,20 +1056,11 @@ export default function Layout({ children }: LayoutProps) {
       />
       <div className="relative hidden h-[100dvh] shrink-0 lg:block">
         <div
-          className={`h-full transition-all duration-300 ${sidebarExpanded ? 'w-[280px]' : 'w-[76px]'}`}
+          className={`h-full transition-all duration-300 ${sidebarExpanded ? 'w-[264px]' : 'w-[72px]'}`}
           style={{ background: SIDEBAR_BG }}
         >
           {sidebarContent(false)}
         </div>
-        <button
-          onClick={() => {
-            setSidebarExpanded((current) => !current);
-            setHoveredCollapsedKey(null);
-          }}
-          className="absolute -right-3 top-4 z-30 flex h-24 w-6 items-center justify-center rounded-r-xl border border-white/20 bg-white/10 text-[10px] font-bold uppercase tracking-[0.16em] text-white/80 shadow-lg backdrop-blur transition hover:bg-white/20 [writing-mode:vertical-rl]"
-        >
-          {sidebarExpanded ? 'Collapse' : 'Expand'}
-        </button>
       </div>
 
       {mobileMenuOpen ? (
