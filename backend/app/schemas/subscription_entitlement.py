@@ -1,4 +1,4 @@
-"""Pydantic schemas for Phase 0 subscription, entitlement, and AI credit foundation."""
+"""Pydantic schemas for Phase 0 subscription and entitlement foundation."""
 
 from __future__ import annotations
 
@@ -9,8 +9,6 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.models.subscription_entitlement import (
-    CreditLedgerTransactionType,
-    CreditWalletType,
     PlanChangeRequestStatus,
     PlanTier,
     SubscriptionStatus,
@@ -154,131 +152,6 @@ class UsageSnapshotUpdate(BaseModel):
 
 
 class UsageSnapshotResponse(UsageSnapshotBase):
-    id: str
-    created_by: str | None = None
-    updated_by: str | None = None
-    created_at: datetime | None = None
-    updated_at: datetime | None = None
-
-    model_config = ConfigDict(from_attributes=True)
-
-
-class AICreditWalletBase(BaseModel):
-    profile_id: str
-    school_id: str
-    wallet_type: CreditWalletType = CreditWalletType.SCHOOL
-    version: int = 0
-    balance: int = 0
-    lifetime_used: int = 0
-    lifetime_granted: int = 0
-    expires_at: datetime | None = None
-    is_frozen: bool = False
-    metadata: dict[str, Any] = Field(default_factory=dict)
-
-
-class AICreditWalletCreate(AICreditWalletBase):
-    created_by: str | None = None
-
-
-class AICreditWalletUpdate(BaseModel):
-    version: int | None = None
-    balance: int | None = None
-    lifetime_used: int | None = None
-    lifetime_granted: int | None = None
-    expires_at: datetime | None = None
-    is_frozen: bool | None = None
-    updated_by: str | None = None
-    metadata: dict[str, Any] | None = None
-
-
-class AICreditWalletResponse(AICreditWalletBase):
-    id: str
-    created_by: str | None = None
-    updated_by: str | None = None
-    created_at: datetime | None = None
-    updated_at: datetime | None = None
-
-    model_config = ConfigDict(from_attributes=True)
-
-
-class AICreditLedgerBase(BaseModel):
-    wallet_id: str
-    profile_id: str
-    school_id: str
-    transaction_type: CreditLedgerTransactionType
-    amount: int
-    balance_after: int
-    feature: str | None = None
-    reference_type: str | None = None
-    reference_id: str | None = None
-    description: str | None = None
-    metadata: dict[str, Any] = Field(default_factory=dict)
-
-
-class AICreditLedgerCreate(AICreditLedgerBase):
-    created_by: str | None = None
-
-
-class AICreditLedgerResponse(AICreditLedgerBase):
-    id: str
-    created_by: str | None = None
-    created_at: datetime | None = None
-
-    model_config = ConfigDict(from_attributes=True)
-
-
-class AICreditIdempotencyKeyBase(BaseModel):
-    idempotency_key: str
-    operation_key: str
-    request_hash: str
-    status: str = "completed"
-    result_payload: dict[str, Any] = Field(default_factory=dict)
-    metadata: dict[str, Any] = Field(default_factory=dict)
-
-
-class AICreditIdempotencyKeyCreate(AICreditIdempotencyKeyBase):
-    pass
-
-
-class AICreditIdempotencyKeyUpdate(BaseModel):
-    status: str | None = None
-    result_payload: dict[str, Any] | None = None
-    metadata: dict[str, Any] | None = None
-
-
-class AICreditIdempotencyKeyResponse(AICreditIdempotencyKeyBase):
-    id: str
-    created_at: datetime | None = None
-    updated_at: datetime | None = None
-
-    model_config = ConfigDict(from_attributes=True)
-
-
-class AICreditProductBase(BaseModel):
-    product_key: str
-    name: str
-    credits: int
-    price_inr: Decimal
-    target_wallet_type: CreditWalletType = CreditWalletType.SCHOOL
-    is_active: bool = True
-    metadata: dict[str, Any] = Field(default_factory=dict)
-
-
-class AICreditProductCreate(AICreditProductBase):
-    created_by: str | None = None
-
-
-class AICreditProductUpdate(BaseModel):
-    name: str | None = None
-    credits: int | None = None
-    price_inr: Decimal | None = None
-    target_wallet_type: CreditWalletType | None = None
-    is_active: bool | None = None
-    updated_by: str | None = None
-    metadata: dict[str, Any] | None = None
-
-
-class AICreditProductResponse(AICreditProductBase):
     id: str
     created_by: str | None = None
     updated_by: str | None = None

@@ -469,8 +469,6 @@ export interface PlatformUsageSummary {
   staff: number;
   rooms: number;
   attendance_records: number;
-  ai_credits_used: number;
-  ai_requests: number;
   online_tests: number;
   storage_used_gb: number;
   database_size_mb: number;
@@ -482,7 +480,6 @@ export interface PlatformUsageDashboardResponse {
   items: PlatformUsageSummary[];
   total_students: number;
   total_teachers: number;
-  total_ai_requests: number;
   total_storage_used_gb: number;
   generated_at?: string | null;
 }
@@ -529,8 +526,6 @@ export interface PlatformAnalyticsOverview {
   student_count: number;
   teacher_count: number;
   subscriptions: number;
-  ai_usage: number;
-  credit_sales: number;
   generated_at?: string | null;
 }
 
@@ -591,7 +586,6 @@ export interface PlatformOnboardingResponse {
   batches_created: number;
   subscription_initialized: boolean;
   usage_initialized: boolean;
-  ai_wallet_initialized: boolean;
   admin_membership_created: boolean;
   admin_account_created: boolean;
   notification_created: boolean;
@@ -1127,40 +1121,6 @@ export interface StudyTask {
   source_module?: string | null;
   source_entity_id?: string | null;
   metadata?: Record<string, unknown>;
-}
-
-export interface StudyPlan {
-  role: string;
-  scope: string;
-  plan_date: string;
-  exam_mode?: string | null;
-  target_student_id?: string | null;
-  target_student_name?: string | null;
-  total_estimated_minutes: number;
-  completion_percentage: number;
-  streak_count: number;
-  badges: string[];
-  milestones: string[];
-  achievement_level?: string | null;
-  risk_level?: string | null;
-  tasks: StudyTask[];
-  summary: Record<string, unknown>;
-  metadata?: Record<string, unknown>;
-  generated_at?: string | null;
-}
-
-export interface StudyPlannerWeek {
-  role: string;
-  target_student_id?: string | null;
-  target_student_name?: string | null;
-  today_plan?: StudyPlan | null;
-  tomorrow_plan?: StudyPlan | null;
-  weekly_plan: Record<string, unknown>;
-  monthly_plan: Record<string, unknown>;
-  streak_count: number;
-  badges: string[];
-  milestones: string[];
-  generated_at?: string | null;
 }
 
 export interface ParentTrendMetrics {
@@ -2493,192 +2453,6 @@ export interface LmsProgressDashboard {
   child_dashboards: LmsParentChildOverview[];
 }
 
-export interface AiTutorPracticeQuestion {
-  level: string;
-  question: string;
-}
-
-export interface AiTutorFlashCard {
-  front: string;
-  back: string;
-}
-
-export interface AiTutorResponse {
-  mode: string;
-  topic: string;
-  student_profile: Record<string, unknown>;
-  personalization: Record<string, unknown>;
-  explanation: string;
-  key_points: string[];
-  examples: string[];
-  revision_plan: string[];
-  challenge_questions: string[];
-  practice_questions: AiTutorPracticeQuestion[];
-  answer_strategy: string[];
-  chapter_summary: string[];
-  revision_notes: string[];
-  flash_cards: AiTutorFlashCard[];
-  formula_sheet: string[];
-  recommended_lessons: Record<string, unknown>[];
-  recommended_recordings: Record<string, unknown>[];
-  recommended_assignments: Record<string, unknown>[];
-  recommended_tests: unknown[];
-  planner_hits: Record<string, unknown>[];
-  attendance_summary: Record<string, unknown>;
-  analytics_summary: Record<string, unknown>;
-  conversation_id?: string | null;
-  context_id?: string | null;
-  recommendation_id?: string | null;
-  generated_at?: string | null;
-}
-
-export interface DoubtSolverInput {
-  question?: string;
-  prompt?: string;
-  target_student_id?: string | null;
-  source_language?: string | null;
-  image_url?: string | null;
-  pdf_url?: string | null;
-  screenshot_url?: string | null;
-  handwritten_note_url?: string | null;
-  voice_reference?: string | null;
-  extracted_text?: string | null;
-  file_name?: string | null;
-  teacher_prompt?: string | null;
-  metadata?: Record<string, unknown>;
-}
-
-export interface DoubtHistoryItem {
-  session_id: string;
-  student_id?: string | null;
-  student_name?: string | null;
-  input_type: string;
-  source_language: string;
-  detected_subject?: string | null;
-  detected_topic?: string | null;
-  confidence_score: number;
-  escalation_status: string;
-  final_answer?: string | null;
-  created_at?: string | null;
-}
-
-export interface DoubtSolverResponse {
-  session_id: string;
-  question_id?: string | null;
-  solution_id?: string | null;
-  input_type: string;
-  source_language: string;
-  normalized_question: string;
-  extracted_text: string;
-  detected_subject: string;
-  detected_topic: string;
-  confidence_score: number;
-  extracted_equations: string[];
-  extracted_diagrams: string[];
-  extracted_mcqs: Array<Record<string, unknown>>;
-  extracted_numericals: string[];
-  explanation: string;
-  final_answer?: string | null;
-  shortcut_method?: string | null;
-  common_mistakes: string[];
-  step_by_step: string[];
-  personalization: Record<string, unknown>;
-  recommendations: Array<Record<string, unknown>>;
-  escalation_status: string;
-  teacher_resolution_notes?: string | null;
-  generated_at?: string | null;
-}
-
-export interface TeacherAiGeneratedQuestion {
-  question_type: string;
-  difficulty: string;
-  marks: number;
-  prompt: string;
-  source: string;
-}
-
-export interface TeacherAiQuestionPaperResponse {
-  job_id: string;
-  paper_id?: string | null;
-  paper_type: string;
-  title: string;
-  topic: string;
-  difficulty_level: string;
-  duration_minutes: number;
-  total_marks: number;
-  questions: TeacherAiGeneratedQuestion[];
-  instructions?: string | null;
-  context_signals: Record<string, unknown>;
-  metadata: Record<string, unknown>;
-  generated_at?: string | null;
-}
-
-export interface TeacherAiAssignmentTask {
-  task_no: number;
-  task_type: string;
-  difficulty_level: string;
-  prompt: string;
-  expected_outcome: string;
-}
-
-export interface TeacherAiAssignmentResponse {
-  job_id: string;
-  assignment_id?: string | null;
-  assignment_type: string;
-  title: string;
-  difficulty_level: string;
-  estimated_minutes: number;
-  tasks: TeacherAiAssignmentTask[];
-  instructions?: string | null;
-  metadata: Record<string, unknown>;
-  generated_at?: string | null;
-}
-
-export interface TeacherAiLessonPlanSlot {
-  day_of_week?: string | null;
-  start_time?: string | null;
-  end_time?: string | null;
-  subject?: string | null;
-  class_name?: string | null;
-  chapter: string;
-  objective: string;
-  activity: string;
-}
-
-export interface TeacherAiLessonPlanResponse {
-  job_id: string;
-  plan_scope: string;
-  title: string;
-  topic: string;
-  schedule: TeacherAiLessonPlanSlot[];
-  holiday_notes: string[];
-  teaching_goals: string[];
-  generated_at?: string | null;
-}
-
-export interface TeacherAiReportCommentsResponse {
-  job_id: string;
-  report_id?: string | null;
-  report_type: string;
-  title: string;
-  summary?: string | null;
-  remarks?: string | null;
-  improvement_suggestions: string[];
-  score_payload: Record<string, unknown>;
-  analytics_snapshot: Record<string, unknown>;
-  teacher_note?: string | null;
-  generated_at?: string | null;
-}
-
-export interface SchoolAiAssistantResponse {
-  question: string;
-  answer: string;
-  attendance_insights: string[];
-  performance_insights: string[];
-  risk_alerts: string[];
-  generated_at?: string | null;
-}
-
 export interface BiTrendPoint {
   period: string;
   value: number;
@@ -2733,7 +2507,6 @@ export interface PlatformBiDashboard {
   scope: string;
   period: string;
   tenant_growth: number;
-  ai_usage: number;
   lms_usage: number;
   active_users: number;
   churn_risk: number;
@@ -2763,200 +2536,6 @@ export interface BiReportExportResponse {
   content_type: string;
   content: string;
   generated_at?: string | null;
-}
-
-export interface PredictiveModelRegistry {
-  id?: string | null;
-  school_id?: string | null;
-  model_key: string;
-  model_name?: string | null;
-  model_scope?: string | null;
-  model_type?: string | null;
-  target_metric?: string | null;
-  version?: string | null;
-  status?: string | null;
-  confidence_notes?: string | null;
-  last_run_at?: string | null;
-  feature_sources: string[];
-  thresholds: Record<string, unknown>;
-}
-
-export interface PredictionInsight {
-  prediction_type: string;
-  risk_level: 'low' | 'medium' | 'high' | 'critical' | string;
-  score: number;
-  confidence_score: number;
-  headline: string;
-  explanation: string;
-  recommended_actions: string[];
-  contributing_factors: string[];
-  model_key?: string | null;
-  model_type?: string | null;
-  predicted_for_date?: string | null;
-}
-
-export interface StudentPredictionItem {
-  student_id: string;
-  student_name: string;
-  class_name?: string | null;
-  section?: string | null;
-  overall_risk_score: number;
-  overall_risk_level: 'low' | 'medium' | 'high' | 'critical' | string;
-  dropout_risk: number;
-  attendance_risk: number;
-  exam_failure_risk: number;
-  engagement_decline_risk: number;
-  confidence_score: number;
-  attendance_average: number;
-  test_average: number;
-  engagement_average: number;
-  top_factors: string[];
-  recommended_actions: string[];
-  predictions: PredictionInsight[];
-}
-
-export interface StudentPredictionsDashboard {
-  scope: string;
-  school_id: string;
-  generated_at?: string | null;
-  students: StudentPredictionItem[];
-  early_warnings: string[];
-  automated_actions: string[];
-  model_registry: PredictiveModelRegistry[];
-}
-
-export interface PredictionRiskOverview {
-  risk_type: string;
-  risk_level: 'low' | 'medium' | 'high' | 'critical' | string;
-  score: number;
-  confidence_score: number;
-  headline: string;
-  explanation: string;
-  recommended_actions: string[];
-}
-
-export interface PredictionForecastPoint {
-  period: string;
-  period_start?: string | null;
-  period_end?: string | null;
-  forecast_value: number;
-  lower_bound?: number | null;
-  upper_bound?: number | null;
-}
-
-export interface CampusPredictionsDashboard {
-  scope: string;
-  school_id: string;
-  generated_at?: string | null;
-  risk_overview: PredictionRiskOverview[];
-  admissions_forecast: PredictionForecastPoint[];
-  hostel_forecast: PredictionForecastPoint[];
-  active_staff_count: number;
-  model_registry: PredictiveModelRegistry[];
-  automated_actions: string[];
-}
-
-export interface FinancePredictionsDashboard {
-  scope: string;
-  school_id: string;
-  generated_at?: string | null;
-  risk_overview: PredictionRiskOverview[];
-  revenue_forecast: PredictionForecastPoint[];
-  fee_default_forecast: PredictionForecastPoint[];
-  total_revenue_window: number;
-  total_pending_window: number;
-  model_registry: PredictiveModelRegistry[];
-  automated_actions: string[];
-}
-
-export interface AiAgentRunResponse {
-  message: string;
-  jobs: Array<Record<string, unknown>>;
-  recommendations_created: number;
-  actions_created: number;
-  generated_at?: string | null;
-}
-
-export interface AiAgentAction {
-  id?: string | null;
-  school_id: string;
-  job_id?: string | null;
-  recommendation_id?: string | null;
-  agent_id?: string | null;
-  agent_key: string;
-  action_label: string;
-  target_module: string;
-  action_type: string;
-  execution_payload: Record<string, unknown>;
-  approval_scope: string;
-  approval_status: string;
-  execution_status: string;
-  approved_by_profile_id?: string | null;
-  approved_at?: string | null;
-  notes?: string | null;
-  metadata: Record<string, unknown>;
-  is_active: boolean;
-  created_at?: string | null;
-  updated_at?: string | null;
-}
-
-export interface AiAgentRecommendation {
-  id: string;
-  school_id: string;
-  job_id?: string | null;
-  agent_id?: string | null;
-  agent_key: string;
-  agent_name?: string | null;
-  title: string;
-  summary: string;
-  severity: string;
-  recommendation_type: string;
-  target_scope: string;
-  target_entity_id?: string | null;
-  approval_scope: string;
-  approval_status: string;
-  approval_notes?: string | null;
-  approved_by_profile_id?: string | null;
-  approved_at?: string | null;
-  source_modules: string[];
-  confidence_score: number;
-  rationale: Record<string, unknown>;
-  payload: Record<string, unknown>;
-  metadata: Record<string, unknown>;
-  actions: AiAgentAction[];
-  is_active: boolean;
-  created_at?: string | null;
-  updated_at?: string | null;
-}
-
-export interface AiAgentCard {
-  agent_key: string;
-  agent_name: string;
-  domain_key?: string | null;
-  approval_scope: string;
-  source_modules: string[];
-  recommendation_count: number;
-  pending_count: number;
-  critical_count: number;
-  latest_recommendations: AiAgentRecommendation[];
-}
-
-export interface AiAgentDashboardSummary {
-  agents: number;
-  recommendations: number;
-  pending_approvals: number;
-  critical_alerts: number;
-  severity_breakdown: Record<string, number>;
-}
-
-export interface AiAgentDashboard {
-  scope: string;
-  school_id: string;
-  generated_at?: string | null;
-  summary: AiAgentDashboardSummary;
-  critical_alerts: AiAgentRecommendation[];
-  pending_approvals: AiAgentRecommendation[];
-  agent_cards: AiAgentCard[];
 }
 
 // ==================== Parent Portal ====================
@@ -3160,17 +2739,6 @@ export interface ParentPortalAlertChild {
 
 export interface ParentPortalAlertResponse {
   children: ParentPortalAlertChild[];
-}
-
-export interface ParentPortalAiResponse {
-  answer: string;
-  context_students: { student_id: string; student_name: string }[];
-}
-
-export interface ParentPortalRecommendation {
-  student_id: string;
-  student_name: string;
-  recommendations: string[];
 }
 
 export interface ParentPortalFeesChild {

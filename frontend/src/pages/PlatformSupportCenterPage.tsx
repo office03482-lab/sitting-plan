@@ -11,7 +11,6 @@ const actions = [
   'recalculate_usage',
   'repair_subscription',
   'repair_entitlements',
-  'repair_ai_wallet',
 ];
 
 export default function PlatformSupportCenterPage() {

@@ -117,7 +117,6 @@ const SECTION_COLOR: Record<string, string> = {
   'school-self-service': '#22d3ee',
   'parent-portal': '#d946ef',
   'student-portal': '#fb7185',
-  predictions: '#c026d3',
   'enterprise-bi': '#0891b2',
   reports: '#0d9488',
   settings: '#64748b',
@@ -436,7 +435,6 @@ export default function Layout({ children }: LayoutProps) {
         { name: 'Assignments', path: '/parent/assignments', permission: 'parent_intelligence.view' },
         { name: 'Tests', path: '/parent/tests', permission: 'parent_intelligence.view' },
                 { name: 'Fees', path: '/parent/fees', permission: 'edupay.parent_portal' },
-        { name: 'Parent AI Assistant', path: '/parent/ai', permission: 'parent_intelligence.view' },
       ],
     },
     {
@@ -608,7 +606,7 @@ export default function Layout({ children }: LayoutProps) {
                     const cActive = isChildActive(child.path);
                     return (
                       <button
-                        key={child.path}
+                        key={`${child.name}-${child.path}`}
                         onClick={() => handleNavigate(child.path)}
                         className={`flex w-full items-center gap-2 px-3 py-2 text-left text-[13px] transition-colors ${
                           cActive
@@ -665,7 +663,7 @@ export default function Layout({ children }: LayoutProps) {
                     const cActive = isChildActive(child.path);
                     return (
                       <button
-                        key={child.path}
+                        key={`${child.name}-${child.path}`}
                         onClick={() => handleNavigate(child.path)}
                         className={childBase(cActive)}
                       >

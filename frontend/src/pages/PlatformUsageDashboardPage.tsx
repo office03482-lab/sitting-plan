@@ -31,7 +31,6 @@ export default function PlatformUsageDashboardPage() {
         {[
           ['Total Students', usage?.total_students || 0],
           ['Total Teachers', usage?.total_teachers || 0],
-          ['AI Requests', usage?.total_ai_requests || 0],
           ['Storage Used', `${usage?.total_storage_used_gb || 0} GB`],
         ].map(([label, value]) => (
           <div key={String(label)} className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">

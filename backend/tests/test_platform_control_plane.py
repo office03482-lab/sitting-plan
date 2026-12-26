@@ -43,9 +43,9 @@ def test_platform_school_lifecycle_routes(monkeypatch):
 def test_platform_subscription_usage_analytics_and_health_routes(monkeypatch):
     client = _build_app()
     monkeypatch.setattr(platform.platform_control_plane, "get_subscription_summary", lambda school_id: {"school_id": school_id, "current_plan": "starter", "status": "trial", "usage": {}, "grace_period_days": 7, "payment_status": "pending", "metadata": {}})
-    monkeypatch.setattr(platform.platform_control_plane, "get_usage_dashboard", lambda school_id=None: {"items": [{"school_id": SCHOOL_ID, "school_name": "School 1", "students": 10, "teachers": 2, "parents": 8, "staff": 4, "rooms": 6, "attendance_records": 20, "ai_credits_used": 5, "ai_requests": 11, "online_tests": 2, "storage_used_gb": 1.25, "database_size_mb": 80, "monthly_active_users": 7}], "total_students": 10, "total_teachers": 2, "total_ai_requests": 11, "total_storage_used_gb": 1.25})
+    monkeypatch.setattr(platform.platform_control_plane, "get_usage_dashboard", lambda school_id=None: {"items": [{"school_id": SCHOOL_ID, "school_name": "School 1", "students": 10, "teachers": 2, "parents": 8, "staff": 4, "rooms": 6, "attendance_records": 20, "online_tests": 2, "storage_used_gb": 1.25, "database_size_mb": 80, "monthly_active_users": 7}], "total_students": 10, "total_teachers": 2, "total_storage_used_gb": 1.25})
     monkeypatch.setattr(platform.platform_control_plane, "get_health_dashboard", lambda school_id=None: {"items": [{"school_id": SCHOOL_ID, "school_name": "School 1", "api_status": "healthy", "background_jobs": "stable", "queue_status": "idle", "storage_health": "healthy"}]})
-    monkeypatch.setattr(platform.platform_control_plane, "get_platform_analytics_overview", lambda: {"total_schools": 2, "active_schools": 1, "trial_schools": 1, "revenue": 99.0, "monthly_growth": 1, "student_count": 10, "teacher_count": 2, "subscriptions": 2, "ai_usage": 5, "credit_sales": 44.0})
+    monkeypatch.setattr(platform.platform_control_plane, "get_platform_analytics_overview", lambda: {"total_schools": 2, "active_schools": 1, "trial_schools": 1, "revenue": 99.0, "monthly_growth": 1, "student_count": 10, "teacher_count": 2, "subscriptions": 2})
 
     assert client.get(f"/api/platform/schools/{SCHOOL_ID}/subscription-summary").status_code == 200
     assert client.get("/api/platform/usage").status_code == 200
@@ -66,13 +66,12 @@ def test_platform_support_audit_search_notifications_and_onboarding(monkeypatch)
         "school": {"id": SCHOOL_ID, "school_code": payload.get("school_code") or "NEW1", "slug": payload.get("slug") or "new-1", "name": payload["name"], "timezone": "Asia/Kolkata", "status": "active", "is_active": True, "student_count": 0, "teacher_count": 0, "staff_count": 0, "metadata": {}},
         "admin": {"profile_id": "admin-1", "full_name": payload["admin_full_name"], "email": payload["admin_email"], "mobile": payload.get("admin_mobile"), "employee_code": payload.get("admin_employee_code"), "role_key": "school_admin", "first_login_completed": False, "must_change_password": True},
         "credentials": {"username": "NEW1ADMIN", "temporary_password": "Temp#Pass123456", "login_email": payload["admin_email"], "login_url": "/login", "expires_at": None, "visible_once": True},
-        "provisioning": {"school_settings": True, "academic_session": True, "role_templates": True, "permission_templates": True, "departments": True, "attendance_settings": True, "timetable_settings": True, "examination_settings": True, "ai_settings": True, "notification_settings": True, "usage_counters": True, "subscription": True, "ai_wallet": True, "platform_notification": True, "audit_entry": True},
+        "provisioning": {"school_settings": True, "academic_session": True, "role_templates": True, "permission_templates": True, "departments": True, "attendance_settings": True, "timetable_settings": True, "examination_settings": True, "notification_settings": True, "usage_counters": True, "subscription": True, "platform_notification": True, "audit_entry": True},
         "roles_created": 5,
         "permissions_seeded": True,
         "batches_created": 2,
         "subscription_initialized": True,
         "usage_initialized": True,
-        "ai_wallet_initialized": True,
         "admin_membership_created": True,
         "admin_account_created": True,
         "notification_created": True,

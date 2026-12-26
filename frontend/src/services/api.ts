@@ -11,9 +11,7 @@ import type {
   BatchAnalytics, LiveClassAttendance, LiveClassRecording, LiveClassSession, LmsAssignment, LmsAssignmentSubmission, LmsCourse, LmsCourseModule, LmsLesson, LmsProgressDashboard, LmsProgressItem, OnlineTest, OnlineTestAnalytics, OnlineTestAttempt, OnlineTestQuestion, OnlineTestQuestionBankItem, OnlineTestResult, ParentAlertsResponse, ParentDashboardResponse, ParentInsightsResponse, ParentRiskScoreResponse, PlatformAnalytics, SchoolAnalytics, StorageUploadResponse, StudentAnalytics, TestAnalyticsDetail,
   OfflineExam, OfflineExamAnalytics, OfflineExamAttendance, OfflineExamEvaluation, OfflineExamHallTicket, OfflineExamQuestion, OfflineExamResult, OfflineExamSeatingPlan,
   CommerceCouponResponse, CommerceOrderResponse, CommercePaymentVerifyResponse, CommerceSubscriptionsResponse, RevenueDashboard,
-  DoubtHistoryItem, DoubtSolverInput, DoubtSolverResponse,
   AcademicBiDashboard, FinanceBiDashboard, OperationsBiDashboard, PlatformBiDashboard, SavedBiReport, BiReportExportResponse,
-  CampusPredictionsDashboard, FinancePredictionsDashboard, StudentPredictionsDashboard,
 } from '@types';
 import { usePlatformAdminSchoolStore } from '@store/platformAdminSchool';
 
@@ -887,14 +885,6 @@ class ApiService {
     );
   }
 
-  async generateOnlineAiTest(data: Record<string, unknown>) {
-    return this.api.post<{ success: boolean; message?: string; test?: OnlineTest; questions?: OnlineTestQuestion[] }>(
-      '/online-tests/ai-generate',
-      data,
-      { timeout: 120000 },
-    );
-  }
-
   async uploadVideo(file: File, options: { purpose?: string; onUploadProgress?: (progressEvent: any) => void } = {}) {
     return this.uploadWithProgress('/uploads/video', file, {
       params: options.purpose ? { purpose: options.purpose } : undefined,
@@ -1039,81 +1029,6 @@ class ApiService {
     return this.api.post<Record<string, unknown>>('/question-bank/questions', data);
   }
 
-  async generateQBQuestionPreview(data: Record<string, unknown>) {
-    return this.api.post<{
-      questions: Array<{
-        question_text: string;
-        question_type: string;
-        options: string[];
-        correct_answer: string;
-        explanation: string;
-        subject: string;
-        chapter: string;
-        topic: string;
-        difficulty: string;
-        marks: number;
-        duplicate_check?: {
-          is_duplicate: boolean;
-          exact_matches: Array<{ id: string; prompt_text: string }>;
-          normalized_matches: Array<{ id: string; prompt_text: string }>;
-        };
-      }>;
-      generated_count: number;
-      requires_human_review: boolean;
-      source: string;
-    }>('/question-bank/ai/generate-preview', data);
-  }
-
-  async generateQBImportPreview(formData: FormData) {
-    return this.api.post<{
-      upload: {
-        file_name: string;
-        content_type?: string;
-        storage_path?: string;
-        url?: string;
-        size?: number;
-      };
-      extraction: {
-        file_kind: 'pdf' | 'image';
-        page_count: number;
-        method: string;
-        source_question_count: number;
-        pages: Array<{
-          page_number: number;
-          method: string;
-          extracted_text: string;
-          detected_question_numbers: string[];
-          low_confidence_segments: string[];
-        }>;
-      };
-      questions: Array<{
-        question_text: string;
-        question_type: string;
-        options: string[];
-        correct_answer: string;
-        explanation: string;
-        subject: string;
-        chapter: string;
-        topic: string;
-        difficulty: string;
-        marks: number;
-        page_numbers: number[];
-        missing_fields: string[];
-        review_required: boolean;
-        duplicate_check?: {
-          is_duplicate: boolean;
-          exact_matches: Array<{ id: string; prompt_text: string }>;
-          normalized_matches: Array<{ id: string; prompt_text: string }>;
-        };
-      }>;
-      generated_count: number;
-      requires_human_review: boolean;
-      source: string;
-    }>('/question-bank/ai/import-preview', formData, {
-      timeout: 180000,
-    });
-  }
-
   async updateQBQuestion(questionId: string, data: Record<string, unknown>) {
     return this.api.put<Record<string, unknown>>(`/question-bank/questions/${questionId}`, data);
   }
@@ -1182,18 +1097,6 @@ class ApiService {
     return this.api.get<BiReportExportResponse>('/bi/reports/export', { params });
   }
 
-  async getStudentPredictions(params: { student_id?: string; limit?: number } = {}) {
-    return this.api.get<StudentPredictionsDashboard>('/predictions/student', { params });
-  }
-
-  async getCampusPredictions() {
-    return this.api.get<CampusPredictionsDashboard>('/predictions/campus');
-  }
-
-  async getFinancePredictions() {
-    return this.api.get<FinancePredictionsDashboard>('/predictions/finance');
-  }
-
   async getParentIntelligenceDashboard() {
     return this.api.get<ParentDashboardResponse>('/parent/dashboard');
   }
@@ -1227,26 +1130,6 @@ class ApiService {
     note?: string;
   }) {
     return this.api.post<{ message: string; student_id: string; student_name: string; preferred_date?: string }>('/parent/communication/request-meeting', data);
-  }
-
-  async aiTutorPractice(data: Record<string, unknown>) {
-    return this.api.post<import('@types').AiTutorResponse>('/ai/practice', data);
-  }
-
-  async solveTextDoubt(data: DoubtSolverInput) {
-    return this.api.post<DoubtSolverResponse>('/doubts/text', data);
-  }
-
-  async solveImageDoubt(data: DoubtSolverInput) {
-    return this.api.post<DoubtSolverResponse>('/doubts/image', data);
-  }
-
-  async solvePdfDoubt(data: DoubtSolverInput) {
-    return this.api.post<DoubtSolverResponse>('/doubts/pdf', data);
-  }
-
-  async getDoubtHistory(params: { target_student_id?: string; limit?: number } = {}) {
-    return this.api.get<DoubtHistoryItem[]>('/doubts/history', { params });
   }
 
   // ==================== LMS ====================
@@ -2821,16 +2704,6 @@ class ApiService {
     });
   }
 
-  async askParentPortalAi(data: { question: string; student_id?: string; history?: { role: string; content: string }[] }, options?: { signal?: AbortSignal }) {
-    return this.api.post<import('@types').ParentPortalAiResponse>('/parent/ai/ask', data, { signal: options?.signal });
-  }
-
-  async getParentPortalRecommendations(studentId?: string, options?: { signal?: AbortSignal }) {
-    return this.api.get<import('@types').ParentPortalRecommendation[]>('/parent/ai/recommendations', {
-      params: studentId ? { student_id: studentId } : {},
-      signal: options?.signal,
-    });
-  }
 }
 
 export const apiService = new ApiService();

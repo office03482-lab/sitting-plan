@@ -319,7 +319,6 @@ export default function PlatformOnboardingWizardPage() {
                 'Attendance / Timetable / Exam defaults',
                 'Usage Counters',
                 'Subscription',
-                'AI Wallet',
                 'School Admin Account',
                 'First Login Enforcement',
               ].map((item) => (

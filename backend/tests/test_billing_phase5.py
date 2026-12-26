@@ -137,11 +137,6 @@ class FakeRepository:
                 return dict(row)
         raise KeyError(record_id)
 
-    def get_ai_credit_product_by_key(self, product_key: str):
-        for row in self.products.values():
-            if row.get("product_key") == product_key:
-                return dict(row)
-        return None
 
     def get_subscription(self, subscription_id: str):
         row = self.subscriptions.get(subscription_id)
@@ -235,22 +230,6 @@ class FakeExternalStudentPlanService:
         return {"subscription": purchase, "profile_id": profile_id}
 
 
-class FakeAICreditService:
-    def __init__(self) -> None:
-        self.credits: list[dict[str, Any]] = []
-
-    def credit(self, profile_id: str, school_id: str, amount: int, **kwargs):
-        payload = {
-            "profile_id": profile_id,
-            "school_id": school_id,
-            "amount": amount,
-            "wallet_type": kwargs.get("wallet_type"),
-            "reference": kwargs.get("reference"),
-        }
-        self.credits.append(payload)
-        return {"wallet": {"balance": amount}, "ledger": {"transaction_type": "credit"}, "credited_amount": amount}
-
-
 def build_service():
     repository = FakeRepository()
     gateway = FakeGateway()
@@ -258,7 +237,6 @@ def build_service():
         repository=repository,
         subscription_service=FakeSchoolSubscriptionService(),
         external_student_plan_service=FakeExternalStudentPlanService(),
-        ai_credit_service=FakeAICreditService(),
         gateways={"razorpay": gateway},
     )
     return service, repository, gateway
@@ -394,36 +372,6 @@ def test_refund_flow_marks_invoice_refunded(monkeypatch):
     assert refund["status"] == "processed"
     assert gateway.refunds[0]["provider_refund_id"] == refund["provider_refund_id"]
     assert repository.get_invoice(verified["invoice_id"])["invoice_status"] == "refunded"
-
-
-def test_ai_credit_purchase_credits_wallet(monkeypatch):
-    monkeypatch.setattr("app.services.payment_infrastructure._log_audit_entry", lambda **kwargs: None)
-    service, _, _ = build_service()
-
-    created = service.create_order(
-        {
-            "purchase_type": "ai_credit_purchase",
-            "provider_key": "razorpay",
-            "school_id": SCHOOL_ID,
-            "profile_id": PROFILE_ID,
-            "ai_credits": 500,
-            "amount": 399,
-            "wallet_type": "personal",
-        },
-        idempotency_key="ai-credit-order",
-    )
-    verified = service.verify_payment(
-        provider_key="razorpay",
-        order_id=created["order_id"],
-        provider_order_id=created["provider_order_id"],
-        provider_payment_id="pay-credit-1",
-        signature="sig-credit",
-        idempotency_key="ai-credit-verify",
-    )
-
-    assert verified["status"] == "paid"
-    assert service.ai_credit_service.credits[0]["amount"] == 500
-    assert service.ai_credit_service.credits[0]["wallet_type"] == "personal"
 
 
 def test_billing_routes_expose_payment_and_webhook_flow(monkeypatch):

@@ -75,7 +75,6 @@ DEFAULT_PORTAL_SETTINGS = {
     "exam_pattern": "percentage",
     "grade_system": "standard",
     "notification_preferences": {"email": True, "sms": False, "whatsapp": False},
-    "ai_preferences": {"enabled": True, "guardian_mode": "assisted"},
     "language": "English",
     "timezone": "Asia/Kolkata",
 }

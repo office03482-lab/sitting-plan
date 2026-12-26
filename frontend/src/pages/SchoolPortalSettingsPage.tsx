@@ -19,8 +19,6 @@ export default function SchoolPortalSettingsPage() {
     notification_email: Boolean(portalSettings.notification_preferences?.email),
     notification_sms: Boolean(portalSettings.notification_preferences?.sms),
     notification_whatsapp: Boolean(portalSettings.notification_preferences?.whatsapp),
-    ai_enabled: Boolean(portalSettings.ai_preferences?.enabled),
-    ai_guardian_mode: String(portalSettings.ai_preferences?.guardian_mode || 'assisted'),
   });
 
   useEffect(() => {
@@ -54,10 +52,6 @@ export default function SchoolPortalSettingsPage() {
           sms: Boolean(form.notification_sms),
           whatsapp: Boolean(form.notification_whatsapp),
         },
-        ai_preferences: {
-          enabled: Boolean(form.ai_enabled),
-          guardian_mode: String(form.ai_guardian_mode || 'assisted'),
-        },
       };
       const response = await apiService.updateSchoolPortalSettings(payload);
       const portalSettings = response.data.portal_settings || {};
@@ -76,7 +70,7 @@ export default function SchoolPortalSettingsPage() {
       <section className="rounded-[2rem] bg-[radial-gradient(circle_at_top_left,_rgba(96,165,250,0.22),_transparent_25%),linear-gradient(135deg,_#172554,_#1d4ed8_45%,_#0f766e)] p-8 text-white shadow-xl">
         <p className="text-sm font-semibold uppercase tracking-[0.28em] text-blue-100/80">School Self-Service</p>
         <h1 className="mt-3 text-3xl font-bold">Portal Settings</h1>
-        <p className="mt-3 max-w-3xl text-sm text-blue-50/90">Configure academic year, attendance rules, periods, examination defaults, notifications, AI preferences, and school-local portal behavior.</p>
+        <p className="mt-3 max-w-3xl text-sm text-blue-50/90">Configure academic year, attendance rules, periods, examination defaults, notifications, and school-local portal behavior.</p>
       </section>
 
       <section className="grid gap-6 xl:grid-cols-2">
@@ -104,13 +98,12 @@ export default function SchoolPortalSettingsPage() {
         </div>
 
         <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
-          <h2 className="text-lg font-bold text-slate-900">Attendance, Notifications & AI</h2>
+          <h2 className="text-lg font-bold text-slate-900">Attendance & Notifications</h2>
           <div className="mt-4 grid gap-4">
             {[
               ['minimum_attendance_threshold', 'Minimum Attendance Threshold'],
               ['working_hours_start', 'Working Hours Start'],
               ['working_hours_end', 'Working Hours End'],
-              ['ai_guardian_mode', 'AI Guardian Mode'],
             ].map(([key, label]) => (
               <input
                 key={key}
@@ -131,10 +124,6 @@ export default function SchoolPortalSettingsPage() {
             <label className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700">
               <input type="checkbox" checked={Boolean(form.notification_whatsapp)} onChange={(event) => setForm((current) => ({ ...current, notification_whatsapp: event.target.checked }))} className="mr-2" />
               WhatsApp Notifications
-            </label>
-            <label className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700">
-              <input type="checkbox" checked={Boolean(form.ai_enabled)} onChange={(event) => setForm((current) => ({ ...current, ai_enabled: event.target.checked }))} className="mr-2" />
-              AI Preferences Enabled
             </label>
           </div>
         </div>

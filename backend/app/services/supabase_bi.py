@@ -548,8 +548,6 @@ def _refresh_fact_platform_usage(snapshot_date: str) -> list[dict[str, Any]]:
         school_id = _normalize(membership.get("school_id"))
         if school_id:
             active_users_by_school[school_id] += 1
-    ai_modules = {"ai_tutor", "doubt_solver", "teacher_ai", "study_planner", "parent_intelligence"}
-    ai_usage_by_school: dict[str, int] = defaultdict(int)
     lms_usage_by_school: dict[str, int] = defaultdict(int)
     recent_school_activity: dict[str, int] = defaultdict(int)
     thirty_days_ago = _today() - timedelta(days=30)
@@ -557,8 +555,6 @@ def _refresh_fact_platform_usage(snapshot_date: str) -> list[dict[str, Any]]:
         school_id = _normalize(item.get("school_id"))
         module_key = _normalize(item.get("module_key"))
         created_on = _iso_date(item.get("created_at"))
-        if module_key in ai_modules:
-            ai_usage_by_school[school_id] += 1
         if module_key == "lms":
             lms_usage_by_school[school_id] += 1
         if created_on >= thirty_days_ago.isoformat():
@@ -568,7 +564,6 @@ def _refresh_fact_platform_usage(snapshot_date: str) -> list[dict[str, Any]]:
         if not school_id:
             continue
         active_users = active_users_by_school.get(school_id, 0)
-        ai_usage = ai_usage_by_school.get(school_id, 0)
         lms_usage = lms_usage_by_school.get(school_id, 0)
         churn_risk = 85 if recent_school_activity.get(school_id, 0) < 25 else 35
         rows.extend(
@@ -582,16 +577,6 @@ def _refresh_fact_platform_usage(snapshot_date: str) -> list[dict[str, Any]]:
                     "metric_value": float(active_users),
                     "quantity": active_users,
                     "metadata": {"school_name": school.get("name")},
-                },
-                {
-                    "snapshot_date": snapshot_date,
-                    "school_id": school_id,
-                    "scope_key": f"school:{school_id}",
-                    "metric_type": "ai",
-                    "metric_key": "usage_events",
-                    "metric_value": float(ai_usage),
-                    "quantity": ai_usage,
-                    "metadata": {},
                 },
                 {
                     "snapshot_date": snapshot_date,
@@ -882,7 +867,6 @@ def get_platform_dashboard(*, period: str = "monthly", actor_profile_id: str | N
         "scope": "platform",
         "period": period,
         "tenant_growth": next((_to_int(row.get("quantity")) for row in platform_rows if row.get("metric_key") == "tenant_growth"), 0),
-        "ai_usage": sum(_to_int(row.get("quantity")) for row in school_rows if row.get("metric_type") == "ai"),
         "lms_usage": next((_to_int(row.get("quantity")) for row in platform_rows if row.get("metric_key") == "usage_rows"), 0),
         "active_users": sum(_to_int(row.get("quantity")) for row in school_rows if row.get("metric_key") == "active_users"),
         "churn_risk": round(sum(_to_float(row.get("metric_value")) for row in school_rows if row.get("metric_key") == "churn_risk") / max(len([row for row in school_rows if row.get("metric_key") == "churn_risk"]), 1), 2),

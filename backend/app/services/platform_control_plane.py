@@ -261,7 +261,6 @@ def _provision_school_defaults(school: dict[str, Any], payload: dict[str, Any], 
         "attendance_settings": {"minimum_attendance_threshold": 75, "working_hours_start": "09:00", "working_hours_end": "17:00"},
         "timetable_settings": {"days_per_week": 6, "periods_per_day": 8},
         "examination_settings": {"grading_mode": "percentage", "marks_entry_locked": False},
-        "ai_settings": {"enabled": True, "monthly_guardrails_enabled": True},
         "notification_settings": {"email_notifications": True, "platform_broadcasts": True, "welcome_sms_enabled": False},
     }
     merged_metadata = _merge_school_metadata(
@@ -298,7 +297,6 @@ def _provision_school_defaults(school: dict[str, Any], payload: dict[str, Any], 
         "attendance_settings": True,
         "timetable_settings": True,
         "examination_settings": True,
-        "ai_settings": True,
         "notification_settings": True,
     }
 
@@ -377,18 +375,6 @@ def _provision_school_admin(school: dict[str, Any], payload: dict[str, Any], *, 
             "display_name": username,
         }
     ).eq("id", new_profile_id).execute()
-    _public_table("ai_credit_wallets").upsert(
-        {
-            "profile_id": new_profile_id,
-            "school_id": school_id,
-            "wallet_type": "personal",
-            "balance": 0,
-            "created_by": actor_profile_id,
-            "updated_by": actor_profile_id,
-            "metadata": {"source": "platform_onboarding"},
-        },
-        on_conflict="profile_id,school_id,wallet_type",
-    ).execute()
     return {
         "profile_id": new_profile_id,
         "username": username,
@@ -812,12 +798,6 @@ def _usage_item_for_school_uncached(school: dict[str, Any]) -> dict[str, Any]:
         "student_attendance": lambda: _safe_count("student_attendance", school_id=school_id, schema="attendance"),
         "staff_attendance": lambda: _safe_count("staff_attendance", school_id=school_id, schema="attendance"),
         "latest_usage": lambda: _latest_usage_snapshot(school_id),
-        "ai_requests": lambda: _execute_count(
-            _public_table("audit_logs")
-            .select("id", count="exact", head=True)
-            .eq("school_id", school_id)
-            .like("action", "ai_%")
-        ),
         "online_tests": lambda: _safe_count("tests", school_id=school_id, schema="online_tests"),
         "monthly_active_users": lambda: _execute_count(
             _public_table("audit_logs")
@@ -836,7 +816,6 @@ def _usage_item_for_school_uncached(school: dict[str, Any]) -> dict[str, Any]:
     rooms = results["rooms"]
     attendance_records = results["student_attendance"] + results["staff_attendance"]
     latest_usage = results["latest_usage"]
-    ai_requests = results["ai_requests"]
     online_tests = results["online_tests"]
     monthly_active_users = results["monthly_active_users"]
     return {
@@ -848,8 +827,6 @@ def _usage_item_for_school_uncached(school: dict[str, Any]) -> dict[str, Any]:
         "staff": staff,
         "rooms": rooms,
         "attendance_records": attendance_records,
-        "ai_credits_used": _safe_int(latest_usage.get("ai_credits_used"), 0),
-        "ai_requests": ai_requests,
         "online_tests": online_tests,
         "storage_used_gb": _safe_float(latest_usage.get("storage_used"), 0.0),
         "database_size_mb": round(_safe_float(latest_usage.get("storage_used"), 0.0) * 64, 2),
@@ -866,7 +843,6 @@ def get_usage_dashboard(*, school_id: str | None = None) -> dict[str, Any]:
         "items": items,
         "total_students": sum(item["students"] for item in items),
         "total_teachers": sum(item["teachers"] for item in items),
-        "total_ai_requests": sum(item["ai_requests"] for item in items),
         "total_storage_used_gb": round(sum(item["storage_used_gb"] for item in items), 2),
         "generated_at": _iso_now(),
     }
@@ -953,16 +929,13 @@ def get_platform_analytics_overview() -> dict[str, Any]:
         schools_f = pool.submit(list_schools)
         subscriptions_f = pool.submit(_safe_list, "subscriptions", schema="finance")
         usage_f = pool.submit(get_usage_dashboard)
-        ledger_f = pool.submit(_safe_list, "ai_credit_ledger")
         schools = schools_f.result()["items"]
         subscriptions = subscriptions_f.result()
         usage = usage_f.result()
-        ai_ledger = ledger_f.result()
     active_schools = [item for item in schools if item["status"] == "active"]
     latest_month = _utc_now().month
     revenue = sum(_safe_float(row.get("amount") or row.get("sale_price") or 0) for row in subscriptions if _normalize(row.get("subscription_status")) in {"active", "trial", "paused"})
     monthly_growth = sum(1 for item in schools if item.get("created_at") and str(item["created_at"])[5:7].isdigit() and int(str(item["created_at"])[5:7]) == latest_month)
-    credit_sales = sum(_safe_float(item.get("amount")) for item in ai_ledger if _normalize(item.get("transaction_type")) == "purchase")
     trial_schools = sum(1 for row in subscriptions if _normalize(row.get("subscription_status")) == "trial")
     return {
         "total_schools": len(schools),
@@ -973,8 +946,6 @@ def get_platform_analytics_overview() -> dict[str, Any]:
         "student_count": usage["total_students"],
         "teacher_count": usage["total_teachers"],
         "subscriptions": len(subscriptions),
-        "ai_usage": sum(_safe_int(item.get("amount")) for item in ai_ledger if _normalize(item.get("transaction_type")) == "consumption"),
-        "credit_sales": round(credit_sales, 2),
         "generated_at": _iso_now(),
     }
 
@@ -990,7 +961,6 @@ def run_support_action(school_id: str, action: str, *, actor_profile_id: str | N
             "teachers_used": usage["teachers"],
             "parents_used": usage["parents"],
             "storage_used": usage["storage_used_gb"],
-            "ai_credits_used": usage["ai_credits_used"],
             "tests_used": usage["online_tests"],
             "lms_usage": usage["monthly_active_users"],
             "updated_by": actor_profile_id,
@@ -998,8 +968,6 @@ def run_support_action(school_id: str, action: str, *, actor_profile_id: str | N
         }
         _public_table("usage_snapshots").upsert(upsert_payload, on_conflict="school_id,snapshot_date").execute()
         details["usage"] = usage
-    elif action == "repair_ai_wallet":
-        details["wallets_checked"] = _safe_count("ai_credit_wallets", school_id=school_id)
     elif action == "repair_subscription":
         details["subscription"] = get_subscription_summary(school_id)
     elif action == "rebuild_permissions":
@@ -1115,11 +1083,9 @@ def run_onboarding(payload: dict[str, Any], *, actor_profile_id: str | None) -> 
         "attendance_settings": False,
         "timetable_settings": False,
         "examination_settings": False,
-        "ai_settings": False,
         "notification_settings": False,
         "usage_counters": False,
         "subscription": False,
-        "ai_wallet": False,
         "platform_notification": False,
         "audit_entry": True,
     }
@@ -1214,21 +1180,6 @@ def run_onboarding(payload: dict[str, Any], *, actor_profile_id: str | None) -> 
     ).execute()
     usage_initialized = True
     provisioning["usage_counters"] = True
-    ai_wallet_initialized = False
-    if payload.get("initialize_ai_wallet", True):
-        _public_table("ai_credit_wallets").upsert(
-            {
-                "profile_id": admin_account["profile_id"],
-                "school_id": school_id,
-                "wallet_type": "school",
-                "balance": 0,
-                "created_by": actor_profile_id,
-                "updated_by": actor_profile_id,
-            },
-            on_conflict="profile_id,school_id,wallet_type",
-        ).execute()
-        ai_wallet_initialized = True
-    provisioning["ai_wallet"] = ai_wallet_initialized
     admin_membership_created = bool(admin_account.get("membership_created"))
     _public_table("platform_notifications").insert(
         {
@@ -1272,7 +1223,6 @@ def run_onboarding(payload: dict[str, Any], *, actor_profile_id: str | None) -> 
         "batches_created": batches_created,
         "subscription_initialized": subscription_initialized,
         "usage_initialized": usage_initialized,
-        "ai_wallet_initialized": ai_wallet_initialized,
         "admin_membership_created": admin_membership_created,
         "admin_account_created": bool(admin_account.get("account_created")),
         "notification_created": True,

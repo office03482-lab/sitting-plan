@@ -80,8 +80,6 @@ class PlatformUsageSummaryResponse(BaseModel):
     staff: int = 0
     rooms: int = 0
     attendance_records: int = 0
-    ai_credits_used: int = 0
-    ai_requests: int = 0
     online_tests: int = 0
     storage_used_gb: float = 0
     database_size_mb: float = 0
@@ -93,7 +91,6 @@ class PlatformUsageDashboardResponse(BaseModel):
     items: list[PlatformUsageSummaryResponse] = Field(default_factory=list)
     total_students: int = 0
     total_teachers: int = 0
-    total_ai_requests: int = 0
     total_storage_used_gb: float = 0
     generated_at: str | None = None
 
@@ -156,8 +153,6 @@ class PlatformAnalyticsOverviewResponse(BaseModel):
     student_count: int
     teacher_count: int
     subscriptions: int
-    ai_usage: int
-    credit_sales: float
     generated_at: str | None = None
 
 
@@ -170,7 +165,6 @@ class PlatformSupportActionRequest(BaseModel):
         "recalculate_usage",
         "repair_subscription",
         "repair_entitlements",
-        "repair_ai_wallet",
     ]
     notes: str | None = None
 
@@ -242,7 +236,6 @@ class PlatformOnboardingRequest(BaseModel):
     max_parents: int | None = None
     max_storage_gb: float | None = None
     create_default_batches: bool = True
-    initialize_ai_wallet: bool = True
 
 
 class PlatformOnboardingCredentialResponse(BaseModel):
@@ -274,11 +267,9 @@ class PlatformProvisioningStatusResponse(BaseModel):
     attendance_settings: bool = False
     timetable_settings: bool = False
     examination_settings: bool = False
-    ai_settings: bool = False
     notification_settings: bool = False
     usage_counters: bool = False
     subscription: bool = False
-    ai_wallet: bool = False
     platform_notification: bool = False
     audit_entry: bool = False
 
@@ -293,7 +284,6 @@ class PlatformOnboardingResponse(BaseModel):
     batches_created: int = 0
     subscription_initialized: bool = False
     usage_initialized: bool = False
-    ai_wallet_initialized: bool = False
     admin_membership_created: bool = False
     admin_account_created: bool = False
     notification_created: bool = False

@@ -36,8 +36,6 @@ DEFAULT_STUDENT_PERMISSIONS = [
     "offline_exams.view",
     "timetable.view",
     "live_classes.join",
-    "ai_tutor.chat",
-    "doubt_solver.solve",
 ]
 DEFAULT_PARENT_PERMISSIONS = [
     "parent_intelligence",
@@ -67,7 +65,6 @@ PORTAL_PERMISSION_TEMPLATES = {
             "lms.view",
             "online_tests.attempt",
             "timetable.view",
-            "ai_tutor.chat",
             "live_classes.join",
             "offline_exams.view",
         ],
@@ -243,7 +240,6 @@ def _reassign_profile_references(previous_profile_id: str, next_profile_id: str)
         return
     _public_table("school_memberships").update({"profile_id": next_profile_id}).eq("profile_id", previous_profile_id).execute()
     _public_table("generated_credentials").update({"profile_id": next_profile_id}).eq("profile_id", previous_profile_id).execute()
-    _public_table("ai_credit_wallets").update({"profile_id": next_profile_id}).eq("profile_id", previous_profile_id).execute()
     _public_table("students").update({"profile_id": next_profile_id}).eq("profile_id", previous_profile_id).execute()
     _public_table("staff_members").update({"profile_id": next_profile_id}).eq("profile_id", previous_profile_id).execute()
     _schema_table("academic", "guardians").update({"profile_id": next_profile_id}).eq("profile_id", previous_profile_id).execute()

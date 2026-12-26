@@ -17,7 +17,7 @@ class BillingAddress(BaseModel):
 
 
 class PaymentOrderCreateRequest(BaseModel):
-    purchase_type: Literal["school_subscription", "external_student_subscription", "ai_credit_purchase"]
+    purchase_type: Literal["school_subscription", "external_student_subscription"]
     provider_key: str = "razorpay"
     school_id: str | None = None
     profile_id: str | None = None
@@ -32,9 +32,6 @@ class PaymentOrderCreateRequest(BaseModel):
     plan_tier: str | None = None
     billing_cycle: str = "monthly"
     external_plan_key: str | None = None
-    ai_credit_product_key: str | None = None
-    ai_credits: int | None = None
-    wallet_type: str = "personal"
     metadata: dict[str, Any] = Field(default_factory=dict)
 
     @model_validator(mode="after")
@@ -49,13 +46,6 @@ class PaymentOrderCreateRequest(BaseModel):
                 raise ValueError("profile_id and external_plan_key are required for external student subscriptions")
             if self.amount is None:
                 raise ValueError("amount is required for external student subscriptions")
-        if self.purchase_type == "ai_credit_purchase":
-            if not self.profile_id or not self.school_id:
-                raise ValueError("profile_id and school_id are required for AI credit purchases")
-            if not self.ai_credit_product_key and not self.ai_credits:
-                raise ValueError("ai_credit_product_key or ai_credits is required for AI credit purchases")
-            if self.amount is None and not self.ai_credit_product_key:
-                raise ValueError("amount is required for custom AI credit purchases")
         return self
 
 

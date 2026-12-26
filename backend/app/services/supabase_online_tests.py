@@ -10,7 +10,6 @@ from uuid import UUID
 from fastapi import HTTPException
 from openpyxl import load_workbook
 
-from app.services.ai_provider import AIProviderError, generate_json
 from app.services.supabase_admin import get_supabase_admin_client
 
 ONLINE_TESTS_SCHEMA = "online_tests"
@@ -775,71 +774,6 @@ def import_question_bank_workbook(school_id: str, profile_id: str | None, file_b
         except HTTPException as exc:
             raise HTTPException(status_code=400, detail=f"Row {row_index}: {exc.detail}") from exc
     return {"created_count": len(created_items), "items": created_items}
-
-
-def generate_ai_test(school_id: str, profile_id: str | None, payload: dict[str, Any]) -> dict[str, Any]:
-    question_count = max(1, min(int(payload.get("question_count") or 10), 50))
-    generated = generate_json(
-        "Generate a valid JSON object for an online coaching test with keys title, description, instructions, questions. "
-        "Each question must include prompt_text, question_type, difficulty_level, option_items, answer_key, explanation, marks, negative_marks, metadata. "
-        f"Subject: {_normalize(payload.get('subject'))}. "
-        f"Chapter: {_normalize(payload.get('chapter'))}. "
-        f"Topic: {_normalize(payload.get('topic'))}. "
-        f"Difficulty: {_normalize(payload.get('difficulty')) or 'medium'}. "
-        f"Question count: {question_count}. "
-        "Use single_choice by default. Return only JSON."
-    )
-    questions = list(generated.get("questions") or [])
-    if not questions:
-        raise AIProviderError("AI service temporarily unavailable")
-
-    created_test = create_test(
-        school_id,
-        profile_id,
-        {
-            "title": _normalize(payload.get("title")) or _normalize(generated.get("title")) or f"{_normalize(payload.get('topic'))} AI Test",
-            "description": generated.get("description") or f"AI generated test for {_normalize(payload.get('subject'))}",
-            "instructions": generated.get("instructions") or "Attempt all questions carefully.",
-            "batch_id": _normalize(payload.get("batch_id")) or None,
-            "status": "draft",
-            "duration_minutes": int(payload.get("duration_minutes") or 60),
-            "total_marks": round(sum(float(item.get("marks") or payload.get("marks_per_question") or 1) for item in questions), 2),
-            "metadata": {
-                "source": "ai_generator",
-                "subject": _normalize(payload.get("subject")),
-                "chapter": _normalize(payload.get("chapter")),
-                "topic": _normalize(payload.get("topic")),
-                "difficulty": _normalize(payload.get("difficulty")) or "medium",
-            },
-        },
-    )
-    section_id = _normalize((created_test.get("sections") or [{}])[0].get("id"))
-    created_questions: list[dict[str, Any]] = []
-    for index, item in enumerate(questions, start=1):
-        prompt_text = _normalize(item.get("prompt_text"))
-        if not prompt_text:
-            continue
-        created_questions.append(
-            create_question(
-                school_id,
-                {
-                    "test_id": created_test.get("id"),
-                    "section_id": section_id,
-                    "display_order": index,
-                    "question_type": _normalize(item.get("question_type")) or "single_choice",
-                    "difficulty_level": _normalize(item.get("difficulty_level")) or _normalize(payload.get("difficulty")) or "medium",
-                    "prompt_text": prompt_text,
-                    "option_items": _normalize_option_items(list(item.get("option_items") or [])),
-                    "answer_key": _normalize_json_object(item.get("answer_key")),
-                    "explanation": item.get("explanation"),
-                    "marks": float(item.get("marks") or payload.get("marks_per_question") or 1),
-                    "negative_marks": float(item.get("negative_marks") or payload.get("negative_marks") or 0),
-                    "metadata": _normalize_json_object(item.get("metadata")),
-                },
-                profile_id,
-            )
-        )
-    return {"success": True, "test": get_test(school_id, _normalize(created_test.get("id"))), "questions": created_questions}
 
 
 def list_tests(

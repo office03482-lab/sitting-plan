@@ -2923,7 +2923,7 @@ export default function StudentManagement() {
                         <div className="flex items-center justify-between gap-3">
                           <div>
                             <p className="text-sm font-semibold text-slate-900">Linked Parents</p>
-                            <p className="mt-1 text-xs text-slate-500">These parent accounts can open the parent dashboard, attendance, progress, assignments, tests, and AI assistant.</p>
+                            <p className="mt-1 text-xs text-slate-500">These parent accounts can open the parent dashboard, attendance, progress, assignments, tests and fees.</p>
                           </div>
                           <button
                             type="button"

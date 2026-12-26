@@ -17,8 +17,6 @@ from uuid import uuid4
 from fastapi import HTTPException
 
 from app.config import settings
-from app.models.subscription_entitlement import CreditWalletType
-from app.services.ai_credit_engine import AICreditService
 from app.services.subscription_engine import ExternalStudentPlanService, SchoolSubscriptionService
 from app.services.supabase_admin import get_supabase_admin_client
 
@@ -461,19 +459,6 @@ class BillingRepository:
         rows = _finance_table("payment_idempotency_keys").update(payload).eq("id", record_id).execute().data or []
         return dict(rows[0]) if rows else {}
 
-    def get_ai_credit_product_by_key(self, product_key: str) -> dict[str, Any] | None:
-        rows = (
-            _public_table("ai_credit_products")
-            .select("*")
-            .eq("product_key", product_key)
-            .eq("is_active", True)
-            .limit(1)
-            .execute()
-            .data
-            or []
-        )
-        return dict(rows[0]) if rows else None
-
     def get_subscription(self, subscription_id: str) -> dict[str, Any] | None:
         rows = _finance_table("subscriptions").select("*").eq("id", subscription_id).limit(1).execute().data or []
         return dict(rows[0]) if rows else None
@@ -488,14 +473,12 @@ class PaymentService:
     repository: BillingRepository | None = None
     subscription_service: SchoolSubscriptionService | None = None
     external_student_plan_service: ExternalStudentPlanService | None = None
-    ai_credit_service: AICreditService | None = None
     gateways: dict[str, BasePaymentGateway] | None = None
 
     def __post_init__(self) -> None:
         self.repository = self.repository or BillingRepository()
         self.subscription_service = self.subscription_service or SchoolSubscriptionService()
         self.external_student_plan_service = self.external_student_plan_service or ExternalStudentPlanService()
-        self.ai_credit_service = self.ai_credit_service or AICreditService()
         self.gateways = self.gateways or {key: _provider_gateway(key) for key in SUPPORTED_PROVIDERS}
 
     def _gateway(self, provider_key: str) -> BasePaymentGateway:
@@ -584,36 +567,6 @@ class PaymentService:
                 }
             ]
             metadata.update({"purchase_type": purchase_type, "external_plan_key": external_plan_key})
-        elif purchase_type == "ai_credit_purchase":
-            ai_credit_product_key = _normalize(payload.get("ai_credit_product_key"))
-            ai_credits = _safe_int(payload.get("ai_credits"))
-            if ai_credit_product_key:
-                product = self.repository.get_ai_credit_product_by_key(ai_credit_product_key)
-                if not product:
-                    raise HTTPException(status_code=404, detail="AI credit product not found")
-                ai_credits = _safe_int(product.get("credits"))
-                amount = _to_decimal(product.get("price_inr"))
-            elif ai_credits <= 0:
-                raise HTTPException(status_code=400, detail="AI credits must be greater than zero")
-            if amount <= 0:
-                amount = Decimal(str(settings.ai_credit_price_per_credit_inr)) * Decimal(ai_credits)
-            line_items = [
-                {
-                    "title": f"AI credit pack ({ai_credits} credits)",
-                    "quantity": 1,
-                    "unit_price": _round_money(amount),
-                    "total_price": _round_money(amount),
-                    "metadata": {"ai_credits": ai_credits, "wallet_type": _normalize(payload.get("wallet_type")).lower() or CreditWalletType.PERSONAL.value},
-                }
-            ]
-            metadata.update(
-                {
-                    "purchase_type": purchase_type,
-                    "ai_credit_product_key": ai_credit_product_key or None,
-                    "ai_credits": ai_credits,
-                    "wallet_type": _normalize(payload.get("wallet_type")).lower() or CreditWalletType.PERSONAL.value,
-                }
-            )
         else:
             raise HTTPException(status_code=400, detail="Unsupported purchase type")
 
@@ -642,12 +595,7 @@ class PaymentService:
             pricing_model = "monthly"
             access_tier = "subscription"
         else:
-            credit_count = _safe_int(metadata.get("ai_credits"))
-            title = f"AI credit pack ({credit_count} credits)"
-            product_type = "bundle"
-            category = "paid_course"
-            pricing_model = "one_time"
-            access_tier = "paid"
+            raise HTTPException(status_code=400, detail="Unsupported purchase type")
 
         existing = self.repository.get_product_by_title(school_id=school_id, title=title, product_type=product_type)
         if existing:
@@ -843,25 +791,6 @@ class PaymentService:
             return {
                 "purchase_type": purchase_type,
                 "subscription_id": subscription.get("id"),
-                "result": result,
-            }
-        if purchase_type == "ai_credit_purchase":
-            ai_credits = _safe_int(metadata.get("ai_credits"))
-            wallet_type = _normalize(metadata.get("wallet_type")).lower() or CreditWalletType.PERSONAL.value
-            result = self.ai_credit_service.credit(
-                _normalize(order.get("profile_id")),
-                _normalize(order.get("school_id")),
-                ai_credits,
-                wallet_type=wallet_type,
-                reason="AI credit purchase",
-                actor_profile_id=actor_profile_id or _normalize(order.get("profile_id")) or None,
-                reference={"reference_type": "billing_order", "reference_id": str(order.get("id"))},
-                metadata={"provider_payment_id": provider_payment_id},
-                idempotency_key=f"billing-credit:{order.get('id')}",
-            )
-            return {
-                "purchase_type": purchase_type,
-                "subscription_id": None,
                 "result": result,
             }
         raise HTTPException(status_code=400, detail="Unsupported order purchase type")

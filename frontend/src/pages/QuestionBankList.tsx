@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   BookOpenCheck,
-  Bot,
   CheckSquare,
   Clock3,
   Copy,
@@ -17,7 +16,6 @@ import {
   Pin,
   Plus,
   RefreshCw,
-  ScanText,
   Search,
   Sparkles,
   Square,
@@ -168,9 +166,8 @@ function createExportRows(items: BankQuestion[]): string {
 export default function QuestionBankList() {
   const navigate = useNavigate();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const { authReady, sessionReady, schoolContextReady, user } = useAuth();
+  const { authReady, sessionReady, schoolContextReady } = useAuth();
   const canRunRequests = authReady && sessionReady && schoolContextReady;
-  const canUseExamAi = user?.role === 'admin' || ['school_admin', 'platform_admin'].includes(String(user?.role_key || '').toLowerCase());
 
   const [questions, setQuestions] = useState<BankQuestion[]>([]);
   const [loading, setLoading] = useState(true);
@@ -659,28 +656,6 @@ export default function QuestionBankList() {
               icon: Upload,
               onClick: () => fileInputRef.current?.click(),
             },
-            ...(canUseExamAi
-              ? [
-                  {
-                    label: 'AI Question Generator',
-                    helper: 'Generate preview-only questions',
-                    icon: Bot,
-                    onClick: () => navigate('/question-bank/add', { state: { tool: 'ai' } }),
-                  },
-                  {
-                    label: 'OCR Import',
-                    helper: 'Image OCR workflow',
-                    icon: ScanText,
-                    onClick: () => navigate('/question-bank/add', { state: { tool: 'ocr' } }),
-                  },
-                  {
-                    label: 'PDF Import',
-                    helper: 'PDF extraction workflow',
-                    icon: FileUp,
-                    onClick: () => navigate('/question-bank/add', { state: { tool: 'pdf' } }),
-                  },
-                ]
-              : []),
             {
               label: 'Recent Questions',
               helper: 'Show the newest 12 entries',

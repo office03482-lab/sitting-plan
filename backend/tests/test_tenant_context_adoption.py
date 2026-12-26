@@ -12,16 +12,11 @@ from io import BytesIO
 from app.routes import (
     admin_office,
     auth,
-    ai_tutor,
     analytics,
-    ai_agents,
-    ai_assistants,
     account_security,
     bi,
     bulk_action_requests,
-    credits,
     dashboard,
-    doubts,
     edupay,
     hostels,
     inventory,
@@ -29,12 +24,10 @@ from app.routes import (
     lms,
     monetization,
     parent_links,
-    predictions,
     question_bank,
     rooms,
     school_self_service,
     seating,
-    study_planner,
     students,
     online_tests,
     settings,
@@ -114,51 +107,6 @@ def test_online_tests_scope_uses_tenant_context_school_id():
     assert context.school_id == SCHOOL_ID
     assert context.profile_id == PROFILE_ID
     assert context.permission_key == "online_tests.manage"
-
-
-def test_ai_tutor_router_uses_tenant_context_school_id(monkeypatch):
-    app = FastAPI()
-    app.include_router(ai_tutor.router)
-    user = SimpleNamespace(
-        id=1,
-        role=None,
-        role_key="student",
-        permissions=[],
-        user_type="student",
-        school_id=SCHOOL_ID,
-        email="student@example.com",
-        username="student",
-    )
-    app.dependency_overrides[ai_tutor.get_tenant_context] = lambda: TenantContext(school_id=SCHOOL_ID)
-    app.dependency_overrides[ai_tutor.get_authenticated_actor_context] = lambda: {"profile_id": PROFILE_ID}
-    app.dependency_overrides[ai_tutor.require_ai_tutor_chat_user] = lambda: user
-
-    captured: dict[str, object] = {}
-    monkeypatch.setattr(
-        ai_tutor,
-        "tutor_chat",
-        lambda school_id, **kwargs: captured.update({"school_id": school_id, **kwargs}) or {
-            "mode": "chat",
-            "topic": "Maths",
-            "student_profile": {},
-            "personalization": {},
-            "explanation": "ok",
-        },
-    )
-    monkeypatch.setattr(
-        ai_tutor,
-        "prepare_route_retrofit",
-        lambda **kwargs: SimpleNamespace(enabled=False),
-    )
-    monkeypatch.setattr(ai_tutor, "commit_route_retrofit", lambda _reservation: None)
-
-    client = TestClient(app)
-    response = client.post("/api/ai/chat", json={"topic": "Maths", "question": "What is x?"})
-
-    assert response.status_code == 200
-    assert response.json()["mode"] == "chat"
-    assert captured["school_id"] == SCHOOL_ID
-    assert captured["profile_id"] == PROFILE_ID
 
 
 def test_inventory_router_uses_tenant_context_school_id(monkeypatch):
@@ -846,185 +794,3 @@ def test_parent_links_router_uses_tenant_context_school_id(monkeypatch):
 
     assert response.status_code == 200
     assert captured == {"school_id": SCHOOL_ID, "search": "mehta", "limit": 5}
-
-
-def test_doubts_router_uses_tenant_context_school_id(monkeypatch):
-    app = FastAPI()
-    app.include_router(doubts.router)
-    app.dependency_overrides[doubts.get_tenant_context] = lambda: TenantContext(school_id=SCHOOL_ID)
-    app.dependency_overrides[doubts.get_authenticated_actor_context] = lambda: {"profile_id": PROFILE_ID}
-    app.dependency_overrides[doubts.require_doubt_solver_user] = lambda: SimpleNamespace(
-        role=doubts.UserRole.ADMIN,
-        role_key="school_admin",
-        user_type="staff",
-        email="admin@example.com",
-    )
-
-    captured: dict[str, object] = {}
-    monkeypatch.setattr(
-        doubts,
-        "solve_text_doubt",
-        lambda school_id, **kwargs: captured.update({"school_id": school_id, **kwargs}) or {
-            "session_id": "session-1",
-            "question_id": "question-1",
-            "solution_id": "solution-1",
-            "input_type": "text",
-            "source_language": "en",
-            "normalized_question": "What is x?",
-            "extracted_text": "What is x?",
-            "detected_subject": "Math",
-            "detected_topic": "Algebra",
-            "confidence_score": 0.9,
-            "extracted_equations": [],
-            "extracted_diagrams": [],
-            "extracted_mcqs": [],
-            "extracted_numericals": [],
-            "explanation": "Solve normally.",
-            "final_answer": "x=2",
-            "shortcut_method": None,
-            "common_mistakes": [],
-            "step_by_step": [],
-            "personalization": {},
-            "recommendations": [],
-            "escalation_status": "resolved",
-            "teacher_resolution_notes": None,
-            "generated_at": None,
-        },
-    )
-
-    client = TestClient(app)
-    response = client.post("/api/doubts/text", json={"prompt": "What is x?"})
-
-    assert response.status_code == 200
-    assert captured["school_id"] == SCHOOL_ID
-
-
-def test_study_planner_router_uses_tenant_context_school_id(monkeypatch):
-    app = FastAPI()
-    app.include_router(study_planner.router)
-    app.dependency_overrides[study_planner.get_tenant_context] = lambda: TenantContext(school_id=SCHOOL_ID)
-    app.dependency_overrides[study_planner.get_authenticated_actor_context] = lambda: {"profile_id": PROFILE_ID}
-    app.dependency_overrides[study_planner.require_study_planner_view_user] = lambda: SimpleNamespace(
-        role=study_planner.UserRole.ADMIN,
-        role_key="school_admin",
-        user_type="staff",
-        email="admin@example.com",
-    )
-
-    captured: dict[str, object] = {}
-    monkeypatch.setattr(study_planner, "prepare_route_retrofit", lambda **kwargs: SimpleNamespace(enabled=False))
-    monkeypatch.setattr(study_planner, "commit_route_retrofit", lambda _reservation: None)
-    monkeypatch.setattr(
-        study_planner,
-        "get_today_planner",
-        lambda school_id, **kwargs: captured.update({"school_id": school_id, **kwargs}) or {"role": "school_admin"},
-    )
-
-    client = TestClient(app)
-    response = client.get("/api/study-planner/today")
-
-    assert response.status_code == 200
-    assert captured["school_id"] == SCHOOL_ID
-
-
-def test_predictions_router_uses_tenant_context_school_id(monkeypatch):
-    app = FastAPI()
-    app.include_router(predictions.router)
-    app.dependency_overrides[predictions.get_tenant_context] = lambda: TenantContext(school_id=SCHOOL_ID)
-    app.dependency_overrides[predictions.get_authenticated_actor_context] = lambda: {"profile_id": PROFILE_ID}
-    app.dependency_overrides[predictions.require_student_predictions_user] = lambda: SimpleNamespace(
-        role=predictions.UserRole.ADMIN,
-        role_key="school_admin",
-        user_type="staff",
-        email="admin@example.com",
-    )
-
-    captured: dict[str, object] = {}
-    monkeypatch.setattr(
-        predictions,
-        "get_student_predictions_dashboard",
-        lambda school_id, **kwargs: captured.update({"school_id": school_id, **kwargs}) or {
-            "scope": "school",
-            "school_id": school_id,
-            "generated_at": None,
-            "students": [],
-            "early_warnings": [],
-            "automated_actions": [],
-            "model_registry": [],
-        },
-    )
-
-    client = TestClient(app)
-    response = client.get("/api/predictions/student")
-
-    assert response.status_code == 200
-    assert captured["school_id"] == SCHOOL_ID
-
-
-def test_ai_agents_router_uses_tenant_context_school_id(monkeypatch):
-    app = FastAPI()
-    app.include_router(ai_agents.router)
-    app.dependency_overrides[ai_agents.get_tenant_context] = lambda: TenantContext(school_id=SCHOOL_ID)
-    app.dependency_overrides[ai_agents.get_authenticated_actor_context] = lambda: {"profile_id": PROFILE_ID}
-    app.dependency_overrides[ai_agents.require_ai_agents_view_user] = lambda: SimpleNamespace(
-        role=ai_agents.UserRole.ADMIN,
-        role_key="school_admin",
-        user_type="staff",
-    )
-
-    captured: dict[str, object] = {}
-    monkeypatch.setattr(
-        ai_agents,
-        "get_ai_agents_dashboard",
-        lambda school_id, actor_profile_id=None: captured.update(
-            {"school_id": school_id, "actor_profile_id": actor_profile_id}
-        ) or {
-            "scope": "school",
-            "school_id": school_id,
-            "generated_at": None,
-            "summary": {"agents": 0, "recommendations": 0, "pending_approvals": 0, "critical_alerts": 0},
-            "critical_alerts": [],
-            "pending_approvals": [],
-            "agent_cards": [],
-        },
-    )
-
-    client = TestClient(app)
-    response = client.get("/api/ai-agents/dashboard")
-
-    assert response.status_code == 200
-    assert captured == {"school_id": SCHOOL_ID, "actor_profile_id": PROFILE_ID}
-
-
-def test_ai_assistants_router_uses_tenant_context_school_id(monkeypatch):
-    app = FastAPI()
-    app.include_router(ai_assistants.router)
-    app.dependency_overrides[ai_assistants.get_tenant_context] = lambda: TenantContext(school_id=SCHOOL_ID)
-    app.dependency_overrides[ai_assistants.get_authenticated_actor_context] = lambda: {"profile_id": PROFILE_ID}
-    app.dependency_overrides[ai_assistants.require_school_ai_user] = lambda: SimpleNamespace(
-        role=ai_assistants.UserRole.ADMIN,
-        role_key="school_admin",
-        user_type="staff",
-    )
-
-    captured: dict[str, object] = {}
-    monkeypatch.setattr(
-        ai_assistants,
-        "answer_school_ai_question",
-        lambda school_id, question, actor_profile_id=None: captured.update(
-            {"school_id": school_id, "question": question, "actor_profile_id": actor_profile_id}
-        ) or {
-            "question": question,
-            "answer": "All good",
-            "attendance_insights": [],
-            "performance_insights": [],
-            "risk_alerts": [],
-            "generated_at": None,
-        },
-    )
-
-    client = TestClient(app)
-    response = client.post("/api/ai-assistants/school/query", json={"question": "How are we doing?"})
-
-    assert response.status_code == 200
-    assert captured == {"school_id": SCHOOL_ID, "question": "How are we doing?", "actor_profile_id": PROFILE_ID}

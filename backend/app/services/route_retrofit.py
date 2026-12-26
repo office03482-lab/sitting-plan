@@ -10,13 +10,11 @@ from fastapi import HTTPException
 
 from app.config import settings
 from app.models import User
-from app.services.ai_credit_engine import ai_credit_service
 from app.services.bulk_action_requests import is_platform_admin_user
 from app.services.entitlement_engine import entitlement_engine, usage_counter_service
 
 
 FEATURE_FLAG_MAP = {
-    "ai": "enable_retrofit_ai",
     "tests": "enable_retrofit_tests",
     "lms": "enable_retrofit_lms",
     "storage": "enable_retrofit_storage",
@@ -31,8 +29,6 @@ class RetrofitReservation:
     profile_id: str | None
     resource_key: str | None = None
     delta: int | float | Decimal = 0
-    credit_feature: str | None = None
-    credit_amount: int = 0
     reason: str | None = None
     bypassed: bool = False
 
@@ -82,10 +78,6 @@ def _map_entitlement_error(result: Any) -> HTTPException:
     )
 
 
-def _credit_error(message: str, *, details: dict[str, Any] | None = None) -> HTTPException:
-    return _structured_error("INSUFFICIENT_CREDITS", message, status_code=402, details=details)
-
-
 def prepare_route_retrofit(
     *,
     flag_name: str,
@@ -95,8 +87,6 @@ def prepare_route_retrofit(
     school_id: str,
     resource_key: str | None = None,
     delta: int | float | Decimal = 0,
-    credit_feature: str | None = None,
-    credit_amount: int = 0,
     reason: str | None = None,
 ) -> RetrofitReservation:
     if not retrofit_enabled(flag_name):
@@ -115,16 +105,6 @@ def prepare_route_retrofit(
         if not result.allowed:
             raise _map_entitlement_error(result)
 
-        if credit_feature and credit_amount > 0:
-            try:
-                ai_credit_service.ensure_sufficient_credits(
-                    _normalize(actor.get("profile_id")),
-                    school_id,
-                    credit_amount,
-                )
-            except HTTPException as exc:
-                raise _credit_error(str(exc.detail), details={"feature": credit_feature, "amount": credit_amount}) from exc
-
     return RetrofitReservation(
         enabled=True,
         bypassed=bypassed,
@@ -132,8 +112,6 @@ def prepare_route_retrofit(
         profile_id=_normalize(actor.get("profile_id")) or None,
         resource_key=resource_key,
         delta=delta,
-        credit_feature=credit_feature,
-        credit_amount=credit_amount,
         reason=reason,
     )
 
@@ -143,18 +121,6 @@ def commit_route_retrofit(reservation: RetrofitReservation) -> None:
         return
     if reservation.resource_key and reservation.delta:
         usage_counter_service.increment(reservation.school_id, reservation.resource_key, reservation.delta)
-    if reservation.credit_feature and reservation.credit_amount > 0 and reservation.profile_id:
-        try:
-            ai_credit_service.debit(
-                reservation.profile_id,
-                reservation.school_id,
-                amount=reservation.credit_amount,
-                feature=reservation.credit_feature,
-                reason=reservation.reason,
-                actor_profile_id=reservation.profile_id,
-            )
-        except HTTPException as exc:
-            raise _credit_error(str(exc.detail), details={"feature": reservation.credit_feature, "amount": reservation.credit_amount}) from exc
 
 
 def storage_delta_gb(byte_count: int) -> Decimal:

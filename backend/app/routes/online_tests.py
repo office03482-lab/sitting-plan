@@ -3,15 +3,12 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, UploadFile, status
-from fastapi.responses import JSONResponse
 
 from app.middleware.auth import get_authenticated_actor_context, get_authenticated_user, require_permissions
 from app.middleware.tenant_context import TenantContext, get_tenant_context
 from app.models import User, UserRole
 from app.schemas import (
     OnlineTestAnalyticsResponse,
-    OnlineTestAiGenerateRequest,
-    OnlineTestAiGenerateResponse,
     OnlineTestAttemptCreate,
     OnlineTestAttemptResponse,
     OnlineTestAttemptResponseUpsert,
@@ -31,7 +28,6 @@ from app.services.scope_engine import PermissionScopeContext, build_scope_contex
 from app.services.supabase_admin import get_supabase_admin_client
 from app.services.supabase_lms import _list_parent_linked_students
 from app.services.supabase_online_tests import (
-    AIProviderError,
     _get_attempt_row,
     _get_result_row,
     _get_student_by_profile_id,
@@ -43,7 +39,6 @@ from app.services.supabase_online_tests import (
     delete_question,
     delete_test,
     duplicate_test,
-    generate_ai_test,
     get_result,
     get_attempt,
     get_results_analytics,
@@ -754,43 +749,6 @@ async def api_import_question_bank(
     return result
 
 
-@router.post("/ai-generate", response_model=OnlineTestAiGenerateResponse)
-async def api_generate_ai_test(
-    payload: OnlineTestAiGenerateRequest,
-    tenant: TenantContext = Depends(get_tenant_context),
-    actor: dict = Depends(get_authenticated_actor_context),
-    scope_context: PermissionScopeContext = Depends(require_online_tests_manage_scope),
-):
-    school_id = tenant.school_id
-    _enforce_assigned_test_target(
-        school_id,
-        scope_context,
-        payload.batch_id,
-        "You can only generate AI tests for your assigned batches or classes",
-    )
-    reservation = prepare_route_retrofit(
-        flag_name="tests",
-        user=scope_context.user,
-        actor=actor,
-        permission_key="online_tests.manage",
-        school_id=school_id,
-        resource_key="tests_used",
-        delta=1,
-        credit_feature="ai_test_generation",
-        credit_amount=5,
-        reason="online_tests.ai_generate",
-    )
-    try:
-        result = generate_ai_test(school_id, actor.get("profile_id"), payload.model_dump(exclude_none=True))
-    except AIProviderError:
-        return JSONResponse(
-            status_code=200,
-            content={"success": False, "message": "AI service temporarily unavailable", "questions": []},
-        )
-    commit_route_retrofit(reservation)
-    return result
-
-
 @router.put("/questions/{question_id}", response_model=OnlineTestQuestionResponse)
 async def api_update_question(
     question_id: str,
@@ -1031,8 +989,6 @@ async def api_results_analytics(
         actor=actor,
         permission_key=permission_key,
         school_id=school_id,
-        credit_feature="ai_analytics",
-        credit_amount=4,
         reason="online_tests.results_analytics",
     )
     target_school_id = school_id

@@ -368,7 +368,7 @@ export default function OnlineTests() {
           <div className="mb-4 flex items-center justify-between gap-3">
             <div>
               <h2 className="text-lg font-semibold text-slate-900">Student Dashboard</h2>
-              <p className="text-sm text-slate-600">AI-backed performance insights for your online tests.</p>
+              <p className="text-sm text-slate-600">Performance insights for your online tests.</p>
             </div>
           </div>
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
@@ -410,7 +410,7 @@ export default function OnlineTests() {
           <div className="mb-4 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
             <div>
               <h2 className="text-lg font-semibold text-slate-900">Teacher Dashboard</h2>
-              <p className="text-sm text-slate-600">Test-level AI analytics, topper list, and difficulty signals.</p>
+              <p className="text-sm text-slate-600">Test-level analytics, topper list, and difficulty signals.</p>
             </div>
             <select
               value={selectedAnalyticsTestId}

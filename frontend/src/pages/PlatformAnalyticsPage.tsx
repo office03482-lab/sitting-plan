@@ -37,8 +37,6 @@ export default function PlatformAnalyticsPage() {
           ['Revenue', analytics?.revenue || 0],
           ['Students', analytics?.student_count || 0],
           ['Teachers', analytics?.teacher_count || 0],
-          ['AI Usage', analytics?.ai_usage || 0],
-          ['Credit Sales', analytics?.credit_sales || 0],
         ].map(([label, value]) => (
           <article key={String(label)} className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
             <p className="text-xs font-semibold uppercase tracking-[0.22em] text-slate-500">{label}</p>

@@ -40,7 +40,6 @@ class SchoolPortalSettingsPayload(BaseModel):
     exam_pattern: str | None = None
     grade_system: str | None = None
     notification_preferences: dict[str, Any] = Field(default_factory=dict)
-    ai_preferences: dict[str, Any] = Field(default_factory=dict)
     language: str | None = None
     timezone: str | None = None
 

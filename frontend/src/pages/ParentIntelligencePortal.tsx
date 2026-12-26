@@ -254,7 +254,7 @@ export default function ParentIntelligencePortal() {
 
       <section className="grid gap-4 xl:grid-cols-[1.1fr_0.9fr]">
         <div className={cardClass}>
-          <h2 className="text-lg font-semibold text-slate-900">AI Insights</h2>
+          <h2 className="text-lg font-semibold text-slate-900">Insights</h2>
           <div className="mt-4 grid gap-3">
             {insights.length ? insights.map((insight, index) => (
               <div key={`${insight.student_id || 'insight'}-${insight.title}-${index}`} className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
@@ -265,7 +265,7 @@ export default function ParentIntelligencePortal() {
                 <p className="mt-3 text-sm text-slate-600">{insight.summary}</p>
               </div>
             )) : (
-              <p className="text-sm text-slate-600">AI insights abhi generate nahi hue hain.</p>
+              <p className="text-sm text-slate-600">No insights yet.</p>
             )}
           </div>
         </div>
@@ -282,7 +282,7 @@ export default function ParentIntelligencePortal() {
                 <ul className="mt-2 space-y-2 text-sm text-slate-600">
                   {(child.suggestions || []).length ? (child.suggestions || []).slice(0, 3).map((suggestion) => (
                     <li key={suggestion}>{suggestion}</li>
-                  )) : <li>No AI recommendation available.</li>}
+                  )) : <li>No suggestions yet.</li>}
                 </ul>
               </div>
             ))}

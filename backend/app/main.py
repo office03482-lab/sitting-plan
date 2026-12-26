@@ -224,7 +224,7 @@ async def unhandled_exception_handler(request, exc):
 
 
 # Import routes after app creation
-from app.routes import attendance, auth, students, rooms, seating, reports, exams, teachers, timetable, settings as settings_router, batches, invigilators, inventory, edupay, hostels, dashboard, staff, admin_office, bulk_action_requests, platform, entitlement, credits, online_tests, analytics, offline_exams, lms, live_classes, parent_portal, parent_links, ai_tutor, doubts, monetization, bi, predictions, ai_provider, uploads, account_security, billing, school_self_service, question_bank
+from app.routes import attendance, auth, students, rooms, seating, reports, exams, teachers, timetable, settings as settings_router, batches, invigilators, inventory, edupay, hostels, dashboard, staff, admin_office, bulk_action_requests, platform, entitlement, online_tests, analytics, offline_exams, lms, live_classes, parent_portal, parent_links, monetization, bi, uploads, account_security, billing, school_self_service, question_bank
 from app.routes.auth import PERMISSION_CHILDREN
 
 
@@ -235,7 +235,6 @@ def permission_family(key: str) -> tuple[str, ...]:
 
 # Include routers
 app.include_router(auth.router, prefix=f"{settings.api_prefix}/auth", tags=["Authentication"])
-app.include_router(ai_provider.router)
 app.include_router(
     batches.router,
     dependencies=[Depends(get_authenticated_user), Depends(require_permissions("admin_office.batches"))],
@@ -349,11 +348,6 @@ app.include_router(
 )
 
 app.include_router(
-    credits.router,
-    dependencies=[Depends(get_authenticated_user)],
-)
-
-app.include_router(
     online_tests.router,
     dependencies=[Depends(get_authenticated_user), Depends(require_permissions(*permission_family("online_tests"), "edupay.parent_portal"))],
 )
@@ -399,20 +393,6 @@ app.include_router(
 app.include_router(account_security.router)
 
 app.include_router(
-    ai_tutor.router,
-    dependencies=[Depends(get_authenticated_user), Depends(require_permissions(*permission_family("ai_tutor")))],
-)
-
-app.include_router(
-    doubts.router,
-    dependencies=[Depends(get_authenticated_user)],
-)
-app.include_router(
-    doubts.alias_router,
-    dependencies=[Depends(get_authenticated_user)],
-)
-
-app.include_router(
     monetization.router,
     dependencies=[Depends(get_authenticated_user), Depends(require_permissions(*permission_family("edupay")))],
 )
@@ -422,11 +402,6 @@ app.include_router(billing.router)
 app.include_router(
     bi.router,
     dependencies=[Depends(get_authenticated_user), Depends(require_permissions(*permission_family("bi")))],
-)
-
-app.include_router(
-    predictions.router,
-    dependencies=[Depends(get_authenticated_user), Depends(require_permissions(*permission_family("predictions"), "edupay.parent_portal"))],
 )
 
 app.include_router(

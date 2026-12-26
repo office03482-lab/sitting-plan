@@ -66,7 +66,6 @@ class Settings(BaseSettings):
     supabase_service_role_key: str | None = None
     use_supabase_native_services: bool | None = None
     live_classes_enabled: bool = True
-    enable_retrofit_ai: bool = False
     enable_retrofit_tests: bool = False
     enable_retrofit_lms: bool = False
     enable_retrofit_storage: bool = False
@@ -79,11 +78,7 @@ class Settings(BaseSettings):
     cashfree_secret_key: str | None = None
     billing_invoice_prefix: str = "INV"
     billing_gst_rate: float = 18.0
-    ai_credit_price_per_credit_inr: float = 1.0
 
-    # AI
-    ai_provider: str = "gemini"
-    gemini_api_key: str | None = None
 
     # Security
     jwt_secret: str | None = None
@@ -153,7 +148,6 @@ class Settings(BaseSettings):
         "reload",
         "use_supabase_native_services",
         "live_classes_enabled",
-        "enable_retrofit_ai",
         "enable_retrofit_tests",
         "enable_retrofit_lms",
         "enable_retrofit_storage",
@@ -258,7 +252,8 @@ class Settings(BaseSettings):
     def is_production(self) -> bool:
         return self.environment == "production"
 
-    model_config = ConfigDict(env_file=(str(BASE_DIR / ".env.local"), str(BASE_DIR / ".env")), case_sensitive=False)
+    # extra="ignore": old keys left in a .env (e.g. AI_PROVIDER, GEMINI_API_KEY) do not stop the server.
+    model_config = ConfigDict(env_file=(str(BASE_DIR / ".env.local"), str(BASE_DIR / ".env")), case_sensitive=False, extra="ignore")
 
 
 @lru_cache()

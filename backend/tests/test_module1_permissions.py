@@ -127,7 +127,7 @@ def test_order_is_always_for_the_callers_own_school(monkeypatch):
     client = _client(billing.router, _user("edupay.commerce", role_key="staff"))
     client.post(
         "/api/billing/orders",
-        json={"purchase_type": "ai_credit_purchase", "school_id": SCHOOL_B, "profile_id": "someone-else", "ai_credits": 5, "amount": 50},
+        json={"purchase_type": "external_student_subscription", "school_id": SCHOOL_B, "profile_id": "someone-else", "external_plan_key": "basic", "amount": 50},
     )
     assert seen["school_id"] == SCHOOL_A
     assert seen["profile_id"] == "me"

@@ -42,7 +42,6 @@ const OfflineExamEvaluate = lazy(() => import('@pages/OfflineExamEvaluate'));
 const OfflineExamQuestionBuilder = lazy(() => import('@pages/OfflineExamQuestionBuilder'));
 const QuestionBankList = lazy(() => import('@pages/QuestionBankList'));
 const QuestionBuilder = lazy(() => import('@pages/QuestionBuilder'));
-const AiStudyAssistantPage = lazy(() => import('@pages/AiStudyAssistantPage'));
 const ParentIntelligencePortal = lazy(() => import('@pages/ParentIntelligencePortal'));
 const ParentDashboard = lazy(() => import('@pages/ParentDashboard'));
 const ParentAcademicProgress = lazy(() => import('@pages/ParentAcademicProgress'));
@@ -51,7 +50,6 @@ const ParentTestResults = lazy(() => import('@pages/ParentTestResults'));
 const ParentAssignments = lazy(() => import('@pages/ParentAssignments'));
 const ParentAlerts = lazy(() => import('@pages/ParentAlerts'));
 const ParentFees = lazy(() => import('@pages/ParentFees'));
-const ParentAiAssistant = lazy(() => import('@pages/ParentAiAssistant'));
 const PortalAccessManager = lazy(() => import('@pages/PortalAccessManager'));
 const CourseDetail = lazy(() => import('@pages/CourseDetail'));
 const Courses = lazy(() => import('@pages/Courses'));
@@ -285,8 +283,6 @@ function AppShell() {
             </ProtectedRoute>
           }
         />
-        <Route path="/predictions" element={<Navigate to="/bi" replace />} />
-        <Route path="/ai-command-center" element={<Navigate to="/bi" replace />} />
         <Route
           path="/courses"
           element={
@@ -455,18 +451,6 @@ function AppShell() {
             </ProtectedRoute>
           }
         />
-        <Route
-          path="/ai-study-assistant"
-          element={
-            <StudentRoute>
-              <AiStudyAssistantPage />
-            </StudentRoute>
-          }
-        />
-        <Route path="/study-planner" element={<Navigate to="/my-learning" replace />} />
-        <Route path="/ai-tutor" element={<Navigate to="/my-learning" replace />} />
-        <Route path="/doubts" element={<Navigate to="/ai-study-assistant" replace />} />
-        <Route path="/teacher-ai" element={<Navigate to="/question-bank" replace />} />
         <Route
           path="/parent-intelligence"
           element={
@@ -746,14 +730,6 @@ function AppShell() {
           element={
             <ParentRoute>
               <ParentFees />
-            </ParentRoute>
-          }
-        />
-        <Route
-          path="/parent/ai"
-          element={
-            <ParentRoute>
-              <ParentAiAssistant />
             </ParentRoute>
           }
         />

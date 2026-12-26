@@ -277,7 +277,7 @@ export function getDefaultRouteForUser(user?: User | null, portalIntent?: Portal
   if (user.role_key === 'school_admin' || user.role === 'admin') return DEFAULT_HOME_ROUTE;
   if (user.role_key === 'parent' || user.permissions?.includes('parent_intelligence.view') || user.permissions?.includes('edupay.parent_portal')) return '/parent/dashboard';
   if (user.role === 'teacher' && user.permissions?.includes('online_tests.manage')) return '/question-bank';
-  if (user.permissions?.includes('doubt_solver.solve')) return '/ai-study-assistant';
+  if (user.role_key === 'student') return '/student/dashboard';
   if (user.role === 'store_manager') return '/inventory';
   if (user.role === 'teacher') return user.permissions?.includes('attendance') ? '/attendance-management' : '/timetable';
   if (user.role === 'staff') {

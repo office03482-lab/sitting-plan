@@ -90,8 +90,6 @@ async def api_get_student_analytics(
         actor=actor,
         permission_key=permission_key,
         school_id=school_id,
-        credit_feature="ai_analytics",
-        credit_amount=4,
         reason="analytics.student",
     )
     target_student_id = student_id
@@ -128,8 +126,6 @@ async def api_get_test_analytics(
         actor=actor,
         permission_key="online_tests.reports",
         school_id=school_id,
-        credit_feature="ai_analytics",
-        credit_amount=4,
         reason="analytics.test",
     )
     result = get_test_analytics(school_id, test_id, actor_profile_id=actor.get("profile_id"))
@@ -151,8 +147,6 @@ async def api_get_batch_analytics(
         actor=actor,
         permission_key="online_tests.reports",
         school_id=school_id,
-        credit_feature="ai_analytics",
-        credit_amount=4,
         reason="analytics.batch",
     )
     result = get_batch_analytics(school_id, batch_id, actor_profile_id=actor.get("profile_id"))
@@ -174,8 +168,6 @@ async def api_get_school_analytics(
         actor=actor,
         permission_key="online_tests.reports",
         school_id=school_id,
-        credit_feature="ai_analytics",
-        credit_amount=4,
         reason="analytics.school",
     )
     resolved_school_id = target_school_id
@@ -199,8 +191,6 @@ async def api_get_platform_analytics(
         actor=actor,
         permission_key="online_tests.reports",
         school_id=str(actor.get("school_id") or "").strip(),
-        credit_feature="ai_analytics",
-        credit_amount=4,
         reason="analytics.platform",
     )
     result = get_platform_analytics(actor_profile_id=actor.get("profile_id"))

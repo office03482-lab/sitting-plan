@@ -14,17 +14,10 @@ from app.services.scope_engine import PermissionScopeContext, build_scope_contex
 from app.services.bulk_action_requests import is_platform_admin_user
 from app.services.supabase_admin import get_supabase_admin_client
 import app.services.parent_portal_service as parent_portal_service
-import app.services.parent_portal_ai as parent_portal_ai
 import app.services.supabase_parent_intelligence as parent_intelligence_service
 from app.services.supabase_parent_intelligence import acknowledge_parent_alert, contact_teacher, request_parent_meeting
 
 router = APIRouter(prefix="/api/parent", tags=["Parent Portal"])
-
-
-class AiAskRequest(BaseModel):
-    question: str
-    student_id: str | None = None
-    history: list[dict[str, str]] | None = None
 
 
 class ParentCommunicationRequest(BaseModel):
@@ -58,14 +51,6 @@ def require_parent_view_user(
     if _is_parent_user(user) or _is_school_admin_user(user) or is_platform_admin_user(user):
         return user
     raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You do not have access to the parent portal")
-
-
-def require_parent_ai_user(
-    user: User = Depends(get_authenticated_user),
-) -> User:
-    if _is_parent_user(user):
-        return user
-    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only linked parents can use the parent AI assistant")
 
 
 def require_parent_scope(
@@ -113,28 +98,6 @@ def _load_visible_students(
     if student_id:
         linked = [item for item in linked if _normalize_scope_value(item.get("id")) == _normalize_scope_value(student_id)]
     return linked
-
-
-def _build_parent_ai_response(
-    school_id: str,
-    visible_students: list[dict[str, Any]],
-    *,
-    question: str,
-    history: list[dict[str, str]] | None,
-    scope_context: PermissionScopeContext | None = None,
-    actor: dict[str, Any] | None = None,
-    user: User | None = None,
-    student_id: str | None = None,
-) -> dict[str, Any]:
-    return parent_portal_ai.run_ai_ask(
-        school_id,
-        question=question,
-        history=history,
-        scope_context=scope_context,
-        actor=actor,
-        user=user,
-        student_id=student_id,
-    )
 
 
 # ─── Multi-Child Support (Phase 7) ─────────────────────────────────────
@@ -366,52 +329,6 @@ def api_get_alerts(
             for student in visible_students
         ]
     }
-
-
-# ─── AI Assistant (Phase 8) ────────────────────────────────────────────
-
-@router.post("/ai/ask")
-def api_ai_ask(
-    payload: AiAskRequest,
-    tenant: TenantContext = Depends(get_tenant_context),
-    actor: dict = Depends(get_authenticated_actor_context),
-    user: User = Depends(require_parent_ai_user),
-    scope_context: PermissionScopeContext = Depends(require_parent_scope),
-):
-    school_id = tenant.school_id
-    if payload.student_id:
-        visible_students = _load_visible_students(
-            school_id,
-            scope_context,
-            actor,
-            user,
-            student_id=payload.student_id,
-        )
-        if not visible_students:
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You can ask only about your linked child")
-    return _build_parent_ai_response(
-        school_id,
-        [],
-        question=payload.question,
-        history=payload.history,
-        scope_context=scope_context,
-        actor=actor,
-        user=user,
-        student_id=payload.student_id,
-    )
-
-
-@router.get("/ai/recommendations")
-def api_get_recommendations(
-    student_id: str | None = Query(default=None),
-    tenant: TenantContext = Depends(get_tenant_context),
-    actor: dict = Depends(get_authenticated_actor_context),
-    user: User = Depends(require_parent_ai_user),
-    scope_context: PermissionScopeContext = Depends(require_parent_scope),
-):
-    school_id = tenant.school_id
-    visible_students = _load_visible_students(school_id, scope_context, actor, user, student_id=student_id)
-    return parent_portal_ai.build_recommendations_batch(school_id, visible_students)
 
 
 # ─── Legacy Intelligence Endpoints (keep for backward compat) ──────────

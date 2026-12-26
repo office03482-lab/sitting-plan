@@ -212,7 +212,6 @@ export default function BusinessIntelligencePage() {
           <div className="mt-4 grid gap-4 md:grid-cols-2 xl:grid-cols-5">
             {[
               ['Tenant Growth', platform?.tenant_growth || 0],
-              ['AI Usage', platform?.ai_usage || 0],
               ['LMS Usage', platform?.lms_usage || 0],
               ['Active Users', platform?.active_users || 0],
               ['Churn Risk', `${(platform?.churn_risk || 0).toFixed(2)}%`],

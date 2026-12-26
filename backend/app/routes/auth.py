@@ -107,10 +107,6 @@ ALLOWED_PERMISSIONS = {
     "live_classes.join",
     "live_classes.attendance",
     "live_classes.reports",
-    "ai_tutor",
-    "ai_tutor.chat",
-    "doubt_solver",
-    "doubt_solver.solve",
     "parent_intelligence",
     "parent_intelligence.view",
     "parent_intelligence.alerts",
@@ -136,11 +132,6 @@ ALLOWED_PERMISSIONS = {
     "bi.operations",
     "bi.platform",
     "bi.reports",
-    "predictions",
-    "predictions.student",
-    "predictions.campus",
-    "predictions.finance",
-    "predictions.manage",
     "school_self_service",
     "school_self_service.branding",
     "school_self_service.preferences",
@@ -205,12 +196,6 @@ PERMISSION_CHILDREN = {
         "live_classes.attendance",
         "live_classes.reports",
     ],
-    "ai_tutor": [
-        "ai_tutor.chat",
-    ],
-    "doubt_solver": [
-        "doubt_solver.solve",
-    ],
     "parent_intelligence": [
         "parent_intelligence.view",
         "parent_intelligence.alerts",
@@ -239,12 +224,6 @@ PERMISSION_CHILDREN = {
         "bi.operations",
         "bi.platform",
         "bi.reports",
-    ],
-    "predictions": [
-        "predictions.student",
-        "predictions.campus",
-        "predictions.finance",
-        "predictions.manage",
     ],
     "school_self_service": [
         "school_self_service.branding",

@@ -3,8 +3,6 @@ import {
   Eye,
   EyeOff,
   Upload,
-  FileText,
-  Sparkles,
   Calculator,
   Clock,
   Hash,
@@ -313,7 +311,7 @@ export default function QuestionBankEditor() {
                 <SideSelect value={form.difficulty} onChange={(v) => updateForm('difficulty', v)} options={['Easy', 'Medium', 'Hard', 'Expert']} placeholder="Select difficulty" />
               </SideField>
               <SideField label="Question Source">
-                <SideSelect value={form.questionSource} onChange={(v) => updateForm('questionSource', v)} options={['Textbook', 'Custom', 'OCR', 'AI Generated', 'PDF Import']} placeholder="Select source" />
+                <SideSelect value={form.questionSource} onChange={(v) => updateForm('questionSource', v)} options={['Textbook', 'Custom']} placeholder="Select source" />
               </SideField>
               <SideField label="Source Name">
                 <SideInput value={form.sourceName} onChange={(v) => updateForm('sourceName', v)} placeholder="e.g. NCERT Part 1" />
@@ -591,9 +589,6 @@ export default function QuestionBankEditor() {
                 <p className="px-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">Quick Tools</p>
                 <div className="grid grid-cols-2 gap-2">
                   {[
-                    { icon: Upload, label: 'OCR Upload', bg: 'bg-violet-50', fg: 'text-violet-600' },
-                    { icon: FileText, label: 'PDF Import', bg: 'bg-rose-50', fg: 'text-rose-600' },
-                    { icon: Sparkles, label: 'AI Generate', bg: 'bg-amber-50', fg: 'text-amber-600' },
                     { icon: Calculator, label: 'Formulas', bg: 'bg-cyan-50', fg: 'text-cyan-600' },
                   ].map((tool) => (
                     <button
