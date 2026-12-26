@@ -831,7 +831,7 @@ export default function Dashboard() {
         {/* Key numbers */}
         <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           <StatCard label="Students" value={studentsUnavailable ? unavailable : stats.totalStudents} hint="Active students" Icon={Users} tone="sky" loading={widgetLoading.metrics} />
-          <StatCard label="Staff" value={teachersUnavailable ? unavailable : stats.totalTeachers} hint="Teaching and non-teaching" Icon={GraduationCap} tone="violet" loading={widgetLoading.metrics} />
+          <StatCard label="Teachers" value={teachersUnavailable ? unavailable : stats.totalTeachers} hint="Teaching staff" Icon={GraduationCap} tone="violet" loading={widgetLoading.metrics} />
           <StatCard
             label="Rooms"
             value={roomsUnavailable ? unavailable : stats.totalRooms}

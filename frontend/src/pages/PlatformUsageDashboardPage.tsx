@@ -12,11 +12,13 @@ export default function PlatformUsageDashboardPage() {
         const response = await apiService.getPlatformUsageDashboard();
         setUsage(response.data);
       } catch (requestError: any) {
-        setError(getRequestErrorMessage(requestError, 'Usage dashboard load nahi ho paaya.'));
+        setError(getRequestErrorMessage(requestError, 'Usage dashboard could not be loaded.'));
       }
     };
     void load();
   }, []);
+
+  const loading = !usage && !error;
 
   return (
     <div className="space-y-6">
@@ -34,7 +36,11 @@ export default function PlatformUsageDashboardPage() {
         ].map(([label, value]) => (
           <div key={String(label)} className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
             <p className="text-xs font-semibold uppercase tracking-[0.22em] text-slate-500">{label}</p>
-            <p className="mt-3 text-3xl font-bold text-slate-900">{value}</p>
+            {loading ? (
+              <div className="mt-3 h-9 w-20 animate-pulse rounded-lg bg-slate-200" aria-label="Loading" />
+            ) : (
+              <p className="mt-3 text-3xl font-bold text-slate-900">{value}</p>
+            )}
           </div>
         ))}
       </section>

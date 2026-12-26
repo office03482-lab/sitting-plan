@@ -12,7 +12,7 @@ export default function PlatformHealthDashboardPage() {
         const response = await apiService.getPlatformHealthDashboard();
         setHealth(response.data);
       } catch (requestError: any) {
-        setError(getRequestErrorMessage(requestError, 'Health dashboard load nahi ho paaya.'));
+        setError(getRequestErrorMessage(requestError, 'Health dashboard could not be loaded.'));
       }
     };
     void load();
@@ -25,6 +25,16 @@ export default function PlatformHealthDashboardPage() {
         <h1 className="mt-3 text-3xl font-bold">Tenant Health Dashboard</h1>
       </section>
       {error ? <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">{error}</div> : null}
+      {!health && !error ? (
+        <section className="grid gap-4 xl:grid-cols-2" aria-label="Loading">
+          {[0, 1].map((index) => (
+            <div key={index} className="h-24 animate-pulse rounded-3xl border border-slate-200 bg-white" />
+          ))}
+        </section>
+      ) : null}
+      {health && !health.items?.length ? (
+        <p className="rounded-2xl border border-slate-200 bg-white px-4 py-6 text-center text-sm text-slate-500">No schools yet.</p>
+      ) : null}
       <section className="grid gap-4 xl:grid-cols-2">
         {(health?.items || []).map((item) => (
           <article key={item.school_id} className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">

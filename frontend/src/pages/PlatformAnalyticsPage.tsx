@@ -12,11 +12,13 @@ export default function PlatformAnalyticsPage() {
         const response = await apiService.getPlatformAnalyticsOverview();
         setAnalytics(response.data);
       } catch (requestError: any) {
-        setError(getRequestErrorMessage(requestError, 'Platform analytics load nahi ho paaya.'));
+        setError(getRequestErrorMessage(requestError, 'Platform analytics could not be loaded.'));
       }
     };
     void load();
   }, []);
+
+  const loading = !analytics && !error;
 
   return (
     <div className="space-y-6">
@@ -40,7 +42,11 @@ export default function PlatformAnalyticsPage() {
         ].map(([label, value]) => (
           <article key={String(label)} className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
             <p className="text-xs font-semibold uppercase tracking-[0.22em] text-slate-500">{label}</p>
-            <p className="mt-3 text-3xl font-bold text-slate-900">{value}</p>
+            {loading ? (
+              <div className="mt-3 h-9 w-16 animate-pulse rounded-lg bg-slate-200" aria-label="Loading" />
+            ) : (
+              <p className="mt-3 text-3xl font-bold text-slate-900">{value}</p>
+            )}
           </article>
         ))}
       </section>

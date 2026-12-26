@@ -773,38 +773,72 @@ def get_subscription_summary(school_id: str) -> dict[str, Any]:
     }
 
 
-def _usage_item_for_school(school: dict[str, Any]) -> dict[str, Any]:
-    school_id = str(school.get("id") or "")
-    school_name = str(school.get("name") or "")
-    students = _safe_count("students", school_id=school_id, active_only=True)
-    staff_rows = _safe_list("staff_members", school_id=school_id)
-    teachers = sum(1 for row in staff_rows if _normalize(row.get("staff_type")).lower() == "teaching" and row.get("is_active", True))
-    staff = sum(1 for row in staff_rows if _normalize(row.get("staff_type")).lower() != "teaching" and row.get("is_active", True))
-    parents = _execute_count(_public_table("school_memberships").select("id", count="exact", head=True).eq("school_id", school_id).eq("status", "active"))
-    rooms = _safe_count("rooms", school_id=school_id, active_only=True)
-    attendance_records = _safe_count("student_attendance", school_id=school_id, schema="attendance") + _safe_count("staff_attendance", school_id=school_id, schema="attendance")
+# Usage per school is read by the Usage, Health and Analytics pages; keep it for a short while.
+_USAGE_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+_USAGE_TTL_SECONDS = 30.0
+
+
+def _latest_usage_snapshot(school_id: str) -> dict[str, Any]:
     try:
         latest_usage_rows = (
             _public_table("usage_snapshots").select("*").eq("school_id", school_id).order("snapshot_date", desc=True).limit(1).execute().data or []
         )
-        latest_usage = dict(latest_usage_rows[0]) if latest_usage_rows else {}
+        return dict(latest_usage_rows[0]) if latest_usage_rows else {}
     except Exception as exc:
         if "PGRST205" in str(exc) or "schema cache" in str(exc) or "Could not find the table 'public.usage_snapshots'" in str(exc):
-            latest_usage = {}
-        else:
-            raise
-    ai_requests = _execute_count(
-        _public_table("audit_logs")
-        .select("id", count="exact", head=True)
-        .eq("school_id", school_id)
-        .like("action", "ai_%")
-    )
-    online_tests = _safe_count("tests", school_id=school_id, schema="online_tests")
-    monthly_active_users = _execute_count(
-        _public_table("audit_logs")
-        .select("profile_id", count="exact", head=True)
-        .eq("school_id", school_id)
-    )
+            return {}
+        raise
+
+
+def _usage_item_for_school(school: dict[str, Any]) -> dict[str, Any]:
+    school_id = str(school.get("id") or "")
+    cached = _USAGE_CACHE.get(school_id)
+    if cached and time.monotonic() - cached[0] < _USAGE_TTL_SECONDS:
+        return {**cached[1], "school_name": str(school.get("name") or "")}
+    item = _usage_item_for_school_uncached(school)
+    _USAGE_CACHE[school_id] = (time.monotonic(), item)
+    return item
+
+
+def _usage_item_for_school_uncached(school: dict[str, Any]) -> dict[str, Any]:
+    school_id = str(school.get("id") or "")
+    school_name = str(school.get("name") or "")
+    # The same reads as before, run side by side instead of one after another.
+    tasks = {
+        "students": lambda: _safe_count("students", school_id=school_id, active_only=True),
+        "staff_rows": lambda: _safe_list("staff_members", school_id=school_id),
+        "parents": lambda: _execute_count(_public_table("school_memberships").select("id", count="exact", head=True).eq("school_id", school_id).eq("status", "active")),
+        "rooms": lambda: _safe_count("rooms", school_id=school_id, active_only=True),
+        "student_attendance": lambda: _safe_count("student_attendance", school_id=school_id, schema="attendance"),
+        "staff_attendance": lambda: _safe_count("staff_attendance", school_id=school_id, schema="attendance"),
+        "latest_usage": lambda: _latest_usage_snapshot(school_id),
+        "ai_requests": lambda: _execute_count(
+            _public_table("audit_logs")
+            .select("id", count="exact", head=True)
+            .eq("school_id", school_id)
+            .like("action", "ai_%")
+        ),
+        "online_tests": lambda: _safe_count("tests", school_id=school_id, schema="online_tests"),
+        "monthly_active_users": lambda: _execute_count(
+            _public_table("audit_logs")
+            .select("profile_id", count="exact", head=True)
+            .eq("school_id", school_id)
+        ),
+    }
+    with ThreadPoolExecutor(max_workers=len(tasks)) as pool:
+        futures = {key: pool.submit(fn) for key, fn in tasks.items()}
+        results = {key: future.result() for key, future in futures.items()}
+    students = results["students"]
+    staff_rows = results["staff_rows"]
+    teachers = sum(1 for row in staff_rows if _normalize(row.get("staff_type")).lower() == "teaching" and row.get("is_active", True))
+    staff = sum(1 for row in staff_rows if _normalize(row.get("staff_type")).lower() != "teaching" and row.get("is_active", True))
+    parents = results["parents"]
+    rooms = results["rooms"]
+    attendance_records = results["student_attendance"] + results["staff_attendance"]
+    latest_usage = results["latest_usage"]
+    ai_requests = results["ai_requests"]
+    online_tests = results["online_tests"]
+    monthly_active_users = results["monthly_active_users"]
     return {
         "school_id": school_id,
         "school_name": school_name,
@@ -826,7 +860,8 @@ def _usage_item_for_school(school: dict[str, Any]) -> dict[str, Any]:
 
 def get_usage_dashboard(*, school_id: str | None = None) -> dict[str, Any]:
     schools = [_load_school_row(school_id)] if school_id else [dict(row) for row in list(_public_table("schools").select("*").order("name").execute().data or [])]
-    items = [_usage_item_for_school(school) for school in schools]
+    with ThreadPoolExecutor(max_workers=max(1, min(4, len(schools)))) as pool:
+        items = list(pool.map(_usage_item_for_school, schools))
     return {
         "items": items,
         "total_students": sum(item["students"] for item in items),
@@ -839,16 +874,19 @@ def get_usage_dashboard(*, school_id: str | None = None) -> dict[str, Any]:
 
 def get_health_dashboard(*, school_id: str | None = None) -> dict[str, Any]:
     schools = [_load_school_row(school_id)] if school_id else [dict(row) for row in list(_public_table("schools").select("*").order("name").execute().data or [])]
-    items: list[dict[str, Any]] = []
-    for school in schools:
+
+    def health_item(school: dict[str, Any]) -> dict[str, Any]:
         school_id = str(school.get("id") or "")
         school_name = str(school.get("name") or "")
         metadata = school.get("metadata") if isinstance(school.get("metadata"), dict) else {}
-        latest_audit = _safe_latest("audit_logs", school_id=school_id)
-        latest_session = _safe_latest("auth_sessions", school_id=school_id)
-        latest_subscription = _safe_latest("subscriptions", school_id=school_id, schema="finance")
-        latest_usage = _usage_item_for_school(school)
-        items.append(
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            audit_f = pool.submit(_safe_latest, "audit_logs", school_id=school_id)
+            session_f = pool.submit(_safe_latest, "auth_sessions", school_id=school_id)
+            subscription_f = pool.submit(_safe_latest, "subscriptions", school_id=school_id, schema="finance")
+            usage_f = pool.submit(_usage_item_for_school, school)
+            latest_audit, latest_session = audit_f.result(), session_f.result()
+            latest_subscription, latest_usage = subscription_f.result(), usage_f.result()
+        return (
             {
                 "school_id": school_id,
                 "school_name": school_name,
@@ -862,6 +900,9 @@ def get_health_dashboard(*, school_id: str | None = None) -> dict[str, Any]:
                 "last_billing_event": (latest_subscription or {}).get("updated_at") or (latest_subscription or {}).get("created_at"),
             }
         )
+
+    with ThreadPoolExecutor(max_workers=max(1, min(4, len(schools)))) as pool:
+        items = list(pool.map(health_item, schools))
     return {"items": items, "generated_at": _iso_now()}
 
 
@@ -908,14 +949,19 @@ def global_search(query: str, *, limit: int = 25) -> dict[str, Any]:
 
 
 def get_platform_analytics_overview() -> dict[str, Any]:
-    schools = list_schools()["items"]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        schools_f = pool.submit(list_schools)
+        subscriptions_f = pool.submit(_safe_list, "subscriptions", schema="finance")
+        usage_f = pool.submit(get_usage_dashboard)
+        ledger_f = pool.submit(_safe_list, "ai_credit_ledger")
+        schools = schools_f.result()["items"]
+        subscriptions = subscriptions_f.result()
+        usage = usage_f.result()
+        ai_ledger = ledger_f.result()
     active_schools = [item for item in schools if item["status"] == "active"]
-    subscriptions = _safe_list("subscriptions", schema="finance")
     latest_month = _utc_now().month
     revenue = sum(_safe_float(row.get("amount") or row.get("sale_price") or 0) for row in subscriptions if _normalize(row.get("subscription_status")) in {"active", "trial", "paused"})
     monthly_growth = sum(1 for item in schools if item.get("created_at") and str(item["created_at"])[5:7].isdigit() and int(str(item["created_at"])[5:7]) == latest_month)
-    usage = get_usage_dashboard()
-    ai_ledger = _safe_list("ai_credit_ledger")
     credit_sales = sum(_safe_float(item.get("amount")) for item in ai_ledger if _normalize(item.get("transaction_type")) == "purchase")
     trial_schools = sum(1 for row in subscriptions if _normalize(row.get("subscription_status")) == "trial")
     return {
