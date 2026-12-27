@@ -18,6 +18,21 @@ def _normalize(value: Any) -> str:
     return str(value or "").strip()
 
 
+def _room_name(value: Any) -> str:
+    """Room names keep one space between words: "BLOCK  A -   201" is saved as "BLOCK A - 201"."""
+    return " ".join(str(value or "").split())
+
+
+def _ensure_unique_room_name(school_id: str, name: str, exclude_id: str | None = None) -> None:
+    # Deleted rooms stay in the table as inactive; only active rooms block a name.
+    rows = get_supabase_admin_client().table("rooms").select("id, name").eq("school_id", school_id).eq("is_active", True).execute().data or []
+    for row in rows:
+        if exclude_id and str(row.get("id")) == str(exclude_id):
+            continue
+        if _room_name(row.get("name")).lower() == name.lower():
+            raise HTTPException(status_code=400, detail=f"Room with name '{name}' already exists")
+
+
 def _parse_room_name(name: str) -> tuple[str, int]:
     m = re.match(r"BLOCK[\s-]*([A-Za-z])[\s-]*(\d+)", name.strip(), re.IGNORECASE)
     if m:
@@ -172,7 +187,7 @@ def _compute_desk_layout(num_benches: int) -> list[dict[str, Any]]:
 
 
 def create_room(school_id: str, payload: dict[str, Any]) -> dict[str, Any]:
-    name = _normalize(payload.get("name"))
+    name = _room_name(payload.get("name"))
     if not name:
         raise HTTPException(status_code=400, detail="Room name is required")
 
@@ -180,10 +195,7 @@ def create_room(school_id: str, payload: dict[str, Any]) -> dict[str, Any]:
     if num_benches <= 0:
         raise HTTPException(status_code=400, detail="Number of benches must be positive")
 
-    existing = get_supabase_admin_client().table("rooms").select("id").eq("school_id", school_id).ilike("name", name).limit(10).execute()
-    for row in list(existing.data or []):
-        if _normalize(row.get("name")).lower() == name.lower():
-            raise HTTPException(status_code=400, detail=f"Room with name '{name}' already exists")
+    _ensure_unique_room_name(school_id, name)
 
     layout = _compute_desk_layout(num_benches)
     capacity = num_benches * 2
@@ -222,8 +234,9 @@ def update_room(school_id: str, room_id: str, payload: dict[str, Any]) -> dict[s
     get_room(school_id, room_id)
 
     update_payload: dict[str, Any] = {}
-    if "name" in payload and _normalize(payload.get("name")):
-        update_payload["name"] = _normalize(payload["name"])
+    if "name" in payload and _room_name(payload.get("name")):
+        update_payload["name"] = _room_name(payload["name"])
+        _ensure_unique_room_name(school_id, update_payload["name"], exclude_id=room_id)
     for float_field in ("length_feet", "width_feet", "desk_length_feet", "desk_width_feet", "teaching_zone_clearance_feet", "aisle_width_feet"):
         if float_field in payload:
             update_payload[float_field] = float(payload[float_field] or 0)

@@ -1077,14 +1077,21 @@ export default function InventoryManagement() {
     if (!canManageInventory) return;
     try {
       if (editingSubjectId) {
-        await apiService.updateInventorySubject(editingSubjectId, subjectForm);
+        const response = await apiService.updateInventorySubject(editingSubjectId, subjectForm);
+        const saved = response?.data as InventorySubject | undefined;
+        // Show the new name at once; the full inventory refresh below is slow.
+        setInventorySubjects((current) => current.map((item) => (
+          String(item.id) === String(editingSubjectId) ? { ...item, ...(saved || {}), name: saved?.name ?? subjectForm.name } : item
+        )));
         setAlert({ type: 'success', message: 'Category updated successfully' });
       } else {
-        await apiService.createInventorySubject(subjectForm);
+        const response = await apiService.createInventorySubject(subjectForm);
+        const saved = response?.data as InventorySubject | undefined;
+        if (saved?.id) setInventorySubjects((current) => [...current.filter((item) => String(item.id) !== String(saved.id)), saved]);
         setAlert({ type: 'success', message: 'Category added successfully' });
       }
       resetSubjectForm();
-      await refreshMaterials();
+      void refreshMaterials().catch(() => undefined);
     } catch (error: any) {
       setAlert({ type: 'error', message: getApiErrorMessage(error, 'Failed to save category') });
     }

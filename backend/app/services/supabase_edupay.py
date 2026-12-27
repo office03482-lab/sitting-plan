@@ -22,6 +22,14 @@ EDUPAY_DASHBOARD_IN_FLIGHT: dict[str, dict[str, Any]] = {}
 EDUPAY_DASHBOARD_IN_FLIGHT_LOCK = Lock()
 
 
+
+def _inserted_row(response: Any) -> dict[str, Any] | None:
+    """insert() returns the new rows itself; supabase-py has no .select().single() after insert."""
+    data = getattr(response, "data", None)
+    if isinstance(data, list):
+        return dict(data[0]) if data else None
+    return dict(data) if data else None
+
 def _iso(value: Any) -> Any:
     if isinstance(value, datetime):
         return value.isoformat()
@@ -629,11 +637,10 @@ def create_payment(school_id: str, payment_data: dict[str, Any], actor: dict[str
         .schema("finance")
         .table("payments")
         .insert(payload)
-        .select("*")
-        .single()
         .execute()
     )
-    if not created.data:
+    created_row = _inserted_row(created)
+    if not created_row:
         raise HTTPException(status_code=500, detail="Payment save returned no row")
 
     updated_amount_paid = round(_to_float(assignment.get("amount_paid")) + float(amount), 2)
@@ -656,7 +663,7 @@ def create_payment(school_id: str, payment_data: dict[str, Any], actor: dict[str
     )
 
     students = _fetch_students(school_id)
-    return serialize_payment_row(dict(created.data), student_names=_student_name_lookup(students))
+    return serialize_payment_row(created_row, student_names=_student_name_lookup(students))
 
 
 def _installment_count(plan: str) -> int:
@@ -774,14 +781,11 @@ def create_student(school_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         get_supabase_admin_client()
         .table("students")
         .insert(student_payload)
-        .select("*")
-        .single()
         .execute()
     )
-    if not created.data:
+    student = _inserted_row(created)
+    if not student:
         raise HTTPException(status_code=500, detail="Student save returned no row")
-
-    student = dict(created.data)
     student_id = str(student["id"])
 
     fee_structures = _fetch_fee_structures(school_id)
@@ -825,14 +829,11 @@ def create_fee_structure(school_id: str, payload: dict[str, Any]) -> dict[str, A
         .schema("finance")
         .table("fee_structures")
         .insert(insert_payload)
-        .select("*")
-        .single()
         .execute()
     )
-    if not created.data:
+    fee_structure = _inserted_row(created)
+    if not fee_structure:
         raise HTTPException(status_code=500, detail="Fee structure save returned no row")
-
-    fee_structure = dict(created.data)
     fee_structure_id = str(fee_structure["id"])
     class_name_filter = fee_structure.get("class_name")
 

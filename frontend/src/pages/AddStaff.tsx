@@ -208,12 +208,28 @@ export default function AddStaff() {
   const navigate = useNavigate();
   const location = useLocation();
   const effectiveSchoolId = useEffectiveSchoolId();
+  // Teaching subjects come from the school's subject list, so a typo cannot create a new "subject".
+  const [subjectOptions, setSubjectOptions] = useState<string[]>([]);
+  useEffect(() => {
+    if (!effectiveSchoolId) return;
+    let alive = true;
+    apiService.listTimetableSubjects(effectiveSchoolId)
+      .then((response) => { if (alive) setSubjectOptions(Array.isArray(response.data) ? response.data : []); })
+      .catch(() => { if (alive) setSubjectOptions([]); });
+    return () => { alive = false; };
+  }, [effectiveSchoolId]);
   const navigationState = location.state as { editingRecord?: StaffDirectoryRecord; staffType?: StaffType; returnStaffType?: StaffType } | null;
   const [formData, setFormData] = useState<StaffFormState>(initialForm);
   const [editingRecord, setEditingRecord] = useState<StaffDirectoryRecord | null>(null);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState('');
   const [messageType, setMessageType] = useState<'success' | 'error'>('success');
+  // A success note floats at the top of the screen for a few seconds, wherever the page is scrolled.
+  useEffect(() => {
+    if (messageType !== 'success' || !message) return undefined;
+    const timer = window.setTimeout(() => setMessage(''), 6000);
+    return () => window.clearTimeout(timer);
+  }, [message, messageType]);
   const [photoFile, setPhotoFile] = useState<File | null>(null);
   const [photoPreviewUrl, setPhotoPreviewUrl] = useState('');
   const [photoDataUrl, setPhotoDataUrl] = useState('');
@@ -658,19 +674,18 @@ export default function AddStaff() {
         }
       }
 
-      setMessageType('success');
-      setMessage(
-        editingRecord
-          ? 'Staff full details updated successfully.'
-          : formData.staffType === 'teaching'
-            ? 'Teaching staff added successfully. Ab yeh Invigilator Management mein available staff ke andar dikhega.'
-            : 'Non-teaching staff added successfully. Ab yeh Invigilator Management mein available staff ke andar dikhega.'
-      );
+      const savedName = [formData.firstName, formData.lastName].filter((part) => String(part || '').trim()).join(' ').trim();
+      const successText = editingRecord
+        ? `${savedName || 'Staff'} updated successfully.`
+        : `${savedName || 'Staff'} added as ${formData.staffType === 'teaching' ? 'teaching' : 'non-teaching'} staff.`;
       if (editingRecord) {
         navigate('/staff/directory', { state: { staffType: formData.staffType } });
       } else {
+        // resetForm clears the message, so the success note is set after it.
         resetForm(formData.staffType);
       }
+      setMessageType('success');
+      setMessage(successText);
     } catch (error: any) {
       const detail = error?.response?.data?.detail;
       setMessageType('error');
@@ -739,6 +754,12 @@ export default function AddStaff() {
             </div>
           </div>
         </div>
+
+        {message && messageType === 'success' ? (
+          <div className="fixed left-1/2 top-5 z-50 -translate-x-1/2 rounded-xl bg-emerald-600 px-5 py-3 text-sm font-semibold text-white shadow-lg" role="status">
+            ✓ {message}
+          </div>
+        ) : null}
 
         <form onSubmit={handleSubmit} className="space-y-5">
           <Section title="Personal Details">
@@ -872,15 +893,34 @@ export default function AddStaff() {
                 </select>
               </Field>
               <Field label={formData.staffType === 'teaching' ? 'Subject *' : 'Department'}>
-                <input
-                  value={formData.staffType === 'teaching' ? formData.subject : formData.department}
-                  onChange={(e) =>
-                    formData.staffType === 'teaching'
-                      ? updateField('subject', e.target.value)
-                      : updateField('department', e.target.value)
-                  }
-                  className={inputClass}
-                />
+                {formData.staffType === 'teaching' && subjectOptions.length > 0 ? (
+                  <>
+                    <select
+                      value={formData.subject}
+                      onChange={(e) => updateField('subject', e.target.value)}
+                      className={inputClass}
+                    >
+                      <option value="">Select subject</option>
+                      {formData.subject && !subjectOptions.some((item) => item.toLowerCase() === formData.subject.trim().toLowerCase()) ? (
+                        <option value={formData.subject}>{formData.subject} (not in subject list)</option>
+                      ) : null}
+                      {subjectOptions.map((item) => (
+                        <option key={item} value={item}>{item}</option>
+                      ))}
+                    </select>
+                    <p className="mt-1 text-xs text-slate-500">New subjects are added in Inventory → Material Master → Categories.</p>
+                  </>
+                ) : (
+                  <input
+                    value={formData.staffType === 'teaching' ? formData.subject : formData.department}
+                    onChange={(e) =>
+                      formData.staffType === 'teaching'
+                        ? updateField('subject', e.target.value)
+                        : updateField('department', e.target.value)
+                    }
+                    className={inputClass}
+                  />
+                )}
               </Field>
               <Field label="Designation">
                 <input

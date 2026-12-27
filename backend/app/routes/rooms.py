@@ -26,7 +26,7 @@ router = APIRouter()
 
 
 @router.post("", response_model=RoomResponse)
-async def create_room(
+def create_room(
     room_data: RoomCreate,
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
@@ -38,7 +38,7 @@ async def create_room(
 
 
 @router.get("", response_model=list[RoomResponse])
-async def list_rooms(
+def list_rooms(
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
     skip: int = 0,
@@ -51,7 +51,7 @@ async def list_rooms(
 
 
 @router.get("/summary")
-async def get_rooms_summary(
+def get_rooms_summary(
     tenant: TenantContext = Depends(get_tenant_context),
 ):
     school_id = tenant.school_id
@@ -59,7 +59,7 @@ async def get_rooms_summary(
 
 
 @router.get("/{room_id}", response_model=RoomResponse)
-async def get_room(
+def get_room(
     room_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
 ):
@@ -69,7 +69,7 @@ async def get_room(
 
 
 @router.put("/{room_id}", response_model=RoomResponse)
-async def update_room(
+def update_room(
     room_id: str,
     update_data: RoomUpdate,
     tenant: TenantContext = Depends(get_tenant_context),
@@ -80,7 +80,7 @@ async def update_room(
 
 
 @router.delete("/{room_id}")
-async def delete_room(
+def delete_room(
     room_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
 ):
@@ -89,7 +89,7 @@ async def delete_room(
 
 
 @router.delete("")
-async def delete_all_rooms(
+def delete_all_rooms(
     tenant: TenantContext = Depends(get_tenant_context),
     is_admin: bool = False,
 ):

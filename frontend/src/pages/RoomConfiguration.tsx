@@ -160,7 +160,9 @@ export default function RoomConfiguration() {
   };
 
   const handleDeleteAllRooms = async () => {
-    if (confirm('Are you sure you want to delete all records? This action cannot be undone.')) {
+    // Typed confirmation: one stray click must never wipe every room.
+    const typed = window.prompt(`This deletes all ${rooms.length} rooms and cannot be undone.\nType DELETE ALL to confirm.`);
+    if ((typed || '').trim().toUpperCase() === 'DELETE ALL') {
       try {
         await apiService.deleteAllRooms(true);
         setRooms([]);
@@ -209,23 +211,25 @@ export default function RoomConfiguration() {
       <div className="max-w-7xl mx-auto">
         <div className="flex justify-between items-center mb-8">
           <h1 className="text-3xl font-bold text-gray-800">Room Configuration</h1>
-          <div className="flex space-x-2">
-            <button
-              onClick={handleDeleteAllRooms}
-              className="flex items-center gap-2 bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded-lg transition"
-            >
-              <Trash2 className="w-4 h-4" />
-              Delete All
-            </button>
-            {!showForm && (
+          <div className="flex items-center gap-6">
+            {/* Kept apart from Add Room and hidden while the form is open, so it never takes Add Room's place. */}
+            {!showForm && rooms.length > 0 ? (
               <button
-                onClick={() => setShowForm(true)}
-                className="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg"
+                onClick={handleDeleteAllRooms}
+                className="flex items-center gap-2 rounded-lg border border-red-300 bg-white px-3 py-2 text-sm text-red-600 transition hover:bg-red-50"
               >
-                <Plus className="w-4 h-4" />
-                Add Room
+                <Trash2 className="w-4 h-4" />
+                Delete All
               </button>
-            )}
+            ) : null}
+            <button
+              onClick={() => setShowForm(true)}
+              disabled={showForm}
+              className="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <Plus className="w-4 h-4" />
+              Add Room
+            </button>
           </div>
         </div>
 
