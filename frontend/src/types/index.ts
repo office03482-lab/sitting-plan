@@ -410,6 +410,7 @@ export interface PlatformAuditLogListResponse {
   total_count: number;
   limit: number;
   offset: number;
+  modules?: string[];
 }
 
 export interface PlatformSchoolSummary {

@@ -1864,6 +1864,7 @@ class PlatformAuditLogListResponse(BaseModel):
     total_count: int = 0
     limit: int = 0
     offset: int = 0
+    modules: List[str] = Field(default_factory=list)
 
 
 class PlatformDashboardSummaryResponse(BaseModel):

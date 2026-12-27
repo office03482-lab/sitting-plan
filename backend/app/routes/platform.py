@@ -289,44 +289,102 @@ def _build_audit_search_haystack(row: dict[str, Any]) -> str:
     return " ".join(str(value or "") for value in values).casefold()
 
 
+# Entries written automatically by the system (analytics recalculations, page
+# views, and modules that no longer exist). They are kept in the table but are
+# hidden on the Audit Logs page unless "Show automatic entries" is ticked.
+AUDIT_SYSTEM_MODULES: tuple[str, ...] = (
+    "analytics",
+    "predictions",
+    "ai_agents",
+    "ai_tutor",
+    "bi",
+    "study_planner",
+    "doubt_solver",
+    "parent_intelligence",
+)
+AUDIT_SYSTEM_ACTION_PATTERNS: tuple[str, ...] = ("%.generated", "%.viewed")
+AUDIT_SEARCH_SCAN_LIMIT = 5000
+
+
+def _audit_query(supabase, select: str, *, count: str | None = None, head: bool = False, action=None, module_key=None, school_id=None, include_system=False):
+    query = supabase.table("audit_logs").select(select, count=count, head=head) if count else supabase.table("audit_logs").select(select)
+    if action:
+        query = query.eq("action", action)
+    if module_key:
+        query = query.eq("module_key", module_key)
+    if school_id:
+        query = query.eq("school_id", school_id)
+    if not include_system:
+        query = query.or_(f"module_key.is.null,module_key.not.in.({','.join(AUDIT_SYSTEM_MODULES)})")
+        for pattern in AUDIT_SYSTEM_ACTION_PATTERNS:
+            query = query.not_.like("action", pattern)
+    return query
+
+
+def _audit_module_options(supabase, include_system: bool) -> list[str]:
+    rows = (
+        _audit_query(supabase, "module_key", include_system=include_system)
+        .order("created_at", desc=True)
+        .range(0, 999)
+        .execute()
+        .data
+        or []
+    )
+    return sorted({str(row.get("module_key") or "").strip() for row in rows if row.get("module_key")})
+
+
 @router.get("/audit-logs", response_model=PlatformAuditLogListResponse)
 def list_platform_audit_logs(
     q: Optional[str] = Query(default=None),
     action: Optional[str] = Query(default=None),
     module_key: Optional[str] = Query(default=None),
+    school_id: Optional[str] = Query(default=None),
+    include_system: bool = Query(default=False),
     limit: int = Query(default=100, ge=1, le=250),
     offset: int = Query(default=0, ge=0),
     _: User = Depends(require_platform_admin),
 ):
     supabase = create_supabase_admin_client()
-    query = supabase.table("audit_logs").select("*").order("created_at", desc=True)
-    if action:
-        query = query.eq("action", action)
-    if module_key:
-        query = query.eq("module_key", module_key)
+    filters = dict(action=action, module_key=module_key, school_id=school_id, include_system=include_system)
 
     normalized_query = _normalize_audit_search_term(q)
     if normalized_query:
         search_tokens = normalized_query.casefold().split()
-        response = query.execute()
+        candidates: list[dict[str, Any]] = []
+        # PostgREST returns at most 1000 rows per request, so read the most
+        # recent entries page by page.
+        for page_start in range(0, AUDIT_SEARCH_SCAN_LIMIT, 1000):
+            page = (
+                _audit_query(supabase, "*", **filters)
+                .order("created_at", desc=True)
+                .range(page_start, page_start + 999)
+                .execute()
+                .data
+                or []
+            )
+            candidates.extend(dict(row) for row in page)
+            if len(page) < 1000:
+                break
+        # Names are searchable too, not only ids.
+        all_profiles = _load_profiles_map({str(row.get("profile_id") or "").strip() for row in candidates if row.get("profile_id")}, supabase)
+        all_schools = _load_schools_map({str(row.get("school_id") or "").strip() for row in candidates if row.get("school_id")}, supabase)
         matching_rows = []
-        for raw_row in list(response.data or []):
-            row = dict(raw_row)
-            haystack = _build_audit_search_haystack(row)
+        for row in candidates:
+            haystack = " ".join(
+                [
+                    _build_audit_search_haystack(row),
+                    (_profile_name(all_profiles.get(str(row.get("profile_id") or "").strip())) or "").casefold(),
+                    str((all_schools.get(str(row.get("school_id") or "").strip()) or {}).get("name") or "").casefold(),
+                ]
+            )
             if all(token in haystack for token in search_tokens):
                 matching_rows.append(row)
         total_count = len(matching_rows)
         rows = matching_rows[offset:offset + limit]
     else:
-        upper_bound = offset + limit - 1
-        response = query.range(offset, upper_bound).execute()
+        response = _audit_query(supabase, "*", **filters).order("created_at", desc=True).range(offset, offset + limit - 1).execute()
         rows = [dict(row) for row in list(response.data or [])]
-        count_response = supabase.table("audit_logs").select("id", count="exact", head=True)
-        if action:
-            count_response = count_response.eq("action", action)
-        if module_key:
-            count_response = count_response.eq("module_key", module_key)
-        total_count = int(count_response.execute().count or 0)
+        total_count = int(_audit_query(supabase, "id", count="exact", head=True, **filters).execute().count or 0)
 
     profile_ids = {str(row.get("profile_id") or "").strip() for row in rows if row.get("profile_id")}
     school_ids = {str(row.get("school_id") or "").strip() for row in rows if row.get("school_id")}
@@ -336,12 +394,12 @@ def list_platform_audit_logs(
     result: list[PlatformAuditLogResponse] = []
     for row in rows:
         profile_id = str(row.get("profile_id") or "").strip() or None
-        school_id = str(row.get("school_id") or "").strip() or None
+        row_school_id = str(row.get("school_id") or "").strip() or None
         result.append(
             PlatformAuditLogResponse(
                 id=str(row.get("id") or ""),
-                school_id=school_id,
-                school_name=(schools_map.get(school_id or "") or {}).get("name"),
+                school_id=row_school_id,
+                school_name=(schools_map.get(row_school_id or "") or {}).get("name"),
                 profile_id=profile_id,
                 profile_name=_profile_name(profiles_map.get(profile_id or "")),
                 action=str(row.get("action") or ""),
@@ -359,6 +417,7 @@ def list_platform_audit_logs(
         total_count=total_count,
         limit=limit,
         offset=offset,
+        modules=_audit_module_options(supabase, include_system),
     )
 
 

@@ -2189,6 +2189,8 @@ class ApiService {
     q?: string;
     action?: string;
     module_key?: string;
+    school_id?: string;
+    include_system?: boolean;
     limit?: number;
     offset?: number;
   } = {}) {

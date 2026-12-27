@@ -100,6 +100,10 @@ def _log_audit_entry(
     action: str,
     payload: dict[str, Any] | None = None,
 ) -> None:
+    # Building a report or dashboard only reads data; it is not an action
+    # anyone took, so it is not written to the audit log.
+    if action.endswith(".generated"):
+        return
     row: dict[str, Any] = {
         "school_id": _normalize_optional_uuid(school_id),
         "profile_id": _normalize_optional_uuid(profile_id),
