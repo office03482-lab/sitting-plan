@@ -11,7 +11,7 @@ from typing import Any, Iterable
 
 from fastapi import HTTPException, status
 
-from app.services.supabase_admin import get_supabase_admin_client
+from app.services.supabase_admin import get_supabase_admin_client, ilike_contains
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +38,41 @@ _TIMETABLE_LIST_CACHE: dict[tuple[str, str, str, str, str], tuple[float, list[di
 
 def _clear_timetable_caches() -> None:
     _TIMETABLE_LIST_CACHE.clear()
+
+
+PAGE_SIZE = 1000
+
+
+def _fetch_all_pages(build_query: Any) -> list[dict[str, Any]]:
+    """Every matching row: Supabase returns at most 1000 rows per request, so read page by page.
+
+    ``build_query`` returns a fresh, filtered query each time; pages are ordered by id so they never overlap.
+    """
+    rows: list[dict[str, Any]] = []
+    start = 0
+    while True:
+        page = list(build_query().order("id").range(start, start + PAGE_SIZE - 1).execute().data or [])
+        rows.extend(page)
+        if len(page) < PAGE_SIZE:
+            return rows
+        start += PAGE_SIZE
+
+
+def normalize_time_value(value: Any) -> str:
+    """'9:00', '09:00' and '09:00:00' all become '09:00', so times compare correctly as text."""
+    text = str(value or "").strip()
+    match = re.match(r"^(\d{1,2}):(\d{2})", text)
+    if not match:
+        return text
+    return f"{int(match.group(1)):02d}:{match.group(2)}"
+
+
+def _ensure_time_order(start_time: Any, end_time: Any) -> tuple[str, str]:
+    start = normalize_time_value(start_time)
+    end = normalize_time_value(end_time)
+    if start and end and end <= start:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="End time must be after start time")
+    return start, end
 
 
 def normalize_session_type_for_db(session_type: str | None) -> str:
@@ -218,6 +253,27 @@ def _resolve_subject_id_for_timetable(school_id: str, class_name: Any, subject_n
     return str(candidates[0].get("id")) if candidates[0].get("id") else None
 
 
+def _subject_not_found_message(subject_name: Any) -> str:
+    name = _normalize_batch_label(subject_name)
+    return (
+        f"Subject '{name}' is not in this school's subject list. "
+        "Pick a listed subject, or add the subject first."
+    )
+
+
+def list_active_subject_names(school_id: str) -> list[str]:
+    """Active subject names of the school, for the subject suggestions in the timetable form."""
+    rows = _fetch_all_pages(lambda: (
+        get_supabase_admin_client()
+        .table("subjects")
+        .select("id, name")
+        .eq("school_id", school_id)
+        .eq("is_active", True)
+    ))
+    names = {str(row.get("name") or "").strip() for row in rows}
+    return sorted((name for name in names if name), key=str.casefold)
+
+
 def _fetch_staff_lookup(school_id: str, staff_ids: Iterable[str]) -> dict[str, dict[str, Any]]:
     ids = _sanitize_lookup_ids(staff_ids)
     if not ids:
@@ -295,24 +351,34 @@ def _ensure_system_staff_member(school_id: str, session_type: str) -> dict[str, 
             "is_active": False,
             "metadata": {"system_generated": True, "ui_session_type": session_type},
         })
-        .select("id, full_name")
-        .single()
         .execute()
     )
-    if not created.data:
+    # insert() returns the new row itself; the query builder has no .select().single() after it.
+    created_rows = created.data if isinstance(created.data, list) else ([created.data] if created.data else [])
+    if not created_rows:
         raise HTTPException(status_code=500, detail="Failed to provision system staff member")
-    return dict(created.data)
+    row = dict(created_rows[0])
+    return {"id": row.get("id"), "full_name": row.get("full_name") or full_name}
+
+
+def _runs_within_range(row: dict[str, Any], range_start: str | None, range_end: str | None) -> bool:
+    raw_metadata = row.get("metadata") or {}
+    ui_type = (raw_metadata.get("ui_session_type") or "").strip().lower() if isinstance(raw_metadata, dict) else ""
+    if ui_type in ("break_time", "self_study") and not row.get("end_date"):
+        return True  # weekly breaks show every week, as in _is_outside_date_range
+    return _date_ranges_overlap(row.get("start_date"), row.get("end_date"), range_start, range_end)
 
 
 def _is_outside_date_range(row: dict[str, Any], reference_date: str) -> bool:
-    # Break time aur self study hamesha dikhe (regardless of date)
+    start_date = row.get("start_date")
+    end_date = row.get("end_date")
+    # Break time and self study show every week unless they were set for a closed
+    # date range (for example "only this date"), which they then keep to.
     raw_metadata = row.get("metadata") or {}
-    if isinstance(raw_metadata, dict):
+    if isinstance(raw_metadata, dict) and not end_date:
         ui_type = (raw_metadata.get("ui_session_type") or "").strip().lower()
         if ui_type in ("break_time", "self_study"):
             return False
-    start_date = row.get("start_date")
-    end_date = row.get("end_date")
     if not start_date and not end_date:
         return False
     ref = str(reference_date)[:10]
@@ -374,6 +440,8 @@ def list_timetable_entries(
     class_name: str | None = None,
     room_id: str | None = None,
     reference_date: str | None = None,
+    range_start: str | None = None,
+    range_end: str | None = None,
 ) -> list[dict[str, Any]]:
     cache_key = (
         school_id,
@@ -382,29 +450,37 @@ def list_timetable_entries(
         (class_name or "").strip().casefold(),
         room_id or "",
         reference_date or "",
+        range_start or "",
+        range_end or "",
     )
     cached = _TIMETABLE_LIST_CACHE.get(cache_key)
     now = time.monotonic()
     if cached and now - cached[0] <= LOOKUP_CACHE_TTL_SECONDS:
         return [dict(item) for item in cached[1]]
-    query = (
-        get_timetable_table_query()
-        .select("*")
-        .eq("school_id", school_id)
-        .eq("is_active", True)
-    )
-    if day_of_week:
-        query = query.eq("day_of_week", day_of_week)
-    if teacher_id:
-        query = query.eq("staff_member_id", teacher_id)
-    if class_name:
-        query = query.ilike("class_name", f"%{class_name.strip()}%")
-    if room_id:
-        query = query.eq("room_id", room_id)
-    response = query.order("day_of_week").order("start_time").execute()
-    rows = list(response.data or [])
+    def build_query() -> Any:
+        query = (
+            get_timetable_table_query()
+            .select("*")
+            .eq("school_id", school_id)
+            .eq("is_active", True)
+        )
+        if day_of_week:
+            query = query.eq("day_of_week", day_of_week)
+        if teacher_id:
+            query = query.eq("staff_member_id", teacher_id)
+        if class_name:
+            query = query.ilike("class_name", ilike_contains(class_name))
+        if room_id:
+            query = query.eq("room_id", room_id)
+        return query
+
+    rows = _fetch_all_pages(build_query)
+    rows.sort(key=lambda row: (str(row.get("day_of_week") or ""), normalize_time_value(row.get("start_time"))))
     if reference_date:
         rows = [r for r in rows if not _is_outside_date_range(r, reference_date)]
+    if range_start or range_end:
+        # Entries that run on at least one day of the range (a week grid asks for its week).
+        rows = [r for r in rows if _runs_within_range(r, range_start, range_end)]
 
     staff_ids = list({str(row.get("staff_member_id")) for row in rows if row.get("staff_member_id")})
     room_ids = list({str(row.get("room_id")) for row in rows if row.get("room_id")})
@@ -529,7 +605,51 @@ def _ensure_active_staff_member(school_id: str, staff_member_id: str | None) -> 
 
 
 def _time_ranges_overlap(start_time: str, end_time: str, existing_start: str, existing_end: str) -> bool:
+    start_time, end_time = normalize_time_value(start_time), normalize_time_value(end_time)
+    existing_start, existing_end = normalize_time_value(existing_start), normalize_time_value(existing_end)
     return start_time < existing_end and end_time > existing_start
+
+
+def _date_ranges_overlap(
+    start_date: Any,
+    end_date: Any,
+    existing_start_date: Any,
+    existing_end_date: Any,
+) -> bool:
+    """Two entries can only clash if they run on a common date.
+
+    A missing start date means "since always" and a missing end date means
+    "open-ended", so an entry without dates overlaps every other entry.
+    """
+    start = str(start_date or "")[:10]
+    end = str(end_date or "")[:10]
+    other_start = str(existing_start_date or "")[:10]
+    other_end = str(existing_end_date or "")[:10]
+    if end and other_start and end < other_start:
+        return False
+    if other_end and start and other_end < start:
+        return False
+    return True
+
+
+def _clashing_rows(
+    rows: list[dict[str, Any]],
+    start_time: str,
+    end_time: str,
+    start_date: Any,
+    end_date: Any,
+) -> list[dict[str, Any]]:
+    return [
+        row
+        for row in rows
+        if _time_ranges_overlap(
+            start_time,
+            end_time,
+            str(row.get("start_time") or "")[:5],
+            str(row.get("end_time") or "")[:5],
+        )
+        and _date_ranges_overlap(start_date, end_date, row.get("start_date"), row.get("end_date"))
+    ]
 
 
 def check_teacher_conflicts(
@@ -540,24 +660,22 @@ def check_teacher_conflicts(
     end_time: str,
     *,
     exclude_entry_id: str | None = None,
+    start_date: Any = None,
+    end_date: Any = None,
 ) -> list[dict[str, Any]]:
-    query = (
-        get_timetable_table_query()
-        .select("*")
-        .eq("school_id", school_id)
-        .eq("staff_member_id", teacher_id)
-        .eq("day_of_week", day_of_week)
-        .eq("is_active", True)
-    )
-    response = query.execute()
-    rows = [row for row in list(response.data or []) if str(row.get("id")) != str(exclude_entry_id or "")]
-    conflicts = []
-    for row in rows:
-        existing_start = str(row.get("start_time") or "")[:5]
-        existing_end = str(row.get("end_time") or "")[:5]
-        if _time_ranges_overlap(start_time, end_time, existing_start, existing_end):
-            conflicts.append(row)
-    return conflicts
+    rows = [
+        row
+        for row in _fetch_all_pages(lambda: (
+            get_timetable_table_query()
+            .select("*")
+            .eq("school_id", school_id)
+            .eq("staff_member_id", teacher_id)
+            .eq("day_of_week", day_of_week)
+            .eq("is_active", True)
+        ))
+        if str(row.get("id")) != str(exclude_entry_id or "")
+    ]
+    return _clashing_rows(rows, start_time, end_time, start_date, end_date)
 
 
 def check_room_conflicts(
@@ -568,24 +686,22 @@ def check_room_conflicts(
     end_time: str,
     *,
     exclude_entry_id: str | None = None,
+    start_date: Any = None,
+    end_date: Any = None,
 ) -> list[dict[str, Any]]:
-    query = (
-        get_timetable_table_query()
-        .select("*")
-        .eq("school_id", school_id)
-        .eq("room_id", room_id)
-        .eq("day_of_week", day_of_week)
-        .eq("is_active", True)
-    )
-    response = query.execute()
-    rows = [row for row in list(response.data or []) if str(row.get("id")) != str(exclude_entry_id or "")]
-    conflicts = []
-    for row in rows:
-        existing_start = str(row.get("start_time") or "")[:5]
-        existing_end = str(row.get("end_time") or "")[:5]
-        if _time_ranges_overlap(start_time, end_time, existing_start, existing_end):
-            conflicts.append(row)
-    return conflicts
+    rows = [
+        row
+        for row in _fetch_all_pages(lambda: (
+            get_timetable_table_query()
+            .select("*")
+            .eq("school_id", school_id)
+            .eq("room_id", room_id)
+            .eq("day_of_week", day_of_week)
+            .eq("is_active", True)
+        ))
+        if str(row.get("id")) != str(exclude_entry_id or "")
+    ]
+    return _clashing_rows(rows, start_time, end_time, start_date, end_date)
 
 
 def _batch_sets_overlap(left_class_name: Any, right_class_name: Any) -> bool:
@@ -604,28 +720,30 @@ def check_batch_conflicts(
     end_time: str,
     *,
     exclude_entry_id: str | None = None,
+    start_date: Any = None,
+    end_date: Any = None,
 ) -> list[dict[str, Any]]:
-    query = (
-        get_timetable_table_query()
-        .select("*")
-        .eq("school_id", school_id)
-        .eq("day_of_week", day_of_week)
-        .eq("is_active", True)
-    )
-    response = query.execute()
-    rows = [row for row in list(response.data or []) if str(row.get("id")) != str(exclude_entry_id or "")]
-    conflicts = []
-    for row in rows:
-        existing_start = str(row.get("start_time") or "")[:5]
-        existing_end = str(row.get("end_time") or "")[:5]
-        if not _time_ranges_overlap(start_time, end_time, existing_start, existing_end):
-            continue
-        if _batch_sets_overlap(class_name, row.get("class_name")):
-            conflicts.append(row)
-    return conflicts
+    rows = [
+        row
+        for row in _fetch_all_pages(lambda: (
+            get_timetable_table_query()
+            .select("*")
+            .eq("school_id", school_id)
+            .eq("day_of_week", day_of_week)
+            .eq("is_active", True)
+        ))
+        if str(row.get("id")) != str(exclude_entry_id or "")
+    ]
+    return [
+        row
+        for row in _clashing_rows(rows, start_time, end_time, start_date, end_date)
+        if _batch_sets_overlap(class_name, row.get("class_name"))
+    ]
 
 
 def create_timetable_entry(school_id: str, entry_data: dict[str, Any]) -> dict[str, Any]:
+    entry_data = dict(entry_data)
+    entry_data["start_time"], entry_data["end_time"] = _ensure_time_order(entry_data.get("start_time"), entry_data.get("end_time"))
     ui_session_type = str(entry_data.get("session_type") or "regular_class").strip().lower()
     room_id = _check_room_exists(school_id, entry_data.get("room_id"))
     teacher_id = entry_data.get("teacher_id")
@@ -649,6 +767,8 @@ def create_timetable_entry(school_id: str, entry_data: dict[str, Any]) -> dict[s
                 str(entry_data["day_of_week"]),
                 str(entry_data["start_time"]),
                 str(entry_data["end_time"]),
+                start_date=entry_data.get("start_date"),
+                end_date=entry_data.get("end_date"),
             )
             if conflicts:
                 raise HTTPException(
@@ -663,6 +783,8 @@ def create_timetable_entry(school_id: str, entry_data: dict[str, Any]) -> dict[s
             str(entry_data["day_of_week"]),
             str(entry_data["start_time"]),
             str(entry_data["end_time"]),
+            start_date=entry_data.get("start_date"),
+            end_date=entry_data.get("end_date"),
         )
         if room_conflicts:
             room_name = (_fetch_room_lookup(school_id, [str(room_id)]).get(str(room_id)) or {}).get("name") or "Selected room"
@@ -678,6 +800,8 @@ def create_timetable_entry(school_id: str, entry_data: dict[str, Any]) -> dict[s
             str(entry_data["day_of_week"]),
             str(entry_data["start_time"]),
             str(entry_data["end_time"]),
+            start_date=entry_data.get("start_date"),
+            end_date=entry_data.get("end_date"),
         )
         if batch_conflicts:
             raise HTTPException(
@@ -689,7 +813,7 @@ def create_timetable_entry(school_id: str, entry_data: dict[str, Any]) -> dict[s
     if not is_no_teacher_session(ui_session_type) and not subject_id:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="Subject not found for the selected school and class.",
+            detail=_subject_not_found_message(entry_data.get("subject")),
         )
 
     metadata = {
@@ -749,8 +873,13 @@ def update_timetable_entry(school_id: str, entry_id: str, entry_data: dict[str, 
     next_teacher_id = entry_data.get("teacher_id", existing.get("teacher_id"))
     next_room_id = entry_data.get("room_id", existing.get("room_id"))
     next_day = entry_data.get("day_of_week", existing.get("day_of_week"))
-    next_start = entry_data.get("start_time", existing.get("start_time"))
-    next_end = entry_data.get("end_time", existing.get("end_time"))
+    next_start, next_end = _ensure_time_order(
+        entry_data.get("start_time") or existing.get("start_time"),
+        entry_data.get("end_time") or existing.get("end_time"),
+    )
+
+    next_start_date = entry_data.get("start_date", existing.get("start_date"))
+    next_end_date = entry_data.get("end_date", existing.get("end_date"))
 
     room_id = _check_room_exists(school_id, next_room_id)
     if is_no_teacher_session(next_session_type):
@@ -768,6 +897,8 @@ def update_timetable_entry(school_id: str, entry_id: str, entry_data: dict[str, 
             str(next_start),
             str(next_end),
             exclude_entry_id=entry_id,
+            start_date=next_start_date,
+            end_date=next_end_date,
         )
         if conflicts:
             teacher_lookup = _fetch_staff_lookup(school_id, [str(next_teacher_id)])
@@ -785,6 +916,8 @@ def update_timetable_entry(school_id: str, entry_id: str, entry_data: dict[str, 
             str(next_start),
             str(next_end),
             exclude_entry_id=entry_id,
+            start_date=next_start_date,
+            end_date=next_end_date,
         )
         if room_conflicts:
             room_name = (_fetch_room_lookup(school_id, [str(room_id)]).get(str(room_id)) or {}).get("name") or "Selected room"
@@ -800,6 +933,8 @@ def update_timetable_entry(school_id: str, entry_id: str, entry_data: dict[str, 
         str(next_start),
         str(next_end),
         exclude_entry_id=entry_id,
+        start_date=next_start_date,
+        end_date=next_end_date,
     )
     if batch_conflicts:
         raise HTTPException(
@@ -815,7 +950,7 @@ def update_timetable_entry(school_id: str, entry_id: str, entry_data: dict[str, 
     if not is_no_teacher_session(next_session_type) and not subject_id:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="Subject not found for the selected school and class.",
+            detail=_subject_not_found_message(entry_data.get("subject", existing.get("subject"))),
         )
 
     metadata = {
@@ -876,14 +1011,12 @@ def delete_timetable_entry(school_id: str, entry_id: str) -> dict[str, Any]:
 
 
 def delete_all_timetable_entries(school_id: str) -> dict[str, Any]:
-    existing = (
+    rows = _fetch_all_pages(lambda: (
         get_timetable_table_query()
         .select("id")
         .eq("school_id", school_id)
         .eq("is_active", True)
-        .execute()
-    )
-    rows = list(existing.data or [])
+    ))
     if rows:
         (
             get_timetable_table_query()

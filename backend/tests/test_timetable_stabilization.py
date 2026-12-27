@@ -96,7 +96,7 @@ def test_teacher_scope_is_enforced_for_list_count_get_and_export(monkeypatch):
         "get_timetable_entry_supabase",
         lambda school_id, entry_id: _row(entry_id, teacher_id="teacher-2", teacher_name="Teacher Two") if entry_id == "entry-2" else _row(entry_id),
     )
-    monkeypatch.setattr(timetable, "create_timetable_pdf", lambda entries, view_by, session_mode_filter="all": BytesIO(b"pdf"))
+    monkeypatch.setattr(timetable, "create_timetable_pdf", lambda entries, view_by, session_mode_filter="all", **_kwargs: BytesIO(b"pdf"))
 
     list_response = client.get("/api/timetable")
     assert list_response.status_code == 200
@@ -140,7 +140,7 @@ def test_admin_crud_conflict_and_export_routes(monkeypatch):
     monkeypatch.setattr(timetable, "list_timetable_entries_supabase", lambda *args, **kwargs: [_row("entry-1")])
     monkeypatch.setattr(timetable, "get_timetable_entry_supabase", lambda school_id, entry_id: _row(entry_id))
     monkeypatch.setattr(timetable, "create_timetable_excel", lambda entries, view_by, session_mode_filter="all": BytesIO(b"xlsx"))
-    monkeypatch.setattr(timetable, "create_timetable_pdf", lambda entries, view_by, session_mode_filter="all": BytesIO(b"pdf"))
+    monkeypatch.setattr(timetable, "create_timetable_pdf", lambda entries, view_by, session_mode_filter="all", **_kwargs: BytesIO(b"pdf"))
     monkeypatch.setattr(timetable, "check_teacher_conflicts_supabase", lambda *args, **kwargs: [])
     monkeypatch.setattr(timetable, "check_room_conflicts_supabase", lambda *args, **kwargs: [])
     monkeypatch.setattr(timetable, "check_batch_conflicts_supabase", lambda *args, **kwargs: [])
