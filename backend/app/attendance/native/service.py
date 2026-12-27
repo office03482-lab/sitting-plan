@@ -154,13 +154,15 @@ class NativeAttendanceService:
         marked_by: str | None = None,
         entries: list[dict] | None = None,
     ):
-        return save_student_marking(
+        result = save_student_marking(
             school_id,
             date_value=date_value,
             subject_id=subject_id,
             marked_by=marked_by,
             entries=entries or [],
         )
+        result.pop("absence_notifications", None)
+        return result
 
     def save_staff_marking(self, *, school_id: str, date_value: str, marked_by: str | None = None, entries: list[dict] | None = None):
         return save_staff_marking(

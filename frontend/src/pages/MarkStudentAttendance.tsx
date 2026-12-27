@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Search } from 'lucide-react';
+import { CheckCheck, ClipboardList, Loader2, Pencil, Save, Search } from 'lucide-react';
 import { apiService, isRequestCanceled } from '@services/api';
 import { useAuthStore } from '@store/auth';
 import { useAuth } from '@/contexts/AuthProvider';
@@ -14,13 +14,19 @@ import type {
   TeacherAttendanceContext,
 } from '@types';
 import {
+  fieldLabelClass,
   inputClass,
+  primaryButtonClass,
+  secondaryButtonClass,
   sectionClass,
   statusButtonBase,
+  statusLabel,
   studentStatusClass,
+  tableHeadClass,
 } from '../modules/attendance/utils/styleUtils';
 import {
   getCurrentTimeHHMM,
+  todayDateKey,
 } from '../modules/attendance/utils/dateUtils';
 import {
   normalizeClassNameKey,
@@ -65,7 +71,7 @@ export default function MarkStudentAttendance({
   const effectiveSchoolId = useEffectiveSchoolId();
 
   const [filters, setFilters] = useState({
-    date: new Date().toISOString().slice(0, 10),
+    date: todayDateKey(),
     attendance_scope: 'batch' as 'batch' | 'class',
     attendance_class_name: '',
     batch_name: '',
@@ -79,6 +85,9 @@ export default function MarkStudentAttendance({
   const [batchAttendanceOptions, setBatchAttendanceOptions] = useState<TeacherAttendanceContext[]>([]);
   const [selectedBatchAttendanceEntryId, setSelectedBatchAttendanceEntryId] = useState('');
   const [batchAttendanceOptionsLoading, setBatchAttendanceOptionsLoading] = useState(false);
+  const [markingLoading, setMarkingLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [needsSubject, setNeedsSubject] = useState(false);
 
   const markingBatchOptions = useMemo(() => {
     const filteredManagedOptions = managedBatchOptions.filter(
@@ -184,6 +193,21 @@ export default function MarkStudentAttendance({
     [batchSubjectOptions, filters.subject_id]
   );
 
+  // Subjects the user can pick: the batch's own subjects, else school-wide subjects (no class set).
+  // School-wide subjects are never picked automatically, so attendance is not saved under a wrong subject.
+  const subjectChoices = useMemo(() => {
+    if (batchSubjectOptions.length) return batchSubjectOptions;
+    return subjects
+      .filter((item) => !String(item.class_name || '').trim() && !String(item.batch_name || '').trim())
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [batchSubjectOptions, subjects]);
+
+  const markingCounts = useMemo(() => {
+    const rows = studentMarking?.students || [];
+    const absent = rows.filter((row) => row.status === 'absent').length;
+    return { total: rows.length, absent, present: rows.length - absent };
+  }, [studentMarking]);
+
   const selectedBatchStudentCount = useMemo(() => {
     const managedCount = resolveManagedAttendanceStudentCount(
       managedBatches,
@@ -239,13 +263,22 @@ export default function MarkStudentAttendance({
       return;
     }
 
+    const effectiveSubjectId = pickPreferredSubjectId(
+      options?.subjectId,
+      filters.subject_id,
+      batchAttendanceContext?.subject_id,
+      teacherAttendanceContext?.subject_id,
+      selectedBatchSubject?.id,
+    );
+    if (!effectiveSubjectId) {
+      // The server needs a subject; without one it only answered with an error.
+      setNeedsSubject(true);
+      setStudentMarking(null);
+      return;
+    }
+    setNeedsSubject(false);
+    setMarkingLoading(true);
     try {
-      const effectiveSubjectId = pickPreferredSubjectId(
-        options?.subjectId,
-        filters.subject_id,
-        batchAttendanceContext?.subject_id,
-        teacherAttendanceContext?.subject_id,
-      );
       const response = await apiService.getStudentAttendanceMarking({
         date: filters.date,
         class_name: selectedTimetableParts.className,
@@ -272,11 +305,13 @@ export default function MarkStudentAttendance({
     } catch (error: any) {
       if (!isRequestCanceled(error)) {
         console.error('Error loading student attendance marking:', error);
-        onAlert({ type: 'error', message: getApiErrorMessage(error, 'Student attendance marking load nahi hua.') });
+        onAlert({ type: 'error', message: getApiErrorMessage(error, 'Could not load the students for attendance.') });
       }
       setStudentMarking(null);
+    } finally {
+      setMarkingLoading(false);
     }
-  }, [canRunAttendanceRequests, selectedTimetableParts, filters.date, filters.subject_id, filters.search, batchAttendanceContext?.subject_id, teacherAttendanceContext?.subject_id, onAlert, effectiveSchoolId]);
+  }, [canRunAttendanceRequests, selectedTimetableParts, filters.date, filters.subject_id, filters.search, batchAttendanceContext?.subject_id, teacherAttendanceContext?.subject_id, selectedBatchSubject?.id, onAlert, effectiveSchoolId]);
 
   const loadTeacherAttendanceContext = useCallback(async () => {
     if (!canRunAttendanceRequests || user?.role !== 'teacher') {
@@ -340,10 +375,11 @@ export default function MarkStudentAttendance({
 
   const handleSaveStudentAttendance = useCallback(async () => {
     const markingPayload = studentMarking;
-    if (!markingPayload) {
-      onAlert({ type: 'error', message: 'Student attendance marking load nahi hua.' });
+    if (!markingPayload || !markingPayload.students.length) {
+      onAlert({ type: 'error', message: 'Load the students of a batch before saving attendance.' });
       return;
     }
+    setSaving(true);
     try {
       const effectiveSubjectId = pickPreferredSubjectId(
         filters.subject_id,
@@ -351,6 +387,7 @@ export default function MarkStudentAttendance({
         teacherAttendanceContext?.subject_id,
         markingPayload.subject_id,
       );
+      const wasAlreadySaved = Boolean(markingPayload.already_saved);
       await apiService.saveStudentAttendance({
         date: filters.date,
         subject_id: effectiveSubjectId || undefined,
@@ -361,10 +398,19 @@ export default function MarkStudentAttendance({
           absence_reason: item.status === 'absent' ? item.absence_reason : undefined,
         })),
       });
-      onAlert({ type: 'success', message: 'Student attendance save ho gayi.' });
+      onAlert({
+        type: 'success',
+        message: wasAlreadySaved
+          ? `Attendance updated for ${markingPayload.students.length} students.`
+          : `Attendance saved for ${markingPayload.students.length} students.`,
+      });
+      // The list now holds saved attendance: a later save is an update.
+      setStudentMarking((current) => (current ? { ...current, already_saved: true } : current));
       onAttendanceSaved();
     } catch (error: any) {
-      onAlert({ type: 'error', message: getApiErrorMessage(error, 'Student attendance save nahi hui.') });
+      onAlert({ type: 'error', message: getApiErrorMessage(error, 'Could not save student attendance.') });
+    } finally {
+      setSaving(false);
     }
   }, [studentMarking, filters.date, filters.subject_id, batchAttendanceContext, teacherAttendanceContext, visibleAttendanceContext, user?.full_name, onAlert, onAttendanceSaved, getApiErrorMessage]);
 
@@ -392,6 +438,7 @@ export default function MarkStudentAttendance({
     setBatchAttendanceOptions([]);
     setSelectedBatchAttendanceEntryId('');
     setStudentMarking(null);
+    setNeedsSubject(false);
     if (user?.role !== 'teacher') {
       setTeacherAttendanceContext(null);
     }
@@ -450,112 +497,59 @@ export default function MarkStudentAttendance({
     selectedTimetableParts.section,
     filters.attendance_scope,
     filters.batch_name,
+    // Changing the date clears the list above, so it must load again for the new day.
+    filters.date,
   ]);
+
+
+  const chevron = (
+    <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" /></svg>
+  );
+  const selectWrapClass = 'relative w-full overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm transition focus-within:border-indigo-300 focus-within:ring-4 focus-within:ring-indigo-100';
+  const selectClass = 'w-full cursor-pointer appearance-none bg-transparent px-4 py-3 pr-12 text-sm font-medium text-slate-800 outline-none disabled:cursor-not-allowed disabled:text-slate-400';
+  const chevronClass = 'pointer-events-none absolute inset-y-0 right-0 flex w-10 items-center justify-center text-indigo-500';
+  const selectedSubjectId = pickPreferredSubjectId(filters.subject_id, studentMarking?.subject_id);
 
   return (
     <div className={`${sectionClass} min-w-0`}>
-      <div className="flex items-center justify-between">
-        <div>
-          <h2 className="text-2xl font-bold text-slate-900">Mark Student Attendance</h2>
-          <p className="mt-2 text-sm text-slate-500">
-            Date ke saath batch ya class select karke attendance mark karein.
-          </p>
-          <p className="mt-2 text-sm text-slate-600">
-            Selected {filters.attendance_scope === 'class' ? 'class' : 'batch'} total students:{' '}
-            <span className="font-semibold text-slate-900">{selectedBatchStudentCount}</span>
-          </p>
-          {visibleAttendanceContext?.subject || visibleAttendanceContext?.teacher_name ? (
-            <p className="mt-2 text-sm text-slate-600">
-              {shouldDisplayAttendanceTeacher(visibleAttendanceContext?.teacher_name) ? (
-                <>
-                  Teacher: <span className="font-semibold text-slate-900">{visibleAttendanceContext?.teacher_name}</span>
-                </>
-              ) : null}
-              {shouldDisplayAttendanceTeacher(visibleAttendanceContext?.teacher_name) && shouldDisplayAttendanceSubject(visibleAttendanceContext?.subject) ? ' | ' : ''}
-              {shouldDisplayAttendanceSubject(visibleAttendanceContext?.subject) ? (
-                <>
-                  Subject: <span className="font-semibold text-slate-900">{visibleAttendanceContext?.subject}</span>
-                </>
-              ) : null}
-            </p>
-          ) : null}
-          {filters.batch_name ? (
-            <div className="mt-3 max-w-2xl">
-              <p className="mb-2 text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">Today&apos;s Classes</p>
-              <div className="relative w-full overflow-hidden rounded-2xl border border-sky-200 bg-sky-50 shadow-sm">
-                <select
-                  value={selectedBatchAttendanceEntryId}
-                  disabled={batchAttendanceOptionsLoading || !batchAttendanceOptions.length}
-                  onChange={async (e) => {
-                    const nextValue = e.target.value;
-                    setSelectedBatchAttendanceEntryId(nextValue);
-                    const nextContext = batchAttendanceOptions.find(
-                      (item) => getAttendanceContextOptionValue(item) === nextValue
-                    ) || null;
-                    setBatchAttendanceContext(nextContext);
-                    setFilters((current) => ({
-                      ...current,
-                      subject_id: pickPreferredSubjectId(nextContext?.subject_id, current.subject_id),
-                    }));
-                    await loadStudentMarking({
-                      subjectId: String(nextContext?.subject_id || ''),
-                      subjectName: nextContext?.subject || '',
-                    });
-                  }}
-                  className={`w-full cursor-pointer appearance-none bg-transparent px-4 py-3 pr-16 text-sm font-medium text-slate-900 outline-none transition placeholder:text-slate-400 focus:bg-white focus:ring-4 focus:ring-slate-200/70`}
-                  style={{ backgroundImage: 'none' }}
-                >
-                  <option value="">
-                    {batchAttendanceOptionsLoading
-                      ? 'Loading today classes...'
-                      : batchAttendanceOptions.length
-                        ? 'Select teacher / subject'
-                        : 'No timetable class found'}
-                  </option>
-                  {batchAttendanceOptions.map((item) => {
-                    const optionValue = getAttendanceContextOptionValue(item);
-                    return (
-                      <option key={optionValue} value={optionValue}>
-                        {formatAttendanceContextOptionLabel(item)}
-                      </option>
-                    );
-                  })}
-                </select>
-                <div className="pointer-events-none absolute inset-y-0 right-0 flex w-12 items-center justify-center border-l border-sky-200 bg-white/80 text-sky-700">
-                  <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" /></svg>
-                </div>
-              </div>
-            </div>
-          ) : null}
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="flex items-start gap-3">
+          <span className="rounded-2xl bg-gradient-to-br from-indigo-500 to-sky-500 p-3 text-white shadow-sm">
+            <ClipboardList className="h-5 w-5" />
+          </span>
+          <div>
+            <h2 className="text-xl font-bold text-slate-900">Mark Student Attendance</h2>
+            <p className="mt-1 text-sm text-slate-500">Pick the date, a class or batch, and the subject. Everyone starts as present.</p>
+          </div>
         </div>
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() =>
-              updateStudentMarking((current) => ({
-                ...current,
-                students: current.students.map((student) => ({
-                  ...student,
-                  status: 'present',
-                  absence_reason: undefined,
-                })),
-              }))
-            }
-            className="rounded-full bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700"
-          >
-            Mark All Present
-          </button>
-        </div>
+        <button
+          type="button"
+          disabled={!studentMarking?.students?.length}
+          onClick={() =>
+            updateStudentMarking((current) => ({
+              ...current,
+              students: current.students.map((student) => ({
+                ...student,
+                status: 'present',
+                absence_reason: undefined,
+              })),
+            }))
+          }
+          className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          <CheckCheck className="h-4 w-4" />
+          Mark All Present
+        </button>
       </div>
 
-      <div className="mt-6 grid gap-4 md:grid-cols-[0.95fr_minmax(0,1.5fr)_minmax(0,1.6fr)_0.75fr] xl:grid-cols-[0.9fr_minmax(0,1.45fr)_minmax(0,1.75fr)_0.8fr]">
+      <div className="mt-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <div>
-          <p className="mb-2 text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">Date</p>
+          <label className={fieldLabelClass}>Date</label>
           <input type="date" value={filters.date} onChange={(e) => setFilters({ ...filters, date: e.target.value })} className={inputClass} />
         </div>
         <div>
-          <p className="mb-2 text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">Class</p>
-          <div className="relative w-full overflow-hidden rounded-2xl border border-sky-200 bg-sky-50 shadow-sm">
+          <label className={fieldLabelClass}>Class</label>
+          <div className={selectWrapClass}>
             <select
               value={filters.attendance_class_name}
               onChange={(e) => {
@@ -568,22 +562,20 @@ export default function MarkStudentAttendance({
                   subject_id: '',
                 });
               }}
-              className={`w-full cursor-pointer appearance-none bg-transparent px-4 py-3 pr-16 text-sm font-medium text-slate-900 outline-none transition placeholder:text-slate-400 focus:bg-white focus:ring-4 focus:ring-slate-200/70`}
+              className={selectClass}
               style={{ backgroundImage: 'none' }}
             >
-              <option value="">Select Class</option>
+              <option value="">Select class</option>
               {managedClassOptions.map((item) => (
                 <option key={item} value={item}>{item}</option>
               ))}
             </select>
-            <div className="pointer-events-none absolute inset-y-0 right-0 flex w-12 items-center justify-center border-l border-sky-200 bg-white/80 text-sky-700">
-              <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" /></svg>
-            </div>
+            <div className={chevronClass}>{chevron}</div>
           </div>
         </div>
         <div>
-          <p className="mb-2 text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">Batch</p>
-          <div className="relative w-full overflow-hidden rounded-2xl border border-sky-200 bg-sky-50 shadow-sm">
+          <label className={fieldLabelClass}>Batch</label>
+          <div className={selectWrapClass}>
             <select
               value={filters.attendance_scope === 'batch' ? filters.batch_name : ''}
               onChange={(e) => {
@@ -604,47 +596,158 @@ export default function MarkStudentAttendance({
                   subject_id: '',
                 });
               }}
-              className={`w-full cursor-pointer appearance-none bg-transparent px-4 py-3 pr-16 text-sm font-medium text-slate-900 outline-none transition placeholder:text-slate-400 focus:bg-white focus:ring-4 focus:ring-slate-200/70`}
+              className={selectClass}
               style={{ backgroundImage: 'none' }}
             >
-              <option value="">Select Batch</option>
+              <option value="">Select batch</option>
               {markingBatchOptions.map((item) => (
                 <option key={item} value={item}>{item}</option>
               ))}
             </select>
-            <div className="pointer-events-none absolute inset-y-0 right-0 flex w-12 items-center justify-center border-l border-sky-200 bg-white/80 text-sky-700">
-              <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" /></svg>
-            </div>
+            <div className={chevronClass}>{chevron}</div>
+          </div>
+        </div>
+        <div>
+          <label className={fieldLabelClass}>Subject</label>
+          <div className={selectWrapClass}>
+            <select
+              value={subjectChoices.some((item) => normalizeSubjectId(item.id) === selectedSubjectId) ? selectedSubjectId : ''}
+              disabled={!filters.batch_name || !subjectChoices.length}
+              onChange={async (e) => {
+                const nextSubjectId = e.target.value;
+                const nextSubject = subjectChoices.find((item) => normalizeSubjectId(item.id) === nextSubjectId);
+                setFilters((current) => ({ ...current, subject_id: nextSubjectId }));
+                if (nextSubjectId) {
+                  await loadStudentMarking({ subjectId: nextSubjectId, subjectName: nextSubject?.name || '' });
+                }
+              }}
+              className={selectClass}
+              style={{ backgroundImage: 'none' }}
+            >
+              <option value="">{subjectChoices.length ? 'Select subject' : 'No subjects set up'}</option>
+              {subjectChoices.map((item) => (
+                <option key={String(item.id)} value={normalizeSubjectId(item.id)}>{item.name}</option>
+              ))}
+            </select>
+            <div className={chevronClass}>{chevron}</div>
           </div>
         </div>
       </div>
 
-      <div className="mt-4 flex gap-3">
+      {filters.batch_name ? (
+        <div className="mt-4">
+          <label className={fieldLabelClass}>Today&apos;s timetable classes</label>
+          <div className={selectWrapClass}>
+            <select
+              value={selectedBatchAttendanceEntryId}
+              disabled={batchAttendanceOptionsLoading || !batchAttendanceOptions.length}
+              onChange={async (e) => {
+                const nextValue = e.target.value;
+                setSelectedBatchAttendanceEntryId(nextValue);
+                const nextContext = batchAttendanceOptions.find(
+                  (item) => getAttendanceContextOptionValue(item) === nextValue
+                ) || null;
+                setBatchAttendanceContext(nextContext);
+                setFilters((current) => ({
+                  ...current,
+                  subject_id: pickPreferredSubjectId(nextContext?.subject_id, current.subject_id),
+                }));
+                await loadStudentMarking({
+                  subjectId: String(nextContext?.subject_id || ''),
+                  subjectName: nextContext?.subject || '',
+                });
+              }}
+              className={selectClass}
+              style={{ backgroundImage: 'none' }}
+            >
+              <option value="">
+                {batchAttendanceOptionsLoading
+                  ? 'Loading the day’s classes...'
+                  : batchAttendanceOptions.length
+                    ? 'Select teacher / subject'
+                    : 'No timetable class on this day'}
+              </option>
+              {batchAttendanceOptions.map((item) => {
+                const optionValue = getAttendanceContextOptionValue(item);
+                return (
+                  <option key={optionValue} value={optionValue}>
+                    {formatAttendanceContextOptionLabel(item)}
+                  </option>
+                );
+              })}
+            </select>
+            <div className={chevronClass}>{chevron}</div>
+          </div>
+        </div>
+      ) : null}
+
+      <div className="mt-4 flex flex-wrap items-center gap-2 text-xs">
+        <span className="rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 font-semibold text-indigo-700">
+          {filters.attendance_scope === 'class' ? 'Class' : 'Batch'} strength: {selectedBatchStudentCount}
+        </span>
+        {shouldDisplayAttendanceTeacher(visibleAttendanceContext?.teacher_name) ? (
+          <span className="rounded-full border border-sky-200 bg-sky-50 px-3 py-1 font-semibold text-sky-700">
+            Teacher: {visibleAttendanceContext?.teacher_name}
+          </span>
+        ) : null}
+        {shouldDisplayAttendanceSubject(visibleAttendanceContext?.subject || studentMarking?.subject_name) ? (
+          <span className="rounded-full border border-violet-200 bg-violet-50 px-3 py-1 font-semibold text-violet-700">
+            Subject: {visibleAttendanceContext?.subject || studentMarking?.subject_name}
+          </span>
+        ) : null}
+        {studentMarking?.students?.length ? (
+          <>
+            <span className="rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 font-semibold text-emerald-700">
+              Present: {markingCounts.present}
+            </span>
+            <span className="rounded-full border border-rose-200 bg-rose-50 px-3 py-1 font-semibold text-rose-700">
+              Absent: {markingCounts.absent}
+            </span>
+          </>
+        ) : null}
+      </div>
+
+      <div className="mt-4 flex flex-col gap-3 sm:flex-row">
         <div className="relative flex-1">
           <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
           <input
             value={filters.search}
             onChange={(e) => setFilters({ ...filters, search: e.target.value })}
-            className="w-full rounded-2xl border border-slate-300 bg-white py-3 pl-11 pr-4 text-sm text-slate-900 outline-none focus:border-slate-900 focus:ring-4 focus:ring-slate-200/70"
-            placeholder="Search student by name"
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') void loadStudentMarking();
+            }}
+            className={`${inputClass} pl-11`}
+            placeholder="Search student by name or roll no."
           />
         </div>
-        <button onClick={() => loadStudentMarking()} className="rounded-full bg-indigo-600 px-5 py-3 text-sm font-semibold text-white hover:bg-indigo-700">
-          Load
+        <button type="button" onClick={() => loadStudentMarking()} className={secondaryButtonClass}>
+          {markingLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}
+          Load Students
         </button>
       </div>
 
-      <div className="mt-6 max-h-[26rem] overflow-auto rounded-[1.5rem] border border-slate-200">
-        <div className="grid min-w-[46rem] grid-cols-[0.8fr_1.3fr_1.7fr] gap-4 bg-slate-50 px-4 py-3 text-xs uppercase tracking-[0.22em] text-slate-500">
+      <div className="mt-5 max-h-[28rem] overflow-auto rounded-2xl border border-slate-200">
+        <div className={`sticky top-0 z-10 grid min-w-[40rem] grid-cols-[0.6fr_1.4fr_1.7fr] gap-4 px-4 py-3 ${tableHeadClass}`}>
           <span>Roll No</span>
-          <span>Student Name</span>
-          <span>Attendance Status / Remark</span>
+          <span>Student</span>
+          <span>Status / Remark</span>
         </div>
         <div className="divide-y divide-slate-100">
-          {studentMarking?.students?.length ? studentMarking.students.map((student) => (
-            <div key={student.student_id} className="grid min-w-[46rem] grid-cols-[0.8fr_1.3fr_1.7fr] gap-4 px-4 py-4 text-sm text-slate-700">
-              <span>{student.roll_no}</span>
-              <span>{student.student_name}</span>
+          {markingLoading ? (
+            Array.from({ length: 5 }, (_, index) => (
+              <div key={index} className="grid min-w-[40rem] grid-cols-[0.6fr_1.4fr_1.7fr] gap-4 px-4 py-4">
+                <span className="h-4 w-12 animate-pulse rounded bg-slate-100" />
+                <span className="h-4 w-40 animate-pulse rounded bg-slate-100" />
+                <span className="h-6 w-36 animate-pulse rounded-full bg-slate-100" />
+              </div>
+            ))
+          ) : studentMarking?.students?.length ? studentMarking.students.map((student) => (
+            <div
+              key={student.student_id}
+              className={`grid min-w-[40rem] grid-cols-[0.6fr_1.4fr_1.7fr] items-start gap-4 px-4 py-3 text-sm text-slate-700 ${student.status === 'absent' ? 'bg-rose-50/50' : ''}`}
+            >
+              <span className="pt-1 font-mono text-xs text-slate-500">{student.roll_no || '—'}</span>
+              <span className="pt-1 font-medium text-slate-900">{student.student_name}</span>
               <div className="space-y-2">
                 <div className="flex flex-wrap gap-2">
                   {(['present', 'absent'] as StudentAttendanceStatus[]).map((status) => (
@@ -666,10 +769,12 @@ export default function MarkStudentAttendance({
                         }))
                       }
                       className={`${statusButtonBase} ${
-                        student.status === status ? studentStatusClass(status) : 'bg-slate-100 text-slate-600'
+                        student.status === status
+                          ? `${studentStatusClass(status)} ring-1 ring-inset ${status === 'absent' ? 'ring-rose-300' : 'ring-emerald-300'}`
+                          : 'bg-slate-100 text-slate-500 hover:bg-slate-200'
                       }`}
                     >
-                      {status}
+                      {statusLabel(status)}
                     </button>
                   ))}
                 </div>
@@ -686,25 +791,62 @@ export default function MarkStudentAttendance({
                         ),
                       }))
                     }
-                    className="w-full rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-slate-700 outline-none focus:border-amber-400"
-                    placeholder="Absent reason / remark"
+                    className="w-full rounded-lg border border-rose-200 bg-white px-3 py-2 text-sm text-slate-700 outline-none focus:border-rose-300 focus:ring-4 focus:ring-rose-100"
+                    placeholder="Reason for absence (optional)"
                   />
                 ) : null}
               </div>
             </div>
           )) : (
-            <div className="px-4 py-8 text-center text-sm text-slate-500">
-              {filters.batch_name
-                ? 'Student attendance marking backend se abhi load nahi hui ya selected batch me koi student nahi mila.'
-                : 'Student attendance dekhne ke liye batch select karein.'}
+            <div className="flex flex-col items-center gap-2 px-4 py-10 text-center">
+              <ClipboardList className="h-8 w-8 text-indigo-300" />
+              <p className="text-sm font-semibold text-slate-700">
+                {!filters.batch_name
+                  ? 'No batch selected'
+                  : needsSubject
+                    ? 'Choose a subject'
+                    : 'No students to show'}
+              </p>
+              <p className="max-w-sm text-xs text-slate-500">
+                {!filters.batch_name
+                  ? 'Select a class or batch above to load its students.'
+                  : needsSubject
+                    ? 'Attendance is saved per subject. Pick a subject or one of the day’s timetable classes to load the students.'
+                    : 'No active students were found for this selection. Check the batch or clear the search.'}
+              </p>
             </div>
           )}
         </div>
       </div>
 
-      <button onClick={handleSaveStudentAttendance} className="mt-6 rounded-full bg-slate-900 px-5 py-3 text-sm font-semibold text-white hover:bg-slate-800">
-        Save Attendance
-      </button>
+      {studentMarking?.already_saved && studentMarking.students?.length ? (
+        <div
+          role="status"
+          className="mt-5 flex items-start gap-2 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-800"
+        >
+          <Pencil className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>Attendance already saved for this date — you are editing it.</span>
+        </div>
+      ) : null}
+
+      <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
+        <p className="text-xs text-slate-500">
+          {studentMarking?.students?.length
+            ? `${markingCounts.total} students loaded for ${studentMarking.subject_name || 'the selected subject'}.`
+            : 'Nothing to save yet.'}
+        </p>
+        <button
+          type="button"
+          onClick={handleSaveStudentAttendance}
+          disabled={saving || !studentMarking?.students?.length}
+          className={primaryButtonClass}
+        >
+          {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+          {saving
+            ? (studentMarking?.already_saved ? 'Updating...' : 'Saving...')
+            : (studentMarking?.already_saved ? 'Update Attendance' : 'Save Attendance')}
+        </button>
+      </div>
     </div>
   );
 }

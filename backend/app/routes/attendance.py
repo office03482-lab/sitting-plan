@@ -199,6 +199,10 @@ def day_end(value: date | datetime) -> datetime:
     return datetime.combine(value, dt_time.max)
 
 
+# list_supabase_student_records caps one call at 500 rows.
+REPORT_PAGE_SIZE = 500
+REPORT_MAX_PAGES = 400
+
 WRITE_ROLES = {
     UserRole.ADMIN.value,
     "platform_admin",
@@ -615,18 +619,31 @@ async def collect_student_report_records(
     date_from: Optional[date],
     date_to: Optional[date],
 ) -> List[Dict[str, Any]]:
+    """Every attendance record for the report.
+
+    The records service returns at most REPORT_PAGE_SIZE rows per call, so read page by page;
+    a single call used to cut a month's report off at 500 rows and give wrong totals.
+    """
     parsed_batches = parse_batch_filters(batch_names)
-    return await list_supabase_student_records(
-        school_id,
-        class_name=class_name,
-        section=section,
-        student_name=None,
-        date_from=date_from.isoformat() if date_from else None,
-        date_to=date_to.isoformat() if date_to else None,
-        skip=0,
-        limit=1000,
-        batch_filters=parsed_batches or None,
-    )
+    records: List[Dict[str, Any]] = []
+    skip = 0
+    for _ in range(REPORT_MAX_PAGES):
+        page = await list_supabase_student_records(
+            school_id,
+            class_name=class_name,
+            section=section,
+            student_name=None,
+            date_from=date_from.isoformat() if date_from else None,
+            date_to=date_to.isoformat() if date_to else None,
+            skip=skip,
+            limit=REPORT_PAGE_SIZE,
+            batch_filters=parsed_batches or None,
+        )
+        records.extend(page)
+        if len(page) < REPORT_PAGE_SIZE:
+            break
+        skip += REPORT_PAGE_SIZE
+    return records
 
 
 @router.get("/overview", response_model=AttendanceOverviewResponse)
@@ -935,16 +952,18 @@ def save_student_marking(
         entries=entries_list,
     )
 
-    for entry in payload.entries:
-        status_val = entry.status.value if hasattr(entry.status, "value") else str(entry.status)
-        if status_val == "absent":
-            create_notification(
-                school_id,
-                f"Student absent notification: {entry.student_id}",
-                "student_absent",
-                user_name=actor["name"],
-                user_role=actor["role"],
-            )
+    # Only students who are newly absent get a notification, so correcting a
+    # saved attendance does not repeat the alert for students already absent.
+    absence_notifications = list(result.pop("absence_notifications", None) or [])
+    for item in absence_notifications:
+        create_notification(
+            school_id,
+            item["message"],
+            "student_absent",
+            user_name=actor["name"],
+            user_role=actor["role"],
+            metadata={"student_id": item.get("student_id")},
+        )
     return result
 
 
@@ -1304,7 +1323,8 @@ def decide_leave(
         school_id,
         leave_id,
         status=status_val,
-        approved_by=payload.approved_by,
+        # The approver is the signed-in user; the column holds a profile id, not a typed name.
+        approved_by=str(actor.get("profile_id") or "").strip() or payload.approved_by,
     )
     create_notification(
         school_id,
@@ -1416,7 +1436,7 @@ async def get_report_data(
             date_from=date_from.isoformat() if date_from else None,
             date_to=date_to.isoformat() if date_to else None,
             skip=0,
-            limit=500,
+            limit=None,
         )
         if report_type == "staff_summary"
         else []
@@ -1465,7 +1485,7 @@ async def export_report(
             date_from=date_from.isoformat() if date_from else None,
             date_to=date_to.isoformat() if date_to else None,
             skip=0,
-            limit=500,
+            limit=None,
         )
         if report_type == "staff_summary"
         else []

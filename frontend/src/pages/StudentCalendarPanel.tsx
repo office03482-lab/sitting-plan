@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { CalendarDays, ChevronLeft, ChevronRight } from 'lucide-react';
 import { apiService, isRequestCanceled } from '@services/api';
 import { useAuth } from '@/contexts/AuthProvider';
 import { useEffectiveSchoolId } from '@hooks/useEffectiveSchoolId';
@@ -12,6 +13,9 @@ import {
   shiftMonthValue,
   applyMonthInputValue,
   getMonthRange,
+  formatDate,
+  monthLeadingBlankDays,
+  todayDateKey,
 } from '../modules/attendance/utils/dateUtils';
 import {
   readStudentCalendarCache,
@@ -40,7 +44,7 @@ export default function StudentCalendarPanel({
   const { authReady, sessionReady, schoolContextReady, session } = useAuth();
   const canRunAttendanceRequests = authReady && sessionReady && schoolContextReady && !!session;
   const effectiveSchoolId = useEffectiveSchoolId();
-  const [calendarDate, setCalendarDate] = useState(new Date().toISOString().slice(0, 10));
+  const [calendarDate, setCalendarDate] = useState(todayDateKey());
   const [calendarPayload, setCalendarPayload] = useState<any | null>(null);
   const [, setUsingMonthFallback] = useState(false);
 
@@ -114,7 +118,7 @@ export default function StudentCalendarPanel({
         }
         setCalendarPayload(null);
         setUsingMonthFallback(false);
-        onAlert({ type: 'error', message: getApiErrorMessage(error, 'Calendar dates load nahi hui.') });
+        onAlert({ type: 'error', message: getApiErrorMessage(error, 'Could not load the attendance calendar.') });
       }
     })().finally(() => {
       if (calendarRequestKeyRef.current === requestKey) {
@@ -157,67 +161,80 @@ export default function StudentCalendarPanel({
   const monthLabel = formatCalendarMonthLabel(calendarDate);
   const monthInputValue = toMonthInputValue(calendarDate);
 
+  const leadingBlanks = monthLeadingBlankDays(calendarDate);
+  const todayKey = todayDateKey();
+  const hasSelection = selection.scope === 'batch' ? Boolean(selection.batchLabel) : Boolean(selection.className);
+
   return (
-    <div className="mt-6">
+    <div className="mt-6 rounded-2xl border border-slate-200 bg-gradient-to-b from-white to-indigo-50/40 p-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h3 className="text-lg font-semibold text-slate-900">Calendar View</h3>
-          <p className="mt-1 text-sm font-medium text-slate-600">{monthLabel}</p>
+        <div className="flex items-center gap-2">
+          <CalendarDays className="h-5 w-5 text-indigo-500" />
+          <div>
+            <h3 className="text-base font-semibold text-slate-900">Monthly Calendar</h3>
+            <p className="text-sm font-medium text-indigo-700">{monthLabel}</p>
+          </div>
         </div>
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2">
           <input
             type="month"
             value={monthInputValue}
             onChange={(e) =>
               setCalendarDate(applyMonthInputValue(calendarDate, e.target.value))
             }
-            className={`${inputClass} min-w-[10rem]`}
+            className={`${inputClass} min-w-[10rem] py-2`}
           />
-          <div className="inline-flex overflow-hidden rounded-full border border-slate-300 bg-white">
+          <div className="inline-flex overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
             <button
               type="button"
               onClick={() => setCalendarDate(shiftMonthValue(calendarDate, -1))}
-              className="px-4 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-100"
+              className="inline-flex items-center gap-1 px-3 py-2 text-sm font-medium text-slate-700 transition hover:bg-indigo-50"
+              aria-label="Previous month"
             >
-              Previous
+              <ChevronLeft className="h-4 w-4" /> Prev
             </button>
             <button
               type="button"
               onClick={() => setCalendarDate(shiftMonthValue(calendarDate, 1))}
-              className="border-l border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-100"
+              className="inline-flex items-center gap-1 border-l border-slate-200 px-3 py-2 text-sm font-medium text-slate-700 transition hover:bg-indigo-50"
+              aria-label="Next month"
             >
-              Next
+              Next <ChevronRight className="h-4 w-4" />
             </button>
           </div>
         </div>
       </div>
-      <p className="mt-2 text-sm text-slate-600">
-        Marked Dates:
-        <span className="font-semibold text-slate-900">
-          {' '}
+      <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+        <span className="rounded-full border border-emerald-200 bg-emerald-100 px-3 py-1 font-medium text-emerald-800">All present</span>
+        <span className="rounded-full border border-rose-200 bg-rose-100 px-3 py-1 font-medium text-rose-800">Someone absent</span>
+        <span className="text-slate-500">
           {studentCalendarMarkedDates.length
-            ? studentCalendarMarkedDates.join(', ')
-            : 'No marked dates in selected month'}
+            ? `${studentCalendarMarkedDates.length} day${studentCalendarMarkedDates.length === 1 ? '' : 's'} marked: ${studentCalendarMarkedDates.map((item: string) => formatDate(item)).join(', ')}`
+            : hasSelection
+              ? 'No attendance marked in this month.'
+              : 'Choose a class or batch to fill the calendar.'}
         </span>
-      </p>
-      <div className="mt-3 flex flex-wrap gap-2 text-xs">
-        <span className="rounded-full border border-emerald-200 bg-emerald-100 px-3 py-1 text-emerald-800">Present shade</span>
-        <span className="rounded-full border border-rose-200 bg-rose-100 px-3 py-1 text-rose-800">Absent shade</span>
       </div>
-      <div className="mt-4 grid grid-cols-7 gap-2">
+      <div className="mt-4 grid grid-cols-7 gap-1.5 text-center text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+        {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((day) => <span key={day}>{day}</span>)}
+      </div>
+      <div className="mt-1.5 grid grid-cols-7 gap-1.5">
+        {studentCalendar.length
+          ? Array.from({ length: leadingBlanks }, (_, index) => <div key={`blank-${index}`} />)
+          : null}
         {studentCalendar.map((record: any) => (
           <div
-            key={record.id}
-            className={`rounded-2xl border p-3 text-center text-xs transition ${studentCalendarShadeClass(record.status)}`}
+            key={record.date || record.day}
+            className={`rounded-xl border p-2 text-center text-xs transition ${studentCalendarShadeClass(record.status)} ${record.date === todayKey ? 'ring-2 ring-indigo-400' : ''}`}
+            title={record.total ? `${record.present} present, ${record.absent} absent` : 'No attendance'}
           >
             <p className="text-sm font-semibold">{record.day}</p>
-            <p className="mt-1 capitalize">{record.status || 'N/A'}</p>
             {record.total ? (
-              <p className="mt-1 text-[11px] opacity-80">
-                {record.present}P / {record.absent}A
+              <p className="mt-0.5 text-[10px] font-medium opacity-80">
+                {record.present}P · {record.absent}A
               </p>
             ) : (
-              <p className="mt-1 text-[11px] opacity-70">No entry</p>
+              <p className="mt-0.5 text-[10px] opacity-50">—</p>
             )}
           </div>
         ))}

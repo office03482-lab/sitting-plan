@@ -1,12 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { BarChart3, RefreshCw } from 'lucide-react';
 import { apiService, isRequestCanceled } from '@services/api';
 import { useAuth } from '@/contexts/AuthProvider';
 import { useEffectiveSchoolId } from '@hooks/useEffectiveSchoolId';
 import type { AttendanceStudent, StudentAttendanceDashboardBucket, StudentAttendanceDashboardSummary } from '@types';
 import {
-  sectionClass,
+  fieldLabelClass,
   inputClass,
+  secondaryButtonClass,
+  tableHeadClass,
 } from '../modules/attendance/utils/styleUtils';
+import { formatDate, todayDateKey } from '../modules/attendance/utils/dateUtils';
 import {
   toArray,
 } from '../modules/attendance/utils/commonUtils';
@@ -45,10 +49,11 @@ export default function StudentDashboardPanel({
     dashboard_scope: 'batch' as 'batch' | 'class',
     dashboard_class_name: '',
     dashboard_batch_name: '',
-    dashboard_date: new Date().toISOString().slice(0, 10),
+    dashboard_date: todayDateKey(),
   });
 
   const [dashboardSummary, setDashboardSummary] = useState<StudentAttendanceDashboardSummary | null>(null);
+  const [dashboardLoading, setDashboardLoading] = useState(false);
 
   const dashboardCacheRef = useRef(
     new Map<string, { timestamp: number; data: StudentAttendanceDashboardSummary }>()
@@ -158,6 +163,7 @@ export default function StudentDashboardPanel({
     }
     dashboardRequestKeyRef.current = requestKey;
     const loadPromise = (async () => {
+      setDashboardLoading(true);
       try {
         const response = await apiService.getStudentAttendanceDashboardSummary({
           school_id: effectiveSchoolId,
@@ -181,7 +187,9 @@ export default function StudentDashboardPanel({
           return;
         }
         setDashboardSummary(null);
-        onAlert({ type: 'error', message: getApiErrorMessage(error, 'Aaj ka batch dashboard load nahi hua.') });
+        onAlert({ type: 'error', message: getApiErrorMessage(error, 'Could not load the attendance summary for this date.') });
+      } finally {
+        if (dashboardRequestKeyRef.current === requestKey) setDashboardLoading(false);
       }
     })().finally(() => {
       if (dashboardRequestKeyRef.current === requestKey) {
@@ -200,7 +208,6 @@ export default function StudentDashboardPanel({
 
     const hydratePromise = (async () => {
       await new Promise((resolve) => window.setTimeout(resolve, 40));
-      if (dashboardRequestKeyRef.current === '') return;
       await loadDashboard(filters.dashboard_date);
     })();
 
@@ -222,29 +229,49 @@ export default function StudentDashboardPanel({
     void loadDashboard(filters.dashboard_date);
   }, [canRunAttendanceRequests, isVisible, refreshToken]);
 
+  const chevron = (
+    <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" /></svg>
+  );
+  const selectWrapClass = 'relative w-full overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm transition focus-within:border-indigo-300 focus-within:ring-4 focus-within:ring-indigo-100';
+  const selectClass = 'w-full cursor-pointer appearance-none bg-transparent px-4 py-3 pr-12 text-sm font-medium text-slate-800 outline-none';
+  const chevronClass = 'pointer-events-none absolute inset-y-0 right-0 flex w-10 items-center justify-center text-indigo-500';
+  const hasSelection = Boolean(effectiveDashboardBatchLabel || effectiveDashboardClassName);
+  const attendanceRate = todayOverallSummary.total
+    ? Math.round(((todayOverallSummary.present + todayOverallSummary.late) / todayOverallSummary.total) * 100)
+    : null;
+  const metricCards = [
+    { label: 'Present', value: todayOverallSummary.present, tone: 'from-emerald-500 to-teal-600' },
+    { label: 'Absent', value: todayOverallSummary.absent, tone: 'from-rose-500 to-pink-600' },
+    { label: 'Late', value: todayOverallSummary.late, tone: 'from-amber-500 to-orange-600' },
+    { label: 'Total entries', value: todayOverallSummary.total, tone: 'from-indigo-500 to-sky-600' },
+  ];
+
   return (
-    <div className={`${sectionClass} min-w-0`}>
-      <div>
-        <h2 className="text-2xl font-bold text-slate-900">Student Dashboard</h2>
-        <p className="mt-2 text-sm text-slate-500">
-          Selected date ({filters.dashboard_date ? new Date(filters.dashboard_date).toLocaleDateString() : 'Selected Date'}) ke saare batches ka present/absent summary.
-        </p>
-        <p className="mt-2 text-sm text-slate-600">
-          Calendar source:
-          <span className="font-semibold text-slate-900">
-            {' '}
-            {effectiveDashboardBatchLabel
-              ? `Attendance Batch - ${effectiveDashboardBatchLabel}`
-              : effectiveDashboardClassName
-                ? `Attendance Class - ${effectiveDashboardClassName}`
-                : 'Dashboard se class/batch select karein'}
+    <div className="min-w-0">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="flex items-start gap-3">
+          <span className="rounded-2xl bg-gradient-to-br from-violet-500 to-indigo-500 p-3 text-white shadow-sm">
+            <BarChart3 className="h-5 w-5" />
           </span>
-        </p>
+          <div>
+            <h2 className="text-xl font-bold text-slate-900">Student Dashboard</h2>
+            <p className="mt-1 text-sm text-slate-500">
+              {hasSelection
+                ? `Attendance on ${formatDate(filters.dashboard_date)} for ${effectiveDashboardBatchLabel ? `batch ${effectiveDashboardBatchLabel}` : `class ${effectiveDashboardClassName}`}.`
+                : 'Choose a class or batch to see its present / absent summary and monthly calendar.'}
+            </p>
+          </div>
+        </div>
+        {attendanceRate !== null ? (
+          <span className="rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-sm font-semibold text-emerald-700">
+            {attendanceRate}% present
+          </span>
+        ) : null}
       </div>
       <div className="mt-5 grid gap-4 md:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,0.9fr)_auto]">
         <div>
-          <p className="mb-2 text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">Dashboard Class</p>
-          <div className="relative w-full overflow-hidden rounded-2xl border border-sky-200 bg-sky-50 shadow-sm">
+          <label className={fieldLabelClass}>Class</label>
+          <div className={selectWrapClass}>
             <select
               value={filters.dashboard_class_name}
               onChange={(e) =>
@@ -255,22 +282,20 @@ export default function StudentDashboardPanel({
                   dashboard_batch_name: '',
                 })
               }
-              className={`w-full cursor-pointer appearance-none bg-transparent px-4 py-3 pr-16 text-sm font-medium text-slate-900 outline-none transition placeholder:text-slate-400 focus:bg-white focus:ring-4 focus:ring-slate-200/70`}
+              className={selectClass}
               style={{ backgroundImage: 'none' }}
             >
-              <option value="">Select Class</option>
+              <option value="">Select class</option>
               {managedClassOptions.map((item) => (
                 <option key={item} value={item}>{item}</option>
               ))}
             </select>
-            <div className="pointer-events-none absolute inset-y-0 right-0 flex w-12 items-center justify-center border-l border-sky-200 bg-white/80 text-sky-700">
-              <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" /></svg>
-            </div>
+            <div className={chevronClass}>{chevron}</div>
           </div>
         </div>
         <div>
-          <p className="mb-2 text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">Dashboard Batch</p>
-          <div className="relative w-full overflow-hidden rounded-2xl border border-sky-200 bg-sky-50 shadow-sm">
+          <label className={fieldLabelClass}>Batch</label>
+          <div className={selectWrapClass}>
             <select
               value={filters.dashboard_scope === 'batch' ? filters.dashboard_batch_name : ''}
               onChange={(e) =>
@@ -280,21 +305,19 @@ export default function StudentDashboardPanel({
                   dashboard_batch_name: e.target.value,
                 })
               }
-              className={`w-full cursor-pointer appearance-none bg-transparent px-4 py-3 pr-16 text-sm font-medium text-slate-900 outline-none transition placeholder:text-slate-400 focus:bg-white focus:ring-4 focus:ring-slate-200/70`}
+              className={selectClass}
               style={{ backgroundImage: 'none' }}
             >
-              <option value="">Select Batch</option>
+              <option value="">Select batch</option>
               {dashboardBatchOptions.map((item) => (
                 <option key={item} value={item}>{item}</option>
               ))}
             </select>
-            <div className="pointer-events-none absolute inset-y-0 right-0 flex w-12 items-center justify-center border-l border-sky-200 bg-white/80 text-sky-700">
-              <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" /></svg>
-            </div>
+            <div className={chevronClass}>{chevron}</div>
           </div>
         </div>
         <div>
-          <p className="mb-2 text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">Dashboard Date</p>
+          <label className={fieldLabelClass}>Date</label>
           <input
             type="date"
             value={filters.dashboard_date}
@@ -302,36 +325,29 @@ export default function StudentDashboardPanel({
             className={inputClass}
           />
         </div>
-        <div className="flex items-end gap-3">
+        <div className="flex items-end">
           <button
             type="button"
             onClick={() => loadDashboard(filters.dashboard_date)}
-            className="rounded-full border border-slate-300 bg-white px-4 py-3 text-sm font-medium text-slate-700 hover:bg-slate-100"
+            disabled={!hasSelection}
+            className={secondaryButtonClass}
           >
-            Load Date
+            <RefreshCw className={`h-4 w-4 ${dashboardLoading ? 'animate-spin' : ''}`} />
+            Refresh
           </button>
         </div>
       </div>
-      <div className="mt-6 grid gap-4 md:grid-cols-4">
-        <div className={`rounded-2xl border p-4 bg-emerald-50 border-emerald-200 text-emerald-700`}>
-          <p className="text-xs uppercase tracking-[0.2em]">Present</p>
-          <p className="mt-2 text-2xl font-bold">{todayOverallSummary.present}</p>
-        </div>
-        <div className={`rounded-2xl border p-4 bg-rose-50 border-rose-200 text-rose-700`}>
-          <p className="text-xs uppercase tracking-[0.2em]">Absent</p>
-          <p className="mt-2 text-2xl font-bold">{todayOverallSummary.absent}</p>
-        </div>
-        <div className={`rounded-2xl border p-4 bg-amber-50 border-amber-200 text-amber-700`}>
-          <p className="text-xs uppercase tracking-[0.2em]">Late</p>
-          <p className="mt-2 text-2xl font-bold">{todayOverallSummary.late}</p>
-        </div>
-        <div className={`rounded-2xl border p-4 bg-indigo-50 border-indigo-200 text-indigo-700`}>
-          <p className="text-xs uppercase tracking-[0.2em]">Total</p>
-          <p className="mt-2 text-2xl font-bold">{todayOverallSummary.total}</p>
-        </div>
+      <div className="mt-5 grid grid-cols-2 gap-3 md:grid-cols-4">
+        {metricCards.map((card) => (
+          <div key={card.label} className={`rounded-2xl bg-gradient-to-br ${card.tone} p-4 text-white shadow-sm`}>
+            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-white/80">{card.label}</p>
+            <p className="mt-2 text-2xl font-bold">{dashboardLoading ? '…' : card.value}</p>
+          </div>
+        ))}
       </div>
-      <div className="mt-6 max-h-56 overflow-auto rounded-[1.5rem] border border-slate-200">
-        <div className="grid grid-cols-[1.2fr_0.6fr_0.6fr_0.6fr_0.6fr] gap-4 bg-slate-50 px-4 py-3 text-xs uppercase tracking-[0.22em] text-slate-500">
+      <p className="mt-2 text-xs text-slate-500">Counts are subject-wise entries: a student marked in two subjects counts twice.</p>
+      <div className="mt-4 max-h-56 overflow-auto rounded-2xl border border-slate-200">
+        <div className={`sticky top-0 grid grid-cols-[1.2fr_0.6fr_0.6fr_0.6fr_0.6fr] gap-4 px-4 py-3 ${tableHeadClass}`}>
           <span>Batch</span>
           <span>Present</span>
           <span>Absent</span>
@@ -341,15 +357,17 @@ export default function StudentDashboardPanel({
         <div className="divide-y divide-slate-100">
           {todayBatchWiseSummary.map((item) => (
             <div key={item.batch_name} className="grid grid-cols-[1.2fr_0.6fr_0.6fr_0.6fr_0.6fr] gap-4 px-4 py-3 text-sm text-slate-700">
-              <span>{item.batch_name}</span>
-              <span>{item.present}</span>
-              <span>{item.absent}</span>
-              <span>{item.late}</span>
+              <span className="font-medium text-slate-900">{item.batch_name}</span>
+              <span className="font-semibold text-emerald-700">{item.present}</span>
+              <span className="font-semibold text-rose-700">{item.absent}</span>
+              <span className="font-semibold text-amber-700">{item.late}</span>
               <span>{item.total}</span>
             </div>
           ))}
           {!todayBatchWiseSummary.length ? (
-            <div className="px-4 py-5 text-sm text-slate-500">Selected date ke liye attendance data available nahi hai.</div>
+            <div className="px-4 py-6 text-center text-sm text-slate-500">
+              {hasSelection ? 'No attendance was saved for this date.' : 'Select a class or batch above.'}
+            </div>
           ) : null}
         </div>
       </div>

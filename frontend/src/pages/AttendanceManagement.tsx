@@ -2,15 +2,28 @@ import { Component, type ErrorInfo, type ReactNode, useEffect, useMemo, useRef, 
 import { useLocation } from 'react-router-dom';
 import {
   Bell,
+  BarChart3,
+  Briefcase,
   CalendarDays,
+  CheckCircle2,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ClipboardCheck,
+  Download,
+  FileSpreadsheet,
+  FileText,
+  GraduationCap,
+  LayoutDashboard,
+  Loader2,
+  Plane,
+  Save,
   UserCheck,
   Users,
+  XCircle,
 } from 'lucide-react';
 
 import { Alert } from '@components/Alert';
-import { LoadingSpinner } from '@components/LoadingSpinner';
 import { apiService, isRequestCanceled } from '@services/api';
 import { useAuthStore } from '@store/auth';
 import { useAuth } from '@/contexts/AuthProvider';
@@ -44,7 +57,13 @@ import {
   deleteAllButtonClass,
   staffStatusClass,
   staffCalendarShadeClass,
+  fieldLabelClass,
+  primaryButtonClass,
+  secondaryButtonClass,
+  statusLabel,
+  tableHeadClass,
 } from '../modules/attendance/utils/styleUtils';
+import { collectAllPages } from '../modules/attendance/utils/paging';
 import {
   formatDate,
   formatCalendarMonthLabel,
@@ -55,6 +74,8 @@ import {
   parseCalendarDate,
   dateToKeyFromDate,
   toDateKey,
+  todayDateKey,
+  monthLeadingBlankDays,
 } from '../modules/attendance/utils/dateUtils';
 import {
   toArray,
@@ -71,13 +92,33 @@ import {
 
 type TabKey = 'overview' | 'student' | 'staff' | 'leaves' | 'reports';
 
-const tabs: Array<{ key: TabKey; label: string }> = [
-  { key: 'overview', label: 'Overview' },
-  { key: 'student', label: 'Student Attendance' },
-  { key: 'staff', label: 'Staff Attendance' },
-  { key: 'leaves', label: 'Leave Management' },
-  { key: 'reports', label: 'Reports' },
+const tabs: Array<{ key: TabKey; label: string; icon: typeof Users }> = [
+  { key: 'overview', label: 'Overview', icon: LayoutDashboard },
+  { key: 'student', label: 'Student Attendance', icon: GraduationCap },
+  { key: 'staff', label: 'Staff Attendance', icon: Briefcase },
+  { key: 'leaves', label: 'Leave Management', icon: Plane },
+  { key: 'reports', label: 'Reports', icon: BarChart3 },
 ];
+
+type OverviewTodayStats = {
+  studentPresent: number;
+  studentAbsent: number;
+  studentTotal: number;
+  staffPresent: number;
+  staffAbsent: number;
+  staffMarked: number;
+  pendingLeaves: number | null;
+};
+
+const emptyOverviewTodayStats: OverviewTodayStats = {
+  studentPresent: 0,
+  studentAbsent: 0,
+  studentTotal: 0,
+  staffPresent: 0,
+  staffAbsent: 0,
+  staffMarked: 0,
+  pendingLeaves: null,
+};
 
 const initialHolidayForm = { title: '', holiday_date: '', description: '' };
 const initialLeaveForm = {
@@ -117,9 +158,13 @@ function AttendanceManagementContent() {
   const [reportData, setReportData] = useState<AttendanceReportResponse | null>(null);
   const [holidayForm, setHolidayForm] = useState(initialHolidayForm);
   const [leaveForm, setLeaveForm] = useState(initialLeaveForm);
+  const [overviewToday, setOverviewToday] = useState<OverviewTodayStats>(emptyOverviewTodayStats);
+  const [reportLoading, setReportLoading] = useState(false);
+  const [exportingFormat, setExportingFormat] = useState<'' | 'excel' | 'pdf' | 'csv'>('');
+  const [staffSaving, setStaffSaving] = useState(false);
 
   const [staffFilters, setStaffFilters] = useState({
-    date: new Date().toISOString().slice(0, 10),
+    date: todayDateKey(),
     staffType: 'all' as 'all' | 'teaching' | 'non_teaching',
     department: '',
     dashboardDepartment: '',
@@ -263,20 +308,40 @@ function AttendanceManagementContent() {
       try {
         debugAttendanceLoader('loadOverviewData.start', { initial, force });
         initial ? setLoading(true) : setTabLoading(true);
-        let normalizedOverview: AttendanceOverview | null = null;
-        const overviewRes = await apiService.getAttendanceOverview();
-        normalizedOverview = normalizeOverview(overviewRes.data);
+        // All four reads start together: the overview used to be awaited first and
+        // only then were today's numbers requested, so the cards waited for both in turn.
+        // Today's numbers are optional (a role may not see every part).
+        const today = todayDateKey();
+        const [overviewRes, studentToday, staffToday, pendingLeavesRes] = await Promise.all([
+          apiService.getAttendanceOverview(),
+          apiService.getStudentAttendanceDashboardSummary({ school_id: effectiveSchoolId, date: today }).catch(() => null),
+          apiService.getStaffAttendanceDashboard({ school_id: effectiveSchoolId, date_from: today, date_to: today }).catch(() => null),
+          apiService.listAttendanceLeaves({ school_id: effectiveSchoolId, status: 'pending' }).catch(() => null),
+        ]);
+        const normalizedOverview: AttendanceOverview | null = normalizeOverview(overviewRes.data);
         setOverview(normalizedOverview);
         if (normalizedOverview) {
           setNotifications(normalizedOverview.notifications);
           setHolidays(normalizedOverview.holidays);
         }
+        const staffSummary = staffToday?.data || {};
+        const staffPresent = Number(staffSummary.present_count || 0) + Number(staffSummary.late_count || 0) + Number(staffSummary.half_day_count || 0);
+        const staffAbsent = Number(staffSummary.absent_count || 0);
+        setOverviewToday({
+          studentPresent: Number(studentToday?.data?.present_count || 0) + Number(studentToday?.data?.late_count || 0),
+          studentAbsent: Number(studentToday?.data?.absent_count || 0),
+          studentTotal: Number(studentToday?.data?.total_count || 0),
+          staffPresent,
+          staffAbsent,
+          staffMarked: staffPresent + staffAbsent,
+          pendingLeaves: pendingLeavesRes ? toArray<AttendanceLeave>(pendingLeavesRes.data).length : null,
+        });
         lastOverviewRefreshAtRef.current = Date.now();
         overviewPendingRefreshRef.current = false;
         setLoadedTabs((current) => ({ ...current, overview: true }));
       } catch (error: any) {
         console.error('Failed to load attendance module', error);
-        setAlert({ type: 'error', message: getApiErrorMessage(error, 'Attendance module load nahi ho paaya.') });
+        setAlert({ type: 'error', message: getApiErrorMessage(error, 'Could not load the attendance module.') });
       } finally {
         debugAttendanceLoader('loadOverviewData.end', { initial, force });
         initial ? setLoading(false) : setTabLoading(false);
@@ -324,7 +389,7 @@ function AttendanceManagementContent() {
         debugAttendanceLoader('loadStudentTab.canceled');
         return;
       }
-      setAlert({ type: 'error', message: getApiErrorMessage(error, 'Student attendance load nahi hua.') });
+      setAlert({ type: 'error', message: getApiErrorMessage(error, 'Could not load student attendance.') });
     } finally {
       debugAttendanceLoader('loadStudentTab.end');
       setLoading(false);
@@ -360,7 +425,7 @@ function AttendanceManagementContent() {
           debugAttendanceLoader('loadStaffTab.canceled');
           return;
         }
-        setAlert({ type: 'error', message: getApiErrorMessage(error, 'Staff attendance load nahi hua.') });
+        setAlert({ type: 'error', message: getApiErrorMessage(error, 'Could not load staff attendance.') });
       } finally {
         debugAttendanceLoader('loadStaffTab.end');
         setLoading(false);
@@ -417,7 +482,7 @@ function AttendanceManagementContent() {
         debugAttendanceLoader('loadLeavesTab.canceled');
         return;
       }
-      setAlert({ type: 'error', message: getApiErrorMessage(error, 'Leave module load nahi hua.') });
+      setAlert({ type: 'error', message: getApiErrorMessage(error, 'Could not load leave requests.') });
     } finally {
       debugAttendanceLoader('loadLeavesTab.end');
       setLoading(false);
@@ -884,7 +949,7 @@ function AttendanceManagementContent() {
         ),
       });
     } catch (error: any) {
-      setAlert({ type: 'error', message: getApiErrorMessage(error, 'Staff marking load nahi hua.') });
+      setAlert({ type: 'error', message: getApiErrorMessage(error, 'Could not load staff for marking.') });
     }
   };
 
@@ -925,7 +990,7 @@ function AttendanceManagementContent() {
         debugAttendanceLoader('loadStaffRecords.canceled', { requestKey });
         return;
       }
-      setAlert({ type: 'error', message: getApiErrorMessage(error, 'Staff records load nahi hue.') });
+      setAlert({ type: 'error', message: getApiErrorMessage(error, 'Could not load staff attendance records.') });
     } finally {
       debugAttendanceLoader('loadStaffRecords.end', { requestKey });
     }
@@ -939,14 +1004,22 @@ function AttendanceManagementContent() {
     try {
       debugAttendanceLoader('loadStaffCalendarRecords.start');
       const monthRange = getMonthRange(staffFilters.date);
-      const response = await apiService.listStaffAttendanceRecords({
-        school_id: effectiveSchoolId,
-        department: staffFilters.department || undefined,
-        date_from: monthRange.from || undefined,
-        date_to: monthRange.to || undefined,
-        limit: 200,
-      });
-      setStaffCalendarRecords(toArray<StaffAttendanceRecord>(response.data));
+      // A month of staff attendance is more than one page (e.g. 67 staff x 30 days); read every page.
+      const monthRecords = await collectAllPages<StaffAttendanceRecord>(async (skip, limit) =>
+        toArray<StaffAttendanceRecord>(
+          (
+            await apiService.listStaffAttendanceRecords({
+              school_id: effectiveSchoolId,
+              department: staffFilters.department || undefined,
+              date_from: monthRange.from || undefined,
+              date_to: monthRange.to || undefined,
+              skip,
+              limit,
+            })
+          ).data,
+        ),
+      );
+      setStaffCalendarRecords(monthRecords);
     } catch {
       setStaffCalendarRecords([]);
     } finally {
@@ -972,11 +1045,12 @@ function AttendanceManagementContent() {
   };
 
   const handleSaveStaffAttendance = async () => {
-    if (!staffMarking) return;
+    if (!staffMarking || !staffMarking.staff.length) return;
+    setStaffSaving(true);
     try {
+      // marked_by is left out on purpose: the server records the signed-in user's name.
       await apiService.saveStaffAttendance({
         date: staffFilters.date,
-        marked_by: 'HR Admin',
         entries: staffMarking.staff.map((item) => ({
           staff_member_id: item.staff_member_id,
           status: item.status,
@@ -984,10 +1058,12 @@ function AttendanceManagementContent() {
           check_out: item.check_out,
         })),
       });
-      setAlert({ type: 'success', message: 'Staff attendance save ho gayi.' });
+      setAlert({ type: 'success', message: 'Staff attendance saved.' });
       await refreshStaffTabViews({ includeOverview: true, forceOverview: true });
     } catch (error: any) {
-      setAlert({ type: 'error', message: getApiErrorMessage(error, 'Staff attendance save nahi hui.') });
+      setAlert({ type: 'error', message: getApiErrorMessage(error, 'Could not save staff attendance.') });
+    } finally {
+      setStaffSaving(false);
     }
   };
 
@@ -1000,21 +1076,21 @@ function AttendanceManagementContent() {
         description: holidayForm.description || undefined,
       });
       setHolidayForm(initialHolidayForm);
-      setAlert({ type: 'success', message: 'Holiday add ho gayi.' });
+      setAlert({ type: 'success', message: 'Holiday added.' });
       await loadOverviewData({ force: true });
     } catch (error: any) {
-      setAlert({ type: 'error', message: error?.response?.data?.detail || 'Holiday add nahi hui.' });
+      setAlert({ type: 'error', message: error?.response?.data?.detail || 'Could not add the holiday.' });
     }
   };
 
   const handleCreateLeave = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!leaveForm.from_date || !leaveForm.to_date) {
-      setAlert({ type: 'error', message: 'Start date aur end date dono required hain.' });
+      setAlert({ type: 'error', message: 'Please choose both a start date and an end date.' });
       return;
     }
     if (leaveForm.from_date > leaveForm.to_date) {
-      setAlert({ type: 'error', message: 'End date start date se pehle nahi ho sakti.' });
+      setAlert({ type: 'error', message: 'The end date cannot be before the start date.' });
       return;
     }
     try {
@@ -1026,29 +1102,30 @@ function AttendanceManagementContent() {
         reason: leaveForm.reason || undefined,
       });
       setLeaveForm(initialLeaveForm);
-      setAlert({ type: 'success', message: 'Leave application submit ho gayi.' });
+      setAlert({ type: 'success', message: 'Leave application submitted.' });
       const response = await apiService.listAttendanceLeaves({ school_id: effectiveSchoolId });
       setLeaves(toArray<AttendanceLeave>(response.data));
       await refreshStaffLeaveViews();
       await loadOverviewData({ force: true });
     } catch (error: any) {
-      setAlert({ type: 'error', message: error?.response?.data?.detail || 'Leave apply nahi hui.' });
+      setAlert({ type: 'error', message: error?.response?.data?.detail || 'Could not submit the leave application.' });
     }
   };
 
   const handleLeaveDecision = async (leaveId: number, nextStatus: AttendanceLeaveStatus) => {
     try {
+      // The approver is taken from the signed-in user on the server. Sending a name here
+      // ("HR Admin") broke every approval: the column stores a profile id.
       await apiService.decideAttendanceLeave(leaveId, {
         status: nextStatus === 'approved' ? 'approved' : 'rejected',
-        approved_by: 'HR Admin',
       });
-      setAlert({ type: 'success', message: `Leave ${nextStatus} ho gayi.` });
+      setAlert({ type: 'success', message: `Leave ${nextStatus}.` });
       const response = await apiService.listAttendanceLeaves({ school_id: effectiveSchoolId });
       setLeaves(toArray<AttendanceLeave>(response.data));
       await refreshStaffLeaveViews();
       await loadOverviewData({ force: true });
     } catch (error: any) {
-      setAlert({ type: 'error', message: error?.response?.data?.detail || 'Leave decision save nahi hua.' });
+      setAlert({ type: 'error', message: error?.response?.data?.detail || 'Could not save the leave decision.' });
     }
   };
 
@@ -1056,10 +1133,10 @@ function AttendanceManagementContent() {
     if (!window.confirm('Delete this notification?')) return;
     try {
       await apiService.deleteAttendanceNotification(notificationId);
-      setAlert({ type: 'success', message: 'Notification delete ho gayi.' });
+      setAlert({ type: 'success', message: 'Notification deleted.' });
       await loadOverviewData({ force: true });
     } catch (error: any) {
-      setAlert({ type: 'error', message: getApiErrorMessage(error, 'Notification delete nahi hui.') });
+      setAlert({ type: 'error', message: getApiErrorMessage(error, 'Could not delete the notification.') });
     }
   };
 
@@ -1067,10 +1144,10 @@ function AttendanceManagementContent() {
     if (!window.confirm('Delete this holiday?')) return;
     try {
       await apiService.deleteAttendanceHoliday(holidayId);
-      setAlert({ type: 'success', message: 'Holiday delete ho gayi.' });
+      setAlert({ type: 'success', message: 'Holiday deleted.' });
       await loadOverviewData({ force: true });
     } catch (error: any) {
-      setAlert({ type: 'error', message: getApiErrorMessage(error, 'Holiday delete nahi hui.') });
+      setAlert({ type: 'error', message: getApiErrorMessage(error, 'Could not delete the holiday.') });
     }
   };
 
@@ -1078,10 +1155,10 @@ function AttendanceManagementContent() {
     if (!window.confirm('Delete this staff attendance record?')) return;
     try {
       await apiService.deleteStaffAttendanceRecord(recordId);
-      setAlert({ type: 'success', message: 'Staff attendance record delete ho gaya.' });
+      setAlert({ type: 'success', message: 'Staff attendance record deleted.' });
       await refreshStaffTabViews({ includeOverview: true, forceOverview: true });
     } catch (error: any) {
-      setAlert({ type: 'error', message: getApiErrorMessage(error, 'Staff attendance record delete nahi hua.') });
+      setAlert({ type: 'error', message: getApiErrorMessage(error, 'Could not delete the staff attendance record.') });
     }
   };
 
@@ -1089,13 +1166,13 @@ function AttendanceManagementContent() {
     if (!window.confirm('Delete this leave request?')) return;
     try {
       await apiService.deleteAttendanceLeave(leaveId);
-      setAlert({ type: 'success', message: 'Leave request delete ho gayi.' });
+      setAlert({ type: 'success', message: 'Leave request deleted.' });
       const response = await apiService.listAttendanceLeaves({ school_id: effectiveSchoolId });
       setLeaves(toArray<AttendanceLeave>(response.data));
       await refreshStaffLeaveViews();
       await loadOverviewData({ force: true });
     } catch (error: any) {
-      setAlert({ type: 'error', message: getApiErrorMessage(error, 'Leave request delete nahi hui.') });
+      setAlert({ type: 'error', message: getApiErrorMessage(error, 'Could not delete the leave request.') });
     }
   };
 
@@ -1104,13 +1181,13 @@ function AttendanceManagementContent() {
     try {
       const response = await apiService.deleteAllAttendanceNotifications();
       if (response.data?.mode === 'approval_required') {
-        setAlert({ type: 'success', message: response.data?.message || 'Delete all notifications request bhej di gayi hai.' });
+        setAlert({ type: 'info', message: response.data?.message || 'Request to delete all notifications sent for approval.' });
         return;
       }
-      setAlert({ type: 'success', message: 'All notifications delete ho gayi.' });
+      setAlert({ type: 'success', message: 'All notifications deleted.' });
       await loadOverviewData({ force: true });
     } catch (error: any) {
-      setAlert({ type: 'error', message: getApiErrorMessage(error, 'All notifications delete nahi hui.') });
+      setAlert({ type: 'error', message: getApiErrorMessage(error, 'Could not delete the notifications.') });
     }
   };
 
@@ -1119,18 +1196,18 @@ function AttendanceManagementContent() {
     try {
       const response = await apiService.deleteAllAttendanceHolidays();
       if (response.data?.mode === 'approval_required') {
-        setAlert({ type: 'success', message: response.data?.message || 'Delete all holidays request bhej di gayi hai.' });
+        setAlert({ type: 'info', message: response.data?.message || 'Request to delete all holidays sent for approval.' });
         return;
       }
-      setAlert({ type: 'success', message: 'All holidays delete ho gayi.' });
+      setAlert({ type: 'success', message: 'All holidays deleted.' });
       await loadOverviewData({ force: true });
     } catch (error: any) {
-      setAlert({ type: 'error', message: getApiErrorMessage(error, 'All holidays delete nahi hui.') });
+      setAlert({ type: 'error', message: getApiErrorMessage(error, 'Could not delete the holidays.') });
     }
   };
 
   const handleDeleteAllStaffRecords = async () => {
-    if (!window.confirm(`Current filters ke hisaab se saare staff attendance records ${isPlatformSuperAdmin ? 'delete' : 'delete request'} karne hain?`)) return;
+    if (!window.confirm(isPlatformSuperAdmin ? 'Delete every staff attendance record that matches the current filters?' : 'Send a request to delete every staff attendance record that matches the current filters? A Super Admin must approve it.')) return;
     try {
       const response = await apiService.deleteAllStaffAttendanceRecords({
         school_id: effectiveSchoolId,
@@ -1140,13 +1217,13 @@ function AttendanceManagementContent() {
         date_to: staffFilters.recordDate || undefined,
       });
       if (response.data?.mode === 'approval_required') {
-        setAlert({ type: 'success', message: response.data?.message || 'Staff attendance bulk delete request bhej di gayi hai.' });
+        setAlert({ type: 'info', message: response.data?.message || 'Delete request sent for Super Admin approval.' });
         return;
       }
-      setAlert({ type: 'success', message: 'Filtered staff attendance records delete ho gaye.' });
+      setAlert({ type: 'success', message: 'Matching staff attendance records deleted.' });
       await refreshStaffTabViews({ includeOverview: true, forceOverview: true });
     } catch (error: any) {
-      setAlert({ type: 'error', message: getApiErrorMessage(error, 'Staff attendance records delete nahi hue.') });
+      setAlert({ type: 'error', message: getApiErrorMessage(error, 'Could not delete the staff attendance records.') });
     }
   };
 
@@ -1155,20 +1232,21 @@ function AttendanceManagementContent() {
     try {
       const response = await apiService.deleteAllAttendanceLeaves({ school_id: effectiveSchoolId });
       if (response.data?.mode === 'approval_required') {
-        setAlert({ type: 'success', message: response.data?.message || 'Delete all leave requests request bhej di gayi hai.' });
+        setAlert({ type: 'info', message: response.data?.message || 'Request to delete all leave requests sent for approval.' });
         return;
       }
-      setAlert({ type: 'success', message: 'All leave requests delete ho gayi.' });
+      setAlert({ type: 'success', message: 'All leave requests deleted.' });
       const leavesResponse = await apiService.listAttendanceLeaves({ school_id: effectiveSchoolId });
       setLeaves(toArray<AttendanceLeave>(leavesResponse.data));
       await refreshStaffLeaveViews();
       await loadOverviewData({ force: true });
     } catch (error: any) {
-      setAlert({ type: 'error', message: getApiErrorMessage(error, 'All leave requests delete nahi hui.') });
+      setAlert({ type: 'error', message: getApiErrorMessage(error, 'Could not delete the leave requests.') });
     }
   };
 
   const handleRunReport = async () => {
+    setReportLoading(true);
     try {
       const response = await apiService.getAttendanceReportData({
         report_type: reportFilters.report_type,
@@ -1188,7 +1266,9 @@ function AttendanceManagementContent() {
         rows: toArray((report as AttendanceReportResponse).rows),
       });
     } catch (error: any) {
-      setAlert({ type: 'error', message: error?.response?.data?.detail || 'Report load nahi hua.' });
+      setAlert({ type: 'error', message: error?.response?.data?.detail || 'Could not run the report.' });
+    } finally {
+      setReportLoading(false);
     }
   };
 
@@ -1202,6 +1282,7 @@ function AttendanceManagementContent() {
   };
 
   const handleExportReport = async (format: 'excel' | 'pdf' | 'csv') => {
+    setExportingFormat(format);
     try {
       const response = await apiService.exportAttendanceReport({
         report_type: reportFilters.report_type,
@@ -1215,144 +1296,174 @@ function AttendanceManagementContent() {
       const extension = format === 'excel' ? 'xlsx' : format;
       downloadBlob(response.data, `attendance-${reportFilters.report_type}.${extension}`);
     } catch (error: any) {
-      setAlert({ type: 'error', message: error?.response?.data?.detail || 'Report export nahi hua.' });
+      setAlert({ type: 'error', message: error?.response?.data?.detail || 'Could not export the report.' });
+    } finally {
+      setExportingFormat('');
     }
   };
 
+  const selectWrapClass = 'relative w-full overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm transition focus-within:border-indigo-300 focus-within:ring-4 focus-within:ring-indigo-100';
+  const selectClass = 'w-full cursor-pointer appearance-none bg-transparent px-4 py-3 pr-12 text-sm font-medium text-slate-800 outline-none';
+  const chevronClass = 'pointer-events-none absolute inset-y-0 right-0 flex w-10 items-center justify-center text-indigo-500';
+  const pendingLeaveCount = overviewToday.pendingLeaves ?? leaves.filter((item) => item.status === 'pending').length;
+  const staffCalendarLeadingBlanks = monthLeadingBlankDays(staffFilters.date);
+  const staffMarkingRows = staffMarking?.staff || [];
+  const staffMarkingCounts = {
+    total: staffMarkingRows.length,
+    present: staffMarkingRows.filter((row) => row.status === 'present').length,
+    absent: staffMarkingRows.filter((row) => row.status === 'absent').length,
+    late: staffMarkingRows.filter((row) => row.status === 'late').length,
+    halfDay: staffMarkingRows.filter((row) => row.status === 'half_day').length,
+  };
+  const leaveStatusPill = (status: string) =>
+    status === 'approved'
+      ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+      : status === 'rejected'
+        ? 'border-rose-200 bg-rose-50 text-rose-700'
+        : 'border-amber-200 bg-amber-50 text-amber-700';
+  const updateStaffRow = (staffMemberId: string | number, patch: Partial<StaffAttendanceMarkingRow>) =>
+    setStaffMarking((current) =>
+      current
+        ? {
+            ...current,
+            staff: current.staff.map((row) => (row.staff_member_id === staffMemberId ? { ...row, ...patch } : row)),
+          }
+        : current
+    );
+  const reportColumns = reportData?.rows.length
+    ? Object.keys(reportData.rows[0].values).filter((column) => column !== 'row_type')
+    : [];
+
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-50 via-white to-indigo-50">
-      <main className="mx-auto max-w-[1550px] p-3 sm:p-4 md:p-6 xl:p-8">
-        <section className="rounded-[2rem] bg-white p-4 shadow-xl sm:p-6 lg:p-8">
-          <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
+    <div className="min-h-screen bg-gradient-to-b from-indigo-50/60 via-slate-50 to-sky-50/40">
+      <main className="mx-auto max-w-[1550px] space-y-6 p-3 sm:p-4 md:p-6 xl:p-8">
+        <section className="relative overflow-hidden rounded-[1.75rem] bg-gradient-to-r from-indigo-700 via-sky-700 to-cyan-600 p-6 text-white shadow-lg md:p-8">
+          <UserCheck className="pointer-events-none absolute -right-6 -top-6 h-40 w-40 text-white/10" />
+          <div className="relative flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
             <div>
-              <p className="text-sm uppercase tracking-[0.2em] text-indigo-600">Admin Office</p>
-              <h1 className="mt-3 text-4xl font-bold text-slate-900">
-                {isTeacherSelfView ? 'Teacher Attendance Workspace' : 'Attendance Management System'}
+              <p className="text-xs font-semibold uppercase tracking-[0.24em] text-sky-100">Admin Office</p>
+              <h1 className="mt-2 text-3xl font-bold md:text-4xl">
+                {isTeacherSelfView ? 'My Attendance' : 'Attendance Management'}
               </h1>
-              <p className="mt-4 max-w-3xl text-slate-600">
+              <p className="mt-2 max-w-2xl text-sm text-sky-50/90 md:text-base">
                 {isTeacherSelfView
-                  ? 'Aapki class attendance, aapki attendance history, aur aapki leave requests yahin dikhenge.'
-                  : 'Student Attendance, Staff Attendance, Leave Management, Notifications, and Reports from one Admin Office workspace.'}
+                  ? 'Mark your class attendance, see your own attendance history and apply for leave.'
+                  : 'Mark student and staff attendance, handle leave requests and download reports in one place.'}
               </p>
             </div>
-            <div className="grid gap-3 grid-cols-2 sm:grid-cols-3">
-              <HeroMetric label="Students" value={`${overview?.student_count || 0}`} />
-              <HeroMetric label="Staff" value={`${overview?.staff_count || 0}`} />
+            <div className="flex flex-wrap items-center gap-3">
+              <HeroMetric label="Students" value={overview ? `${overview.student_count || 0}` : '—'} />
+              <HeroMetric label="Staff" value={overview ? `${overview.staff_count || 0}` : '—'} />
+              {canViewStudentTab && activeTab !== 'student' ? (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('student')}
+                  className="inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-semibold text-indigo-700 shadow-sm transition hover:bg-indigo-50"
+                >
+                  <ClipboardCheck className="h-4 w-4" />
+                  Mark Attendance
+                </button>
+              ) : null}
             </div>
-          </div>
-          <div className="mt-6 flex gap-2 overflow-x-auto rounded-[1.5rem] bg-slate-50 p-2">
-            {visibleTabs.map((tab) => (
-              <button
-                key={tab.key}
-                onClick={() => setActiveTab(tab.key)}
-                className={`shrink-0 rounded-full px-4 py-2.5 text-sm font-medium transition ${
-                  activeTab === tab.key
-                    ? 'bg-indigo-600 text-white shadow-md'
-                    : 'text-slate-600 hover:bg-white hover:text-slate-900'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
           </div>
         </section>
 
-        {alert ? (
-          <div className="mt-6">
-            <Alert message={alert.message} type={alert.type} onClose={() => setAlert(null)} />
+        <nav className="flex gap-2 overflow-x-auto rounded-2xl border border-slate-200/70 bg-white p-1.5 shadow-sm">
+          {visibleTabs.map((tab) => {
+            const TabIcon = tab.icon;
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={() => setActiveTab(tab.key)}
+                className={`inline-flex shrink-0 items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition ${
+                  activeTab === tab.key
+                    ? 'bg-gradient-to-r from-indigo-600 to-sky-600 text-white shadow-sm'
+                    : 'text-slate-600 hover:bg-indigo-50 hover:text-indigo-700'
+                }`}
+              >
+                <TabIcon className="h-4 w-4" />
+                {tab.label}
+              </button>
+            );
+          })}
+        </nav>
+
+        {alert ? <Alert message={alert.message} type={alert.type} onClose={() => setAlert(null)} /> : null}
+
+        {loading || tabLoading ? (
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            {Array.from({ length: 4 }, (_, index) => (
+              <div key={index} className="h-28 animate-pulse rounded-2xl bg-white shadow-sm" />
+            ))}
           </div>
         ) : null}
 
-        {loading ? (
-          <div className="mt-6">
-            <LoadingSpinner message="Attendance Management module load ho raha hai..." />
-          </div>
-        ) : null}
-
-        {tabLoading ? (
-          <div className="mt-6">
-            <LoadingSpinner message="Attendance tab load ho raha hai..." />
-          </div>
-        ) : null}
-
-        {!isTeacherSelfView && activeTab === 'overview' ? (
-          <div className="mt-6 grid gap-6">
-            <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-              <StatCard label="Notifications" value={`${notifications.length}`} icon={Bell} tone="indigo" />
-              <StatCard label="Pending Leaves" value={`${leaves.filter((item) => item.status === 'pending').length}`} icon={ClipboardCheck} tone="amber" />
-              <StatCard label="Departments" value={`${overview?.department_options?.length || 0}`} icon={UserCheck} tone="emerald" />
-              <StatCard label="Holidays" value={`${holidays.length}`} icon={CalendarDays} tone="rose" />
-            </section>
-
-            <section className="grid gap-6 xl:grid-cols-2">
-              <div className={sectionClass}>
-                <h2 className="text-2xl font-bold text-slate-900">Student Overview</h2>
-                <div className="mt-6 grid gap-4 md:grid-cols-3">
-                  <SmallMetricCard label="Total Students" value={`${overview?.student_count || 0}`} tone="indigo" />
-                  <SmallMetricCard label="Present" value={`0`} tone="emerald" />
-                  <SmallMetricCard label="Absent" value={`0`} tone="rose" />
-                </div>
-              </div>
-              <div className={sectionClass}>
-                <h2 className="text-2xl font-bold text-slate-900">Staff Overview</h2>
-                <div className="mt-6 grid gap-4 md:grid-cols-3">
-                  <SmallMetricCard label="Total Staff" value={`${overview?.staff_count || 0}`} tone="indigo" />
-                  <SmallMetricCard label="Present" value={`${staffDashboard?.present_count || 0}`} tone="emerald" />
-                  <SmallMetricCard label="Absent" value={`${staffDashboard?.absent_count || 0}`} tone="rose" />
-                </div>
-              </div>
+        {!isTeacherSelfView && activeTab === 'overview' && !loading ? (
+          <div className="grid gap-6">
+            <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+              <StatCard label="Students present today" value={`${overviewToday.studentPresent}`} hint={`${overviewToday.studentAbsent} absent · subject-wise entries`} icon={GraduationCap} tone="emerald" />
+              <StatCard label="Staff present today" value={`${overviewToday.staffPresent}`} hint={`${overviewToday.staffAbsent} absent · ${overviewToday.staffMarked} of ${overview?.staff_count || 0} marked`} icon={Briefcase} tone="sky" />
+              <StatCard label="Pending leaves" value={`${pendingLeaveCount}`} hint="Waiting for approval" icon={Plane} tone="amber" />
+              <StatCard label="Holidays" value={`${holidays.length}`} hint={`${overview?.department_options?.length || 0} departments`} icon={CalendarDays} tone="violet" />
             </section>
 
             <section className="grid gap-6 xl:grid-cols-[1.1fr_0.9fr]">
               <div className={sectionClass}>
-                <div className="flex items-center justify-between gap-4">
-                  <h2 className="text-2xl font-bold text-slate-900">Recent Notifications</h2>
-                  <button type="button" onClick={handleDeleteAllNotifications} className={deleteAllButtonClass}>
-                    {isPlatformSuperAdmin ? 'Delete All' : 'Request Delete All'}
-                  </button>
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <SectionTitle icon={Bell} title="Recent Notifications" subtitle="Absences, leave requests and decisions." tone="from-indigo-500 to-sky-500" />
+                  {notifications.length ? (
+                    <button type="button" onClick={handleDeleteAllNotifications} className={deleteAllButtonClass}>
+                      {isPlatformSuperAdmin ? 'Delete All' : 'Request Delete All'}
+                    </button>
+                  ) : null}
                 </div>
-                <div className="mt-6 space-y-3">
+                <div className="mt-5 space-y-3">
                   {notifications.map((item) => (
-                    <div key={item.id} className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-                      <div className="flex items-start justify-between gap-4">
+                    <div key={item.id} className="flex items-start justify-between gap-4 rounded-2xl border border-slate-200/80 bg-slate-50/60 p-4">
+                      <div className="flex items-start gap-3">
+                        <span className="mt-0.5 rounded-full bg-indigo-100 p-1.5 text-indigo-600"><Bell className="h-3.5 w-3.5" /></span>
                         <div>
                           <p className="text-sm font-semibold text-slate-900">{item.message}</p>
-                          <p className="mt-1 text-sm text-slate-500">{item.notification_type}</p>
-                        </div>
-                        <div className="flex flex-col items-end gap-2">
-                          <span className="text-xs text-slate-400">{formatDate(item.created_at)}</span>
-                          <button type="button" onClick={() => handleDeleteNotification(item.id)} className={deleteButtonClass}>
-                            Delete
-                          </button>
+                          <p className="mt-1 text-xs text-slate-500">{statusLabel(item.notification_type)} · {formatDate(item.created_at)}</p>
                         </div>
                       </div>
+                      <button type="button" onClick={() => handleDeleteNotification(item.id)} className={deleteButtonClass}>
+                        Delete
+                      </button>
                     </div>
                   ))}
+                  {!notifications.length ? (
+                    <EmptyState icon={Bell} title="No notifications" text="New absences and leave updates will show up here." />
+                  ) : null}
                 </div>
               </div>
 
               <div className={sectionClass}>
-                <div className="flex items-center justify-between gap-4">
-                  <h2 className="text-2xl font-bold text-slate-900">Holiday Calendar</h2>
-                  <button type="button" onClick={handleDeleteAllHolidays} className={deleteAllButtonClass}>
-                    {isPlatformSuperAdmin ? 'Delete All' : 'Request Delete All'}
-                  </button>
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <SectionTitle icon={CalendarDays} title="Holiday Calendar" subtitle="Add holidays from the Staff Attendance tab." tone="from-violet-500 to-fuchsia-500" />
+                  {holidays.length ? (
+                    <button type="button" onClick={handleDeleteAllHolidays} className={deleteAllButtonClass}>
+                      {isPlatformSuperAdmin ? 'Delete All' : 'Request Delete All'}
+                    </button>
+                  ) : null}
                 </div>
-                <div className="mt-6 space-y-3">
+                <div className="mt-5 space-y-3">
                   {holidays.map((holiday) => (
-                    <div key={holiday.id} className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-                      <div className="flex items-start justify-between gap-3">
-                        <div>
-                          <p className="text-sm font-semibold text-slate-900">{holiday.title}</p>
-                          <p className="mt-1 text-sm text-slate-500">{formatDate(holiday.holiday_date)}</p>
-                          <p className="mt-2 text-sm text-slate-600">{holiday.description || 'No description'}</p>
-                        </div>
-                        <button type="button" onClick={() => handleDeleteHoliday(holiday.id)} className={deleteButtonClass}>
-                          Delete
-                        </button>
+                    <div key={holiday.id} className="flex items-start justify-between gap-3 rounded-2xl border border-violet-100 bg-violet-50/50 p-4">
+                      <div>
+                        <p className="text-sm font-semibold text-slate-900">{holiday.title}</p>
+                        <p className="mt-1 text-xs font-medium text-violet-700">{formatDate(holiday.holiday_date)}</p>
+                        {holiday.description ? <p className="mt-2 text-sm text-slate-600">{holiday.description}</p> : null}
                       </div>
+                      <button type="button" onClick={() => handleDeleteHoliday(holiday.id)} className={deleteButtonClass}>
+                        Delete
+                      </button>
                     </div>
                   ))}
+                  {!holidays.length ? (
+                    <EmptyState icon={CalendarDays} title="No holidays yet" text="Holidays you add will be listed here." />
+                  ) : null}
                 </div>
               </div>
             </section>
@@ -1360,193 +1471,194 @@ function AttendanceManagementContent() {
         ) : null}
 
         {activeTab === 'student' ? (
-          <div className="mt-6 grid gap-6">
-            <section className="grid gap-6 xl:grid-cols-[0.92fr_1.08fr]">
-              <MarkStudentAttendance
+          <section className="grid gap-6 xl:grid-cols-[0.95fr_1.05fr]">
+            <MarkStudentAttendance
+              students={students}
+              managedBatches={managedBatches}
+              subjects={subjects}
+              managedBatchOptions={managedBatchOptions}
+              managedClassOptions={managedClassOptions}
+              onAlert={setAlert}
+              onAttendanceSaved={() => refreshStudentTabViews({ includeOverview: true, forceOverview: true })}
+            />
+
+            <div className="grid min-w-0 gap-6">
+              <StudentRecordsPanel
+                isVisible={isStudentTabVisible}
+                refreshToken={studentPanelRefreshToken}
                 students={students}
                 managedBatches={managedBatches}
-                subjects={subjects}
                 managedBatchOptions={managedBatchOptions}
                 managedClassOptions={managedClassOptions}
                 onAlert={setAlert}
-                onAttendanceSaved={() => refreshStudentTabViews({ includeOverview: true, forceOverview: true })}
+                onRefresh={() => refreshStudentTabViews({ includeOverview: true, forceOverview: true })}
+                isPlatformSuperAdmin={isPlatformSuperAdmin}
               />
 
-                <div className="grid min-w-0 gap-6">
-                  <StudentRecordsPanel
-                    isVisible={isStudentTabVisible}
-                    refreshToken={studentPanelRefreshToken}
-                    students={students}
-                    managedBatches={managedBatches}
-                    managedBatchOptions={managedBatchOptions}
+              <div className={`${sectionClass} min-w-0`}>
+                <StudentDashboardPanel
+                  isVisible={isStudentTabVisible}
+                  refreshToken={studentPanelRefreshToken}
+                  students={students}
+                  managedBatchOptions={managedBatchOptions}
                   managedClassOptions={managedClassOptions}
                   onAlert={setAlert}
-                  onRefresh={() => refreshStudentTabViews({ includeOverview: true, forceOverview: true })}
                 />
-
-                  <div className={`${sectionClass} min-w-0`}>
-                    <StudentDashboardPanel
-                      isVisible={isStudentTabVisible}
-                      refreshToken={studentPanelRefreshToken}
-                      students={students}
-                      managedBatchOptions={managedBatchOptions}
-                      managedClassOptions={managedClassOptions}
-                      onAlert={setAlert}
-                    />
-                  </div>
-                </div>
-              </section>
-          </div>
+              </div>
+            </div>
+          </section>
         ) : null}
 
         {activeTab === 'staff' ? (
-          <div className="mt-6 grid gap-6">
-            <section className="grid gap-6 xl:grid-cols-[0.92fr_1.08fr]">
-              {!isTeacherSelfView ? (
+          <section className="grid gap-6 xl:grid-cols-[0.95fr_1.05fr]">
+            {!isTeacherSelfView ? (
               <div className={`${sectionClass} min-w-0`}>
-                <div>
-                  <h2 className="text-2xl font-bold text-slate-900">Mark Staff Attendance</h2>
-                  <p className="mt-2 text-sm text-slate-500">HR / Admin controlled daily attendance.</p>
-                </div>
-                <div className="mt-6 grid gap-4 md:grid-cols-4">
-                  <input type="date" value={staffFilters.date} onChange={(e) => setStaffFilters({ ...staffFilters, date: e.target.value })} className={inputClass} />
-                  <div className="relative w-full overflow-hidden rounded-2xl border border-sky-200 bg-sky-50 shadow-sm">
-                    <select
-                      value={staffFilters.staffType}
-                      onChange={(e) =>
-                        setStaffFilters({
-                          ...staffFilters,
-                          staffType: e.target.value as 'all' | 'teaching' | 'non_teaching',
-                          department: '',
-                        })
-                      }
-                      className={`w-full cursor-pointer appearance-none bg-transparent px-4 py-3 pr-16 text-sm font-medium text-slate-900 outline-none transition placeholder:text-slate-400 focus:bg-white focus:ring-4 focus:ring-slate-200/70`}
-                      style={{ backgroundImage: 'none' }}
-                    >
-                      <option value="all">All Staff</option>
-                      <option value="teaching">Teaching</option>
-                      <option value="non_teaching">Non-Teaching</option>
-                    </select>
-                    <div className="pointer-events-none absolute inset-y-0 right-0 flex w-12 items-center justify-center border-l border-sky-200 bg-white/80 text-sky-700">
-                      <ChevronDown className="h-4 w-4" />
+                <SectionTitle icon={Briefcase} title="Mark Staff Attendance" subtitle="Daily attendance for teaching and non-teaching staff." tone="from-sky-500 to-cyan-500" />
+                <div className="mt-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                  <div>
+                    <label className={fieldLabelClass}>Date</label>
+                    <input type="date" value={staffFilters.date} onChange={(e) => setStaffFilters({ ...staffFilters, date: e.target.value })} className={inputClass} />
+                  </div>
+                  <div>
+                    <label className={fieldLabelClass}>Staff type</label>
+                    <div className={selectWrapClass}>
+                      <select
+                        value={staffFilters.staffType}
+                        onChange={(e) =>
+                          setStaffFilters({
+                            ...staffFilters,
+                            staffType: e.target.value as 'all' | 'teaching' | 'non_teaching',
+                            department: '',
+                          })
+                        }
+                        className={selectClass}
+                        style={{ backgroundImage: 'none' }}
+                      >
+                        <option value="all">All staff</option>
+                        <option value="teaching">Teaching</option>
+                        <option value="non_teaching">Non-teaching</option>
+                      </select>
+                      <div className={chevronClass}><ChevronDown className="h-4 w-4" /></div>
                     </div>
                   </div>
-                  <div className="relative w-full overflow-hidden rounded-2xl border border-sky-200 bg-sky-50 shadow-sm">
-                    <select value={staffFilters.department} onChange={(e) => setStaffFilters({ ...staffFilters, department: e.target.value })} className={`w-full cursor-pointer appearance-none bg-transparent px-4 py-3 pr-16 text-sm font-medium text-slate-900 outline-none transition placeholder:text-slate-400 focus:bg-white focus:ring-4 focus:ring-slate-200/70`} style={{ backgroundImage: 'none' }}>
-                      <option value="">Department</option>
-                      {markStaffDepartmentOptions.map((item) => <option key={item} value={item}>{item}</option>)}
-                    </select>
-                    <div className="pointer-events-none absolute inset-y-0 right-0 flex w-12 items-center justify-center border-l border-sky-200 bg-white/80 text-sky-700">
-                      <ChevronDown className="h-4 w-4" />
+                  <div>
+                    <label className={fieldLabelClass}>Department</label>
+                    <div className={selectWrapClass}>
+                      <select value={staffFilters.department} onChange={(e) => setStaffFilters({ ...staffFilters, department: e.target.value })} className={selectClass} style={{ backgroundImage: 'none' }}>
+                        <option value="">Select department</option>
+                        {markStaffDepartmentOptions.map((item) => <option key={item} value={item}>{item}</option>)}
+                      </select>
+                      <div className={chevronClass}><ChevronDown className="h-4 w-4" /></div>
                     </div>
                   </div>
-                  <input value={staffFilters.search} onChange={(e) => setStaffFilters({ ...staffFilters, search: e.target.value })} className={inputClass} placeholder="Search staff" />
+                  <div>
+                    <label className={fieldLabelClass}>Search</label>
+                    <input
+                      value={staffFilters.search}
+                      onChange={(e) => setStaffFilters({ ...staffFilters, search: e.target.value })}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') void loadStaffMarking();
+                      }}
+                      className={inputClass}
+                      placeholder="Staff name or ID"
+                    />
+                  </div>
                 </div>
-                <button onClick={loadStaffMarking} className="mt-4 rounded-full bg-indigo-600 px-5 py-3 text-sm font-semibold text-white hover:bg-indigo-700">
-                  Load Staff
-                </button>
+                <div className="mt-4 flex flex-wrap items-center gap-2">
+                  <button type="button" onClick={loadStaffMarking} disabled={!staffFilters.department} className={secondaryButtonClass}>
+                    <Users className="h-4 w-4" />
+                    Load Staff
+                  </button>
+                  {staffMarkingCounts.total ? (
+                    <>
+                      <span className="rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700">Present: {staffMarkingCounts.present}</span>
+                      <span className="rounded-full border border-rose-200 bg-rose-50 px-3 py-1 text-xs font-semibold text-rose-700">Absent: {staffMarkingCounts.absent}</span>
+                      <span className="rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-700">Late: {staffMarkingCounts.late}</span>
+                      <span className="rounded-full border border-orange-200 bg-orange-50 px-3 py-1 text-xs font-semibold text-orange-700">Half day: {staffMarkingCounts.halfDay}</span>
+                    </>
+                  ) : null}
+                </div>
 
-                  <div className="mt-6 max-h-[26rem] overflow-auto rounded-[1.5rem] border border-slate-200">
-                  <div className="grid min-w-[58rem] grid-cols-[0.9fr_1.2fr_1fr_1.1fr_0.8fr_0.8fr] gap-4 bg-slate-50 px-4 py-3 text-xs uppercase tracking-[0.22em] text-slate-500">
+                <div className="mt-5 max-h-[26rem] overflow-auto rounded-2xl border border-slate-200">
+                  <div className={`sticky top-0 z-10 grid min-w-[58rem] grid-cols-[0.8fr_1.2fr_1fr_1.4fr_0.75fr_0.75fr] gap-4 px-4 py-3 ${tableHeadClass}`}>
                     <span>Staff ID</span>
                     <span>Name</span>
                     <span>Department</span>
                     <span>Status</span>
-                    <span>Check-In</span>
-                    <span>Check-Out</span>
+                    <span>Check-in</span>
+                    <span>Check-out</span>
                   </div>
                   <div className="divide-y divide-slate-100">
-                    {staffMarking?.staff?.length ? staffMarking.staff.map((member) => (
-                      <div key={member.staff_member_id} className="grid min-w-[58rem] grid-cols-[0.9fr_1.2fr_1fr_1.1fr_0.8fr_0.8fr] gap-4 px-4 py-4 text-sm text-slate-700">
-                        <span>{member.staff_id}</span>
-                        <span>{member.staff_name}</span>
+                    {staffMarkingRows.length ? staffMarkingRows.map((member) => (
+                      <div key={member.staff_member_id} className={`grid min-w-[58rem] grid-cols-[0.8fr_1.2fr_1fr_1.4fr_0.75fr_0.75fr] items-start gap-4 px-4 py-3 text-sm text-slate-700 ${member.is_on_approved_leave ? 'bg-sky-50/60' : ''}`}>
+                        <span className="pt-1 font-mono text-xs text-slate-500">{member.staff_id}</span>
+                        <span className="pt-1 font-medium text-slate-900">{member.staff_name}</span>
                         <div>
-                          <p>{member.department || 'N/A'}</p>
+                          <p>{member.department || '—'}</p>
                           <p className="text-xs text-slate-500">{member.designation || 'Staff'}</p>
                           {member.is_on_approved_leave ? (
-                            <p className="mt-1 text-xs font-medium text-sky-700">
-                              Approved leave{member.leave_type ? `: ${String(member.leave_type).replace('_', ' ')}` : ''}
-                              {member.leave_reason ? ` | ${member.leave_reason}` : ''}
+                            <p className="mt-1 inline-flex rounded-full border border-sky-200 bg-sky-100 px-2 py-0.5 text-[11px] font-semibold text-sky-800">
+                              On approved leave{member.leave_type ? ` · ${statusLabel(member.leave_type)}` : ''}
                             </p>
                           ) : null}
+                          {member.is_on_approved_leave && member.leave_reason ? (
+                            <p className="mt-1 text-xs text-sky-700">{member.leave_reason}</p>
+                          ) : null}
                         </div>
-                        <div className="flex flex-wrap gap-2">
+                        <div className="flex flex-wrap gap-1.5">
                           {(['present', 'absent', 'late', 'half_day'] as StaffAttendanceStatus[]).map((status) => (
                             <button
                               key={status}
                               type="button"
-                              onClick={() =>
-                                setStaffMarking((current) =>
-                                  current
-                                    ? {
-                                        ...current,
-                                        staff: current.staff.map((row) =>
-                                          row.staff_member_id === member.staff_member_id ? { ...row, status } : row
-                                        ),
-                                      }
-                                    : current
-                                )
-                              }
+                              onClick={() => updateStaffRow(member.staff_member_id, { status })}
                               className={`${statusButtonBase} ${
-                                member.status === status ? staffStatusClass(status) : 'bg-slate-100 text-slate-600'
+                                member.status === status ? `${staffStatusClass(status)} shadow-sm` : 'bg-slate-100 text-slate-500 hover:bg-slate-200'
                               }`}
                             >
-                              {status}
+                              {statusLabel(status)}
                             </button>
                           ))}
                         </div>
                         <input
+                          type="time"
                           value={member.check_in || ''}
-                          onChange={(e) =>
-                            setStaffMarking((current) =>
-                              current
-                                ? {
-                                    ...current,
-                                    staff: current.staff.map((row) =>
-                                      row.staff_member_id === member.staff_member_id ? { ...row, check_in: e.target.value } : row
-                                    ),
-                                  }
-                                : current
-                            )
-                          }
-                          className="rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                          onChange={(e) => updateStaffRow(member.staff_member_id, { check_in: e.target.value })}
+                          className="w-full rounded-lg border border-slate-200 px-2 py-1.5 text-sm outline-none focus:border-indigo-300 focus:ring-4 focus:ring-indigo-100"
                         />
                         <input
+                          type="time"
                           value={member.check_out || ''}
-                          onChange={(e) =>
-                            setStaffMarking((current) =>
-                              current
-                                ? {
-                                    ...current,
-                                    staff: current.staff.map((row) =>
-                                      row.staff_member_id === member.staff_member_id ? { ...row, check_out: e.target.value } : row
-                                    ),
-                                  }
-                                : current
-                            )
-                          }
-                          className="rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                          onChange={(e) => updateStaffRow(member.staff_member_id, { check_out: e.target.value })}
+                          className="w-full rounded-lg border border-slate-200 px-2 py-1.5 text-sm outline-none focus:border-indigo-300 focus:ring-4 focus:ring-indigo-100"
                         />
                       </div>
                     )) : (
-                      <div className="px-4 py-8 text-center text-sm text-slate-500">
-                        Staff attendance data load nahi hua. Department select karke `Load Staff` dabayein.
-                      </div>
+                      <EmptyState
+                        icon={Users}
+                        title={staffFilters.department ? 'No staff found' : 'Choose a department'}
+                        text={staffFilters.department ? 'No active staff match this department and search.' : 'Pick a department above to load its staff for the selected date.'}
+                      />
                     )}
                   </div>
                 </div>
 
-                <button onClick={handleSaveStaffAttendance} className="mt-6 rounded-full bg-slate-900 px-5 py-3 text-sm font-semibold text-white hover:bg-slate-800">
-                  Save Attendance
-                </button>
+                <div className="mt-5 flex justify-end">
+                  <button type="button" onClick={handleSaveStaffAttendance} disabled={staffSaving || !staffMarkingRows.length} className={primaryButtonClass}>
+                    {staffSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+                    {staffSaving ? 'Saving...' : 'Save Attendance'}
+                  </button>
+                </div>
 
-                <div className="mt-6">
+                <div className="mt-6 rounded-2xl border border-slate-200 bg-gradient-to-b from-white to-sky-50/40 p-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                      <h3 className="text-lg font-semibold text-slate-900">Calendar View</h3>
-                      <p className="mt-1 text-sm font-medium text-slate-600">{staffCalendarMonthLabel}</p>
+                    <div className="flex items-center gap-2">
+                      <CalendarDays className="h-5 w-5 text-sky-600" />
+                      <div>
+                        <h3 className="text-base font-semibold text-slate-900">Monthly Calendar</h3>
+                        <p className="text-sm font-medium text-sky-700">{staffCalendarMonthLabel}</p>
+                      </div>
                     </div>
-                    <div className="flex flex-wrap items-center gap-3">
+                    <div className="flex flex-wrap items-center gap-2">
                       <input
                         type="month"
                         value={staffCalendarMonthInputValue}
@@ -1556,357 +1668,376 @@ function AttendanceManagementContent() {
                             date: applyMonthInputValue(current.date, e.target.value),
                           }))
                         }
-                        className={`${inputClass} min-w-[10rem]`}
+                        className={`${inputClass} min-w-[10rem] py-2`}
                       />
-                      <div className="inline-flex overflow-hidden rounded-full border border-slate-300 bg-white">
+                      <div className="inline-flex overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
                         <button
                           type="button"
-                          onClick={() =>
-                            setStaffFilters((current) => ({
-                              ...current,
-                              date: shiftMonthValue(current.date, -1),
-                            }))
-                          }
-                          className="px-4 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-100"
+                          onClick={() => setStaffFilters((current) => ({ ...current, date: shiftMonthValue(current.date, -1) }))}
+                          className="inline-flex items-center gap-1 px-3 py-2 text-sm font-medium text-slate-700 transition hover:bg-sky-50"
                         >
-                          Previous
+                          <ChevronLeft className="h-4 w-4" /> Prev
                         </button>
                         <button
                           type="button"
-                          onClick={() =>
-                            setStaffFilters((current) => ({
-                              ...current,
-                              date: shiftMonthValue(current.date, 1),
-                            }))
-                          }
-                          className="border-l border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-100"
+                          onClick={() => setStaffFilters((current) => ({ ...current, date: shiftMonthValue(current.date, 1) }))}
+                          className="inline-flex items-center gap-1 border-l border-slate-200 px-3 py-2 text-sm font-medium text-slate-700 transition hover:bg-sky-50"
                         >
-                          Next
+                          Next <ChevronRight className="h-4 w-4" />
                         </button>
                       </div>
                     </div>
                   </div>
-                  <p className="mt-2 text-sm text-slate-500">
-                    {staffFilters.department
-                      ? `Selected department: ${staffFilters.department}`
-                      : 'Showing approved leaves and attendance for all departments'}
-                  </p>
-                  <p className="mt-2 text-sm text-slate-600">
-                    Marked Dates:
-                    <span className="font-semibold text-slate-900">
-                      {' '}
-                      {staffCalendarMarkedDates.length
-                        ? staffCalendarMarkedDates.join(', ')
-                        : 'No marked dates in selected month'}
-                    </span>
+                  <p className="mt-2 text-xs text-slate-500">
+                    {staffFilters.department ? `Department: ${staffFilters.department}` : 'All departments'}
+                    {' · '}
+                    {staffCalendarMarkedDates.length
+                      ? `${staffCalendarMarkedDates.length} day${staffCalendarMarkedDates.length === 1 ? '' : 's'} with entries`
+                      : 'No entries in this month'}
                   </p>
                   <div className="mt-3 flex flex-wrap gap-2 text-xs">
-                    <span className="rounded-full border border-emerald-200 bg-emerald-100 px-3 py-1 text-emerald-800">Present shade</span>
-                    <span className="rounded-full border border-rose-200 bg-rose-100 px-3 py-1 text-rose-800">Absent shade</span>
-                    <span className="rounded-full border border-amber-200 bg-amber-100 px-3 py-1 text-amber-800">Late shade</span>
-                    <span className="rounded-full border border-orange-200 bg-orange-100 px-3 py-1 text-orange-800">Half day shade</span>
-                    <span className="rounded-full border border-sky-200 bg-sky-100 px-3 py-1 text-sky-800">Approved leave</span>
+                    <span className="rounded-full border border-emerald-200 bg-emerald-100 px-3 py-1 font-medium text-emerald-800">Present</span>
+                    <span className="rounded-full border border-rose-200 bg-rose-100 px-3 py-1 font-medium text-rose-800">Absent</span>
+                    <span className="rounded-full border border-amber-200 bg-amber-100 px-3 py-1 font-medium text-amber-800">Late</span>
+                    <span className="rounded-full border border-orange-200 bg-orange-100 px-3 py-1 font-medium text-orange-800">Half day</span>
+                    <span className="rounded-full border border-sky-200 bg-sky-100 px-3 py-1 font-medium text-sky-800">Approved leave</span>
                   </div>
-                  <div className="mt-4 grid grid-cols-7 gap-2">
+                  <div className="mt-4 grid grid-cols-7 gap-1.5 text-center text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                    {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((day) => <span key={day}>{day}</span>)}
+                  </div>
+                  <div className="mt-1.5 grid grid-cols-7 gap-1.5">
+                    {Array.from({ length: staffCalendarLeadingBlanks }, (_, index) => <div key={`blank-${index}`} />)}
                     {staffCalendar.map((record) => (
                       <div
                         key={record.id}
-                        className={`rounded-2xl border p-3 text-center text-xs transition ${staffCalendarShadeClass(record.status)}`}
+                        className={`rounded-xl border p-2 text-center text-xs transition ${staffCalendarShadeClass(record.status)}`}
+                        title={record.total ? `${record.present} present, ${record.absent} absent, ${record.late} late, ${record.half_day} half day, ${record.leave} on leave` : 'No entry'}
                       >
                         <p className="text-sm font-semibold">{record.day}</p>
-                        <p className="mt-1 capitalize">{record.status || 'N/A'}</p>
                         {record.total ? (
-                          <p className="mt-1 text-[11px] opacity-80">
-                            {record.present}P / {record.absent}A{record.leave ? ` / ${record.leave}L` : ''}
+                          <p className="mt-0.5 text-[10px] font-medium opacity-80">
+                            {record.present}P · {record.absent}A{record.leave ? ` · ${record.leave}L` : ''}
                           </p>
                         ) : (
-                          <p className="mt-1 text-[11px] opacity-70">No entry</p>
+                          <p className="mt-0.5 text-[10px] opacity-50">—</p>
                         )}
                       </div>
                     ))}
                   </div>
-                  <div className="mt-4 rounded-2xl border border-slate-200 bg-slate-50 p-4">
-                    <p className="text-sm font-semibold text-slate-900">
-                      Approved Leaves In Selected Month ({staffMonthlyApprovedLeaves.length})
-                    </p>
-                    <div className="mt-3 space-y-2 text-sm text-slate-600">
+                  <div className="mt-4 rounded-xl border border-sky-100 bg-white p-4">
+                    <p className="text-sm font-semibold text-slate-900">Approved leaves this month ({staffMonthlyApprovedLeaves.length})</p>
+                    <div className="mt-2 space-y-1.5 text-sm text-slate-600">
                       {staffMonthlyApprovedLeaveSummary.length ? (
                         staffMonthlyApprovedLeaveSummary.map((leave) => (
                           <p key={leave.id}>
-                            {leave.staff_name || `Staff #${leave.staff_member_id}`}: {formatDate(leave.from_date)} to {formatDate(leave.to_date)} ({leave.leaveDaysInMonth} day{leave.leaveDaysInMonth === 1 ? '' : 's'})
+                            <span className="font-medium text-slate-800">{leave.staff_name || 'Staff member'}</span>: {formatDate(leave.from_date)} to {formatDate(leave.to_date)} ({leave.leaveDaysInMonth} day{leave.leaveDaysInMonth === 1 ? '' : 's'} this month)
                           </p>
                         ))
                       ) : (
-                        <p>No approved leave matches the current month and department filter.</p>
+                        <p className="text-slate-500">No approved leave in this month for the selected department.</p>
                       )}
                     </div>
                   </div>
                 </div>
               </div>
-              ) : null}
+            ) : null}
 
-              <div className="grid min-w-0 gap-6">
-                <div className={`${sectionClass} min-w-0`}>
-                  <div className="flex flex-wrap items-center justify-between gap-4">
-                    <div>
-                      <h2 className="text-2xl font-bold text-slate-900">{isTeacherSelfView ? 'My Attendance Summary' : 'Staff Dashboard'}</h2>
-                      <p className="mt-2 text-sm text-slate-500">
-                        {isTeacherSelfView ? 'Sirf aapki attendance summary aur records dikh rahe hain.' : 'Department-wise attendance summary.'}
-                      </p>
-                    </div>
-                    <button onClick={loadStaffRecords} className="rounded-full border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100">
-                      Refresh Records
-                    </button>
-                  </div>
-                  <div className="mt-4 grid gap-4 md:grid-cols-2">
+            <div className="grid min-w-0 gap-6">
+              <div className={`${sectionClass} min-w-0`}>
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                  <SectionTitle
+                    icon={BarChart3}
+                    title={isTeacherSelfView ? 'My Attendance Summary' : 'Staff Dashboard'}
+                    subtitle={isTeacherSelfView ? 'Only your own attendance is shown.' : 'Department-wise summary for one day.'}
+                    tone="from-violet-500 to-indigo-500"
+                  />
+                  <button type="button" onClick={loadStaffRecords} className={secondaryButtonClass}>
+                    Refresh
+                  </button>
+                </div>
+                <div className="mt-5 grid gap-4 md:grid-cols-2">
+                  <div>
+                    <label className={fieldLabelClass}>Date</label>
                     <input
                       type="date"
                       value={staffFilters.dashboardDate}
                       onChange={(e) => setStaffFilters({ ...staffFilters, dashboardDate: e.target.value })}
                       className={inputClass}
                     />
-                    {!isTeacherSelfView ? (
-                      <div className="relative w-full overflow-hidden rounded-2xl border border-sky-200 bg-sky-50 shadow-sm">
+                  </div>
+                  {!isTeacherSelfView ? (
+                    <div>
+                      <label className={fieldLabelClass}>Department</label>
+                      <div className={selectWrapClass}>
                         <select
                           value={staffFilters.dashboardDepartment}
                           onChange={(e) => setStaffFilters({ ...staffFilters, dashboardDepartment: e.target.value })}
-                          className={`w-full cursor-pointer appearance-none bg-transparent px-4 py-3 pr-16 text-sm font-medium text-slate-900 outline-none transition placeholder:text-slate-400 focus:bg-white focus:ring-4 focus:ring-slate-200/70`}
+                          className={selectClass}
                           style={{ backgroundImage: 'none' }}
                         >
-                          <option value="">All Departments</option>
+                          <option value="">All departments</option>
                           {departmentOptions.map((item) => <option key={item} value={item}>{item}</option>)}
                         </select>
-                        <div className="pointer-events-none absolute inset-y-0 right-0 flex w-12 items-center justify-center border-l border-sky-200 bg-white/80 text-sky-700">
-                          <ChevronDown className="h-4 w-4" />
-                        </div>
+                        <div className={chevronClass}><ChevronDown className="h-4 w-4" /></div>
                       </div>
-                    ) : <div />}
+                    </div>
+                  ) : <div />}
+                </div>
+                {staffFilters.dashboardDate ? (
+                  <>
+                    <div className="mt-5 grid grid-cols-2 gap-3 md:grid-cols-5">
+                      <SmallMetricCard label="Present" value={`${staffDashboard?.present_count || 0}`} tone="emerald" />
+                      <SmallMetricCard label="Absent" value={`${staffDashboard?.absent_count || 0}`} tone="rose" />
+                      <SmallMetricCard label="Late" value={`${staffDashboard?.late_count || 0}`} tone="amber" />
+                      <SmallMetricCard label="Half day" value={`${staffDashboard?.half_day_count || 0}`} tone="orange" />
+                      <SmallMetricCard label="Attendance %" value={`${staffDashboard?.monthly_attendance_percentage || 0}%`} tone="indigo" />
+                    </div>
+                    <div className="mt-5 overflow-auto rounded-2xl border border-slate-200">
+                      <div className={`grid min-w-[40rem] grid-cols-[1.2fr_0.6fr_0.6fr_0.6fr_0.7fr_0.6fr] gap-4 px-4 py-3 ${tableHeadClass}`}>
+                        <span>Department</span>
+                        <span>Present</span>
+                        <span>Absent</span>
+                        <span>Late</span>
+                        <span>Half day</span>
+                        <span>Total</span>
+                      </div>
+                      <div className="divide-y divide-slate-100">
+                        {staffDepartmentWiseSummary.map((summary) => (
+                          <div
+                            key={summary.department}
+                            className="grid min-w-[40rem] grid-cols-[1.2fr_0.6fr_0.6fr_0.6fr_0.7fr_0.6fr] gap-4 px-4 py-3 text-sm text-slate-700"
+                          >
+                            <span className="font-medium text-slate-900">{String(summary.department)}</span>
+                            <span className="font-semibold text-emerald-700">{String(summary.present)}</span>
+                            <span className="font-semibold text-rose-700">{String(summary.absent)}</span>
+                            <span className="font-semibold text-amber-700">{String(summary.late)}</span>
+                            <span className="font-semibold text-orange-700">{String(summary.half_day)}</span>
+                            <span>{String(summary.total)}</span>
+                          </div>
+                        ))}
+                        {!staffDepartmentWiseSummary.length ? (
+                          <div className="px-4 py-6 text-center text-sm text-slate-500">No staff attendance was saved for this date.</div>
+                        ) : null}
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <EmptyState icon={CalendarDays} title="Pick a date" text="Choose a date to see the staff attendance summary for that day." />
+                )}
+              </div>
+
+              <div className={`${sectionClass} min-w-0`}>
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                  <SectionTitle
+                    icon={ClipboardCheck}
+                    title={isTeacherSelfView ? 'My Attendance Records' : 'Staff Records'}
+                    subtitle="Saved staff attendance, newest first."
+                    tone="from-sky-500 to-cyan-500"
+                  />
+                  {!isTeacherSelfView ? (
+                    <button type="button" onClick={handleDeleteAllStaffRecords} className={deleteAllButtonClass}>
+                      {isPlatformSuperAdmin ? 'Delete All' : 'Request Delete All'}
+                    </button>
+                  ) : null}
+                </div>
+                <div className="mt-5 grid gap-4 md:grid-cols-3">
+                  <div>
+                    <label className={fieldLabelClass}>Name</label>
+                    <input value={staffFilters.recordStaffName} onChange={(e) => setStaffFilters({ ...staffFilters, recordStaffName: e.target.value })} className={inputClass} placeholder={isTeacherSelfView ? 'My name' : 'Staff name'} />
                   </div>
-                  {staffFilters.dashboardDate ? (
-                    <>
-                      <div className="mt-6 grid gap-4 md:grid-cols-5">
-                        <SmallMetricCard label="Present" value={`${staffDashboard?.present_count || 0}`} tone="emerald" />
-                        <SmallMetricCard label="Absent" value={`${staffDashboard?.absent_count || 0}`} tone="rose" />
-                        <SmallMetricCard label="Late" value={`${staffDashboard?.late_count || 0}`} tone="amber" />
-                        <SmallMetricCard label="Half Day" value={`${staffDashboard?.half_day_count || 0}`} tone="orange" />
-                        <SmallMetricCard label="Monthly %" value={`${staffDashboard?.monthly_attendance_percentage || 0}%`} tone="indigo" />
+                  {!isTeacherSelfView ? (
+                    <div>
+                      <label className={fieldLabelClass}>Department</label>
+                      <div className={selectWrapClass}>
+                        <select value={staffFilters.recordDepartment} onChange={(e) => setStaffFilters({ ...staffFilters, recordDepartment: e.target.value })} className={selectClass} style={{ backgroundImage: 'none' }}>
+                          <option value="">All departments</option>
+                          {departmentOptions.map((item) => <option key={item} value={item}>{item}</option>)}
+                        </select>
+                        <div className={chevronClass}><ChevronDown className="h-4 w-4" /></div>
                       </div>
-                      <div className="mt-6 overflow-auto rounded-[1.5rem] border border-slate-200">
-                        <div className="grid min-w-[52rem] grid-cols-[1.2fr_0.6fr_0.6fr_0.6fr_0.7fr_0.6fr] gap-4 bg-slate-50 px-4 py-3 text-xs uppercase tracking-[0.22em] text-slate-500">
-                          <span>Department</span>
-                          <span>Present</span>
-                          <span>Absent</span>
-                          <span>Late</span>
-                          <span>Half Day</span>
-                          <span>Total</span>
-                        </div>
-                        <div className="divide-y divide-slate-100">
-                          {staffDepartmentWiseSummary.map((summary) => (
-                            <div
-                              key={summary.department}
-                              className="grid min-w-[52rem] grid-cols-[1.2fr_0.6fr_0.6fr_0.6fr_0.7fr_0.6fr] gap-4 px-4 py-3 text-sm text-slate-700"
-                            >
-                              <span className="font-medium text-slate-900">{String(summary.department)}</span>
-                              <span>{String(summary.present)}</span>
-                              <span>{String(summary.absent)}</span>
-                              <span>{String(summary.late)}</span>
-                              <span>{String(summary.half_day)}</span>
-                              <span>{String(summary.total)}</span>
-                            </div>
-                          ))}
-                          {!staffDepartmentWiseSummary.length ? (
-                            <div className="px-4 py-5 text-sm text-slate-500">
-                              Selected filters ke liye abhi department-wise staff attendance summary available nahi hai.
-                            </div>
+                    </div>
+                  ) : <div />}
+                  <div>
+                    <label className={fieldLabelClass}>Date</label>
+                    <input type="date" value={staffFilters.recordDate} onChange={(e) => setStaffFilters({ ...staffFilters, recordDate: e.target.value })} className={inputClass} />
+                  </div>
+                </div>
+                {staffRecords.length >= 200 ? (
+                  <p className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs font-medium text-amber-800">
+                    Showing the newest 200 records. Pick a date or department to see older ones.
+                  </p>
+                ) : null}
+                <div className="mt-4 max-h-80 overflow-auto rounded-2xl border border-slate-200">
+                  <div className={`sticky top-0 z-10 grid min-w-[40rem] grid-cols-[1.2fr_1fr_0.9fr_0.8fr_0.6fr] gap-4 px-4 py-3 ${tableHeadClass}`}>
+                    <span>Staff</span>
+                    <span>Department</span>
+                    <span>Date</span>
+                    <span>Status</span>
+                    <span>{isTeacherSelfView ? '' : 'Action'}</span>
+                  </div>
+                  <div className="divide-y divide-slate-100">
+                    {staffRecords.map((record) => (
+                      <div key={record.id} className="grid min-w-[40rem] grid-cols-[1.2fr_1fr_0.9fr_0.8fr_0.6fr] items-center gap-4 px-4 py-3 text-sm text-slate-700 hover:bg-slate-50/70">
+                        <div>
+                          <p className="font-medium text-slate-900">{record.staff_name}</p>
+                          {record.check_in || record.check_out ? (
+                            <p className="text-xs text-slate-500">{record.check_in || '--:--'} – {record.check_out || '--:--'}</p>
                           ) : null}
                         </div>
+                        <span>{record.department}</span>
+                        <span>{formatDate(record.date)}</span>
+                        <span className={`inline-flex max-w-max rounded-full px-3 py-1 text-xs font-semibold ${staffStatusClass(record.status)}`}>{statusLabel(record.status)}</span>
+                        {!isTeacherSelfView ? (
+                          <button type="button" onClick={() => handleDeleteStaffRecord(record.id)} className={`${deleteButtonClass} w-fit`}>
+                            Delete
+                          </button>
+                        ) : <span />}
                       </div>
-                    </>
-                  ) : (
-                    <div className="mt-6 rounded-2xl border border-dashed border-slate-300 bg-slate-50 px-4 py-6 text-sm text-slate-500">
-                      Staff Dashboard data dekhne ke liye pehle date select karein.
-                    </div>
-                  )}
+                    ))}
+                    {!staffRecords.length ? (
+                      <EmptyState icon={ClipboardCheck} title="No records" text="No staff attendance matches these filters yet." />
+                    ) : null}
+                  </div>
                 </div>
+              </div>
 
+              {!isTeacherSelfView ? (
                 <div className={`${sectionClass} min-w-0`}>
-                  <div className="flex flex-wrap items-center justify-between gap-4">
-                    <h2 className="text-2xl font-bold text-slate-900">{isTeacherSelfView ? 'My Attendance Records' : 'Staff Records'}</h2>
-                    {!isTeacherSelfView ? (
-                      <button type="button" onClick={handleDeleteAllStaffRecords} className={deleteAllButtonClass}>
+                  <div className="flex flex-wrap items-start justify-between gap-4">
+                    <SectionTitle icon={CalendarDays} title="Holidays" subtitle="Add school holidays for the attendance calendar." tone="from-violet-500 to-fuchsia-500" />
+                    {holidays.length ? (
+                      <button type="button" onClick={handleDeleteAllHolidays} className={deleteAllButtonClass}>
                         {isPlatformSuperAdmin ? 'Delete All' : 'Request Delete All'}
                       </button>
                     ) : null}
                   </div>
-                  <div className="mt-6 grid gap-4 md:grid-cols-3">
-                    <input value={staffFilters.recordStaffName} onChange={(e) => setStaffFilters({ ...staffFilters, recordStaffName: e.target.value })} className={inputClass} placeholder={isTeacherSelfView ? 'My name' : 'Staff name'} />
-                    {!isTeacherSelfView ? (
-                      <div className="relative w-full overflow-hidden rounded-2xl border border-sky-200 bg-sky-50 shadow-sm">
-                        <select value={staffFilters.recordDepartment} onChange={(e) => setStaffFilters({ ...staffFilters, recordDepartment: e.target.value })} className={`w-full cursor-pointer appearance-none bg-transparent px-4 py-3 pr-16 text-sm font-medium text-slate-900 outline-none transition placeholder:text-slate-400 focus:bg-white focus:ring-4 focus:ring-slate-200/70`} style={{ backgroundImage: 'none' }}>
-                          <option value="">Department</option>
-                          {departmentOptions.map((item) => <option key={item} value={item}>{item}</option>)}
-                        </select>
-                        <div className="pointer-events-none absolute inset-y-0 right-0 flex w-12 items-center justify-center border-l border-sky-200 bg-white/80 text-sky-700">
-                          <ChevronDown className="h-4 w-4" />
+                  <form onSubmit={handleCreateHoliday} className="mt-5 grid gap-3 md:grid-cols-3">
+                    <input required value={holidayForm.title} onChange={(e) => setHolidayForm({ ...holidayForm, title: e.target.value })} className={inputClass} placeholder="Holiday title" />
+                    <input required type="date" value={holidayForm.holiday_date} onChange={(e) => setHolidayForm({ ...holidayForm, holiday_date: e.target.value })} className={inputClass} />
+                    <input value={holidayForm.description} onChange={(e) => setHolidayForm({ ...holidayForm, description: e.target.value })} className={inputClass} placeholder="Description (optional)" />
+                    <button type="submit" className={`${primaryButtonClass} md:col-span-3`}>
+                      <CalendarDays className="h-4 w-4" />
+                      Add Holiday
+                    </button>
+                  </form>
+                  <div className="mt-4 max-h-56 space-y-2 overflow-auto">
+                    {holidays.map((item) => (
+                      <div key={item.id} className="flex items-start justify-between gap-3 rounded-xl border border-violet-100 bg-violet-50/50 px-3 py-2 text-sm text-slate-700">
+                        <div>
+                          <p className="font-semibold text-slate-900">{item.title}</p>
+                          <p className="text-xs font-medium text-violet-700">{formatDate(item.holiday_date)}</p>
+                          {item.description ? <p className="text-xs text-slate-600">{item.description}</p> : null}
                         </div>
+                        <button type="button" onClick={() => handleDeleteHoliday(item.id)} className={deleteButtonClass}>
+                          Delete
+                        </button>
                       </div>
-                    ) : <div />}
-                    <input type="date" value={staffFilters.recordDate} onChange={(e) => setStaffFilters({ ...staffFilters, recordDate: e.target.value })} className={inputClass} />
+                    ))}
+                    {!holidays.length ? <p className="text-sm text-slate-500">No holidays added yet.</p> : null}
                   </div>
-                  <div className="mt-4 max-h-72 overflow-auto rounded-[1.5rem] border border-slate-200">
-                    <div className="grid min-w-[46rem] grid-cols-[1fr_1fr_0.9fr_0.9fr_0.7fr] gap-4 bg-slate-50 px-4 py-3 text-xs uppercase tracking-[0.22em] text-slate-500">
-                      <span>Staff</span>
-                      <span>Department</span>
-                      <span>Date</span>
-                      <span>Status</span>
-                      <span>Action</span>
-                    </div>
-                    <div className="divide-y divide-slate-100">
-                      {staffRecords.map((record) => (
-                        <div key={record.id} className="grid min-w-[46rem] grid-cols-[1fr_1fr_0.9fr_0.9fr_0.7fr] gap-4 px-4 py-3 text-sm text-slate-700">
-                          <span>{record.staff_name}</span>
-                          <span>{record.department}</span>
-                          <span>{formatDate(record.date)}</span>
-                          <span className={`inline-flex max-w-max rounded-full px-3 py-1 text-xs ${staffStatusClass(record.status)}`}>{record.status}</span>
-                          {!isTeacherSelfView ? (
-                            <button type="button" onClick={() => handleDeleteStaffRecord(record.id)} className={deleteButtonClass}>
-                              Delete
-                            </button>
-                          ) : null}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                  {!isTeacherSelfView ? (
-                  <div className="mt-6 grid gap-4">
-                    <div className="flex flex-wrap items-center justify-between gap-4">
-                      <h3 className="text-lg font-semibold text-slate-900">Holiday Calendar</h3>
-                      <button type="button" onClick={handleDeleteAllHolidays} className={deleteAllButtonClass}>
-                        {isPlatformSuperAdmin ? 'Delete All' : 'Request Delete All'}
-                      </button>
-                    </div>
-                    <form onSubmit={handleCreateHoliday} className="grid gap-3 md:grid-cols-3">
-                      <input value={holidayForm.title} onChange={(e) => setHolidayForm({ ...holidayForm, title: e.target.value })} className={inputClass} placeholder="Holiday title" />
-                      <input type="date" value={holidayForm.holiday_date} onChange={(e) => setHolidayForm({ ...holidayForm, holiday_date: e.target.value })} className={inputClass} />
-                      <input value={holidayForm.description} onChange={(e) => setHolidayForm({ ...holidayForm, description: e.target.value })} className={inputClass} placeholder="Description" />
-                      <button className="rounded-full bg-indigo-600 px-5 py-3 text-sm font-semibold text-white hover:bg-indigo-700 md:col-span-3">
-                        Add Holiday
-                      </button>
-                    </form>
-                    <div className="max-h-56 overflow-auto rounded-2xl border border-slate-200 bg-slate-50 p-3">
-                      <div className="space-y-2">
-                        {holidays.map((item) => (
-                          <div key={item.id} className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700">
-                            <div className="flex items-start justify-between gap-3">
-                              <div>
-                                <p className="font-semibold text-slate-900">{item.title}</p>
-                                <p className="text-xs text-slate-500">{formatDate(item.holiday_date)}</p>
-                                <p className="text-xs text-slate-600">{item.description || 'No description'}</p>
-                              </div>
-                              <button type="button" onClick={() => handleDeleteHoliday(item.id)} className={deleteButtonClass}>
-                                Delete
-                              </button>
-                            </div>
-                          </div>
-                        ))}
-                        {!holidays.length ? <p className="text-sm text-slate-500">No holidays added yet.</p> : null}
-                      </div>
-                    </div>
-                  </div>
-                  ) : null}
                 </div>
-              </div>
-            </section>
-          </div>
+              ) : null}
+            </div>
+          </section>
         ) : null}
 
         {activeTab === 'leaves' ? (
-          <div className="mt-6 grid gap-6 xl:grid-cols-[0.8fr_1.2fr]">
+          <div className="grid gap-6 xl:grid-cols-[0.8fr_1.2fr]">
             <section className={sectionClass}>
-              <h2 className="text-2xl font-bold text-slate-900">Leave Application</h2>
-              <form onSubmit={handleCreateLeave} className="mt-6 grid gap-4">
+              <SectionTitle icon={Plane} title="Apply for Leave" subtitle="The request goes to HR / Admin for approval." tone="from-amber-500 to-orange-500" />
+              <form onSubmit={handleCreateLeave} className="mt-5 grid gap-4">
                 {isTeacherSelfView ? (
-                  <div className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700">
-                    Applying leave for: <span className="font-semibold text-slate-900">{staffMembers[0]?.name || user?.full_name || 'Teacher'}</span>
+                  <div className="rounded-xl border border-indigo-100 bg-indigo-50/60 px-4 py-3 text-sm text-slate-700">
+                    Applying for: <span className="font-semibold text-slate-900">{staffMembers[0]?.name || user?.full_name || 'Teacher'}</span>
                   </div>
                 ) : (
-                  <div className="relative w-full overflow-hidden rounded-2xl border border-sky-200 bg-sky-50 shadow-sm">
-                    <select value={leaveForm.staff_member_id} onChange={(e) => setLeaveForm({ ...leaveForm, staff_member_id: e.target.value })} className={`w-full cursor-pointer appearance-none bg-transparent px-4 py-3 pr-16 text-sm font-medium text-slate-900 outline-none transition placeholder:text-slate-400 focus:bg-white focus:ring-4 focus:ring-slate-200/70`} style={{ backgroundImage: 'none' }}>
-                      <option value="">Staff Member</option>
-                      {staffMembers.map((member) => (
-                        <option key={member.id} value={member.id}>{member.name}</option>
-                      ))}
-                    </select>
-                    <div className="pointer-events-none absolute inset-y-0 right-0 flex w-12 items-center justify-center border-l border-sky-200 bg-white/80 text-sky-700">
-                      <ChevronDown className="h-4 w-4" />
+                  <div>
+                    <label className={fieldLabelClass}>Staff member</label>
+                    <div className={selectWrapClass}>
+                      <select required value={leaveForm.staff_member_id} onChange={(e) => setLeaveForm({ ...leaveForm, staff_member_id: e.target.value })} className={selectClass} style={{ backgroundImage: 'none' }}>
+                        <option value="">Select staff member</option>
+                        {staffMembers.map((member) => (
+                          <option key={member.id} value={member.id}>{member.name}</option>
+                        ))}
+                      </select>
+                      <div className={chevronClass}><ChevronDown className="h-4 w-4" /></div>
                     </div>
                   </div>
                 )}
-                <div className="relative w-full overflow-hidden rounded-2xl border border-sky-200 bg-sky-50 shadow-sm">
-                  <select value={leaveForm.leave_type} onChange={(e) => setLeaveForm({ ...leaveForm, leave_type: e.target.value as AttendanceLeaveType })} className={`w-full cursor-pointer appearance-none bg-transparent px-4 py-3 pr-16 text-sm font-medium text-slate-900 outline-none transition placeholder:text-slate-400 focus:bg-white focus:ring-4 focus:ring-slate-200/70`} style={{ backgroundImage: 'none' }}>
-                    <option value="casual">Casual Leave</option>
-                    <option value="sick">Sick Leave</option>
-                    <option value="paid">Paid Leave</option>
-                    <option value="emergency">Emergency Leave</option>
-                  </select>
-                  <div className="pointer-events-none absolute inset-y-0 right-0 flex w-12 items-center justify-center border-l border-sky-200 bg-white/80 text-sky-700">
-                    <ChevronDown className="h-4 w-4" />
+                <div>
+                  <label className={fieldLabelClass}>Leave type</label>
+                  <div className={selectWrapClass}>
+                    <select value={leaveForm.leave_type} onChange={(e) => setLeaveForm({ ...leaveForm, leave_type: e.target.value as AttendanceLeaveType })} className={selectClass} style={{ backgroundImage: 'none' }}>
+                      <option value="casual">Casual leave</option>
+                      <option value="sick">Sick leave</option>
+                      <option value="paid">Paid leave</option>
+                      <option value="emergency">Emergency leave</option>
+                    </select>
+                    <div className={chevronClass}><ChevronDown className="h-4 w-4" /></div>
                   </div>
                 </div>
                 <div className="grid gap-4 md:grid-cols-2">
-                  <input type="date" value={leaveForm.from_date} onChange={(e) => setLeaveForm({ ...leaveForm, from_date: e.target.value })} className={inputClass} />
-                  <input type="date" min={leaveForm.from_date || undefined} value={leaveForm.to_date} onChange={(e) => setLeaveForm({ ...leaveForm, to_date: e.target.value })} className={inputClass} />
+                  <div>
+                    <label className={fieldLabelClass}>From</label>
+                    <input type="date" value={leaveForm.from_date} onChange={(e) => setLeaveForm({ ...leaveForm, from_date: e.target.value })} className={inputClass} />
+                  </div>
+                  <div>
+                    <label className={fieldLabelClass}>To</label>
+                    <input type="date" min={leaveForm.from_date || undefined} value={leaveForm.to_date} onChange={(e) => setLeaveForm({ ...leaveForm, to_date: e.target.value })} className={inputClass} />
+                  </div>
                 </div>
-                <textarea value={leaveForm.reason} onChange={(e) => setLeaveForm({ ...leaveForm, reason: e.target.value })} className={`${inputClass} min-h-28`} placeholder="Reason" />
-                <button className="rounded-full bg-slate-900 px-5 py-3 text-sm font-semibold text-white hover:bg-slate-800">
+                <div>
+                  <label className={fieldLabelClass}>Reason</label>
+                  <textarea value={leaveForm.reason} onChange={(e) => setLeaveForm({ ...leaveForm, reason: e.target.value })} className={`${inputClass} min-h-28`} placeholder="Why is the leave needed? (optional)" />
+                </div>
+                <button type="submit" className={primaryButtonClass}>
+                  <Plane className="h-4 w-4" />
                   Apply Leave
                 </button>
               </form>
             </section>
 
             <section className={sectionClass}>
-              <div className="flex items-center justify-between">
-                <div>
-                  <h2 className="text-2xl font-bold text-slate-900">Leave History Log</h2>
-                  <p className="mt-2 text-sm text-slate-500">
-                    {isTeacherSelfView ? 'Sirf aapki leave requests yahan dikhengi.' : 'Approve or reject leave requests.'}
-                  </p>
-                </div>
-                {!isTeacherSelfView ? (
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <SectionTitle
+                  icon={ClipboardCheck}
+                  title="Leave Requests"
+                  subtitle={isTeacherSelfView ? 'Only your own leave requests are shown.' : 'Approve or reject pending requests.'}
+                  tone="from-indigo-500 to-sky-500"
+                />
+                {!isTeacherSelfView && leaves.length ? (
                   <button type="button" onClick={handleDeleteAllLeaves} className={deleteAllButtonClass}>
                     {isPlatformSuperAdmin ? 'Delete All' : 'Request Delete All'}
                   </button>
                 ) : null}
               </div>
-              <div className="mt-6 max-h-[34rem] space-y-3 overflow-auto pr-1">
+              <div className="mt-5 max-h-[34rem] space-y-3 overflow-auto pr-1">
                 {leaves.map((leave) => (
-                  <div key={leave.id} className="rounded-[1.5rem] border border-slate-200 bg-slate-50 p-4">
+                  <div key={leave.id} className="rounded-2xl border border-slate-200/80 bg-slate-50/60 p-4">
                     <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
                       <div>
-                        <p className="text-sm font-semibold text-slate-900">{leave.staff_name}</p>
-                        <p className="mt-1 text-sm text-slate-500">{leave.leave_type.replace('_', ' ')}</p>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="text-sm font-semibold text-slate-900">{leave.staff_name || 'Staff member'}</p>
+                          <span className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${leaveStatusPill(leave.status)}`}>
+                            {statusLabel(leave.status)}
+                          </span>
+                          <span className="rounded-full border border-violet-200 bg-violet-50 px-2.5 py-0.5 text-xs font-semibold text-violet-700">
+                            {statusLabel(leave.leave_type)} leave
+                          </span>
+                        </div>
                         <p className="mt-2 text-sm text-slate-600">
                           {formatDate(leave.from_date)} to {formatDate(leave.to_date)}
                         </p>
-                        <p className="mt-2 text-sm text-slate-600">{leave.reason || 'No reason provided'}</p>
+                        <p className="mt-1 text-sm text-slate-500">{leave.reason || 'No reason given'}</p>
                       </div>
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className={`rounded-full px-3 py-1 text-xs font-semibold ${
-                          leave.status === 'approved'
-                            ? 'bg-emerald-100 text-emerald-700'
-                            : leave.status === 'rejected'
-                              ? 'bg-rose-100 text-rose-700'
-                              : 'bg-amber-100 text-amber-700'
-                        }`}>
-                          {leave.status}
-                        </span>
                         {!isTeacherSelfView && leave.status === 'pending' ? (
                           <>
-                            <button onClick={() => handleLeaveDecision(leave.id, 'approved')} className="rounded-full bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700">
-                              Approve
+                            <button type="button" onClick={() => handleLeaveDecision(leave.id, 'approved')} className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-emerald-700">
+                              <CheckCircle2 className="h-3.5 w-3.5" /> Approve
                             </button>
-                            <button onClick={() => handleLeaveDecision(leave.id, 'rejected')} className="rounded-full bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700">
-                              Reject
+                            <button type="button" onClick={() => handleLeaveDecision(leave.id, 'rejected')} className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-rose-700">
+                              <XCircle className="h-3.5 w-3.5" /> Reject
                             </button>
                           </>
                         ) : null}
@@ -1917,30 +2048,34 @@ function AttendanceManagementContent() {
                     </div>
                   </div>
                 ))}
+                {!leaves.length ? (
+                  <EmptyState icon={Plane} title="No leave requests" text="Leave applications will appear here." />
+                ) : null}
               </div>
             </section>
           </div>
         ) : null}
 
         {!isTeacherSelfView && activeTab === 'reports' ? (
-          <div className="mt-6 grid gap-6 xl:grid-cols-[0.8fr_1.2fr]">
+          <div className="grid gap-6 xl:grid-cols-[0.8fr_1.2fr]">
             <section className={sectionClass}>
-              <h2 className="text-2xl font-bold text-slate-900">Attendance Reports</h2>
-              <div className="mt-6 grid gap-4">
-                <div className="relative w-full overflow-hidden rounded-2xl border border-sky-200 bg-sky-50 shadow-sm">
-                  <select value={reportFilters.report_type} onChange={(e) => setReportFilters({ ...reportFilters, report_type: e.target.value as typeof reportFilters.report_type })} className={`w-full cursor-pointer appearance-none bg-transparent px-4 py-3 pr-16 text-sm font-medium text-slate-900 outline-none transition placeholder:text-slate-400 focus:bg-white focus:ring-4 focus:ring-slate-200/70`} style={{ backgroundImage: 'none' }}>
-                    <option value="student_summary">Student Summary</option>
-                    <option value="staff_summary">Staff Summary</option>
-                    <option value="leave_summary">Leave Summary</option>
-                  </select>
-                  <div className="pointer-events-none absolute inset-y-0 right-0 flex w-12 items-center justify-center border-l border-sky-200 bg-white/80 text-sky-700">
-                    <ChevronDown className="h-4 w-4" />
+              <SectionTitle icon={BarChart3} title="Attendance Reports" subtitle="Choose a report, filter it, then preview or download." tone="from-emerald-500 to-teal-500" />
+              <div className="mt-5 grid gap-4">
+                <div>
+                  <label className={fieldLabelClass}>Report</label>
+                  <div className={selectWrapClass}>
+                    <select value={reportFilters.report_type} onChange={(e) => setReportFilters({ ...reportFilters, report_type: e.target.value as typeof reportFilters.report_type })} className={selectClass} style={{ backgroundImage: 'none' }}>
+                      <option value="student_summary">Student summary</option>
+                      <option value="staff_summary">Staff summary</option>
+                      <option value="leave_summary">Leave summary</option>
+                    </select>
+                    <div className={chevronClass}><ChevronDown className="h-4 w-4" /></div>
                   </div>
                 </div>
                 {reportFilters.report_type === 'student_summary' ? (
-                  <div className="rounded-[1.5rem] border border-slate-200 bg-slate-50 p-4">
+                  <div className="rounded-2xl border border-indigo-100 bg-indigo-50/40 p-4">
                     <div className="flex items-center justify-between gap-3">
-                      <p className="text-sm font-semibold text-slate-900">Select Batches</p>
+                      <p className="text-sm font-semibold text-slate-900">Batches</p>
                       {selectedReportBatchNames.length ? (
                         <button
                           type="button"
@@ -1951,13 +2086,13 @@ function AttendanceManagementContent() {
                         </button>
                       ) : null}
                     </div>
-                    <p className="mt-2 text-xs text-slate-500">
+                    <p className="mt-1 text-xs text-slate-500">
                       {selectedReportBatchNames.length
-                        ? `${selectedReportBatchNames.length} batch selected`
-                        : 'Agar koi batch select nahi karte, to report all batches ke liye chalegi.'}
+                        ? `${selectedReportBatchNames.length} batch${selectedReportBatchNames.length === 1 ? '' : 'es'} selected`
+                        : 'Leave empty to include every batch.'}
                     </p>
                     <div className="mt-3">
-                      <div className="relative w-full overflow-hidden rounded-2xl border border-sky-200 bg-sky-50 shadow-sm">
+                      <div className={selectWrapClass}>
                         <select
                           value={reportBatchPicker}
                           onChange={(e) => {
@@ -1965,23 +2100,17 @@ function AttendanceManagementContent() {
                             setReportBatchPicker(value);
                             addReportBatchName(value);
                           }}
-                          className={`w-full cursor-pointer appearance-none bg-transparent px-4 py-3 pr-16 text-sm font-medium text-slate-900 outline-none transition placeholder:text-slate-400 focus:bg-white focus:ring-4 focus:ring-slate-200/70`}
+                          className={selectClass}
                           style={{ backgroundImage: 'none' }}
                         >
-                          <option value="">Choose batch</option>
+                          <option value="">Add a batch</option>
                           {batchOptions.map((batchName) => (
-                            <option
-                              key={batchName}
-                              value={batchName}
-                              disabled={selectedReportBatchNames.includes(batchName)}
-                            >
+                            <option key={batchName} value={batchName} disabled={selectedReportBatchNames.includes(batchName)}>
                               {batchName}
                             </option>
                           ))}
                         </select>
-                        <div className="pointer-events-none absolute inset-y-0 right-0 flex w-12 items-center justify-center border-l border-sky-200 bg-white/80 text-sky-700">
-                          <ChevronDown className="h-4 w-4" />
-                        </div>
+                        <div className={chevronClass}><ChevronDown className="h-4 w-4" /></div>
                       </div>
                     </div>
                     <div className="mt-3 flex max-h-40 flex-wrap gap-2 overflow-auto pr-1">
@@ -1991,80 +2120,111 @@ function AttendanceManagementContent() {
                             key={batchName}
                             type="button"
                             onClick={() => toggleReportBatchName(batchName)}
-                            className="rounded-full border border-indigo-200 bg-white px-3 py-2 text-xs font-semibold text-indigo-700 transition hover:border-rose-200 hover:text-rose-700"
+                            className="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-white px-3 py-1.5 text-xs font-semibold text-indigo-700 transition hover:border-rose-200 hover:text-rose-700"
+                            title="Remove"
                           >
-                            {batchName} x
+                            {batchName} <XCircle className="h-3.5 w-3.5" />
                           </button>
                         ))
                       ) : batchOptions.length ? null : (
-                        <p className="text-sm text-slate-500">Batch list load ho rahi hai ya abhi available nahi hai.</p>
+                        <p className="text-sm text-slate-500">Loading batches...</p>
                       )}
                     </div>
                   </div>
                 ) : null}
-                <div className="grid gap-4 md:grid-cols-2">
-                  {reportFilters.report_type !== 'student_summary' ? (
-                    <div className="relative w-full overflow-hidden rounded-2xl border border-sky-200 bg-sky-50 shadow-sm">
-                      <select value={reportFilters.department} onChange={(e) => setReportFilters({ ...reportFilters, department: e.target.value })} className={`w-full cursor-pointer appearance-none bg-transparent px-4 py-3 pr-16 text-sm font-medium text-slate-900 outline-none transition placeholder:text-slate-400 focus:bg-white focus:ring-4 focus:ring-slate-200/70`} style={{ backgroundImage: 'none' }}>
-                        <option value="">Department</option>
+                {reportFilters.report_type === 'staff_summary' ? (
+                  <div>
+                    <label className={fieldLabelClass}>Department</label>
+                    <div className={selectWrapClass}>
+                      <select value={reportFilters.department} onChange={(e) => setReportFilters({ ...reportFilters, department: e.target.value })} className={selectClass} style={{ backgroundImage: 'none' }}>
+                        <option value="">All departments</option>
                         {departmentOptions.map((item) => <option key={item} value={item}>{item}</option>)}
                       </select>
-                      <div className="pointer-events-none absolute inset-y-0 right-0 flex w-12 items-center justify-center border-l border-sky-200 bg-white/80 text-sky-700">
-                        <ChevronDown className="h-4 w-4" />
-                      </div>
+                      <div className={chevronClass}><ChevronDown className="h-4 w-4" /></div>
                     </div>
-                  ) : (
-                    <div />
-                  )}
-                  <div className="grid gap-4 md:grid-cols-2">
-                    <input type="date" value={reportFilters.date_from} onChange={(e) => setReportFilters({ ...reportFilters, date_from: e.target.value })} className={inputClass} />
-                    <input type="date" value={reportFilters.date_to} onChange={(e) => setReportFilters({ ...reportFilters, date_to: e.target.value })} className={inputClass} />
                   </div>
-                </div>
-                <div className="flex flex-wrap gap-3">
-                  <button onClick={handleRunReport} className="rounded-full bg-slate-900 px-5 py-3 text-sm font-semibold text-white hover:bg-slate-800">
+                ) : null}
+                {reportFilters.report_type !== 'leave_summary' ? (
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <div>
+                      <label className={fieldLabelClass}>From</label>
+                      <input type="date" value={reportFilters.date_from} onChange={(e) => setReportFilters({ ...reportFilters, date_from: e.target.value })} className={inputClass} />
+                    </div>
+                    <div>
+                      <label className={fieldLabelClass}>To</label>
+                      <input type="date" min={reportFilters.date_from || undefined} value={reportFilters.date_to} onChange={(e) => setReportFilters({ ...reportFilters, date_to: e.target.value })} className={inputClass} />
+                    </div>
+                  </div>
+                ) : (
+                  <p className="text-xs text-slate-500">The leave summary lists every active leave request.</p>
+                )}
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" onClick={handleRunReport} disabled={reportLoading} className={primaryButtonClass}>
+                    {reportLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <BarChart3 className="h-4 w-4" />}
                     Run Report
                   </button>
-                  <button onClick={() => handleExportReport('csv')} className="rounded-full bg-sky-600 px-5 py-3 text-sm font-semibold text-white hover:bg-sky-700">
-                    Export CSV
+                  <button type="button" onClick={() => handleExportReport('csv')} disabled={!!exportingFormat} className={secondaryButtonClass}>
+                    {exportingFormat === 'csv' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4 text-sky-600" />}
+                    CSV
                   </button>
-                  <button onClick={() => handleExportReport('excel')} className="rounded-full bg-emerald-600 px-5 py-3 text-sm font-semibold text-white hover:bg-emerald-700">
-                    Export Excel
+                  <button type="button" onClick={() => handleExportReport('excel')} disabled={!!exportingFormat} className={secondaryButtonClass}>
+                    {exportingFormat === 'excel' ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileSpreadsheet className="h-4 w-4 text-emerald-600" />}
+                    Excel
                   </button>
-                  <button onClick={() => handleExportReport('pdf')} className="rounded-full bg-rose-600 px-5 py-3 text-sm font-semibold text-white hover:bg-rose-700">
-                    Export PDF
+                  <button type="button" onClick={() => handleExportReport('pdf')} disabled={!!exportingFormat} className={secondaryButtonClass}>
+                    {exportingFormat === 'pdf' ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileText className="h-4 w-4 text-rose-600" />}
+                    PDF
                   </button>
                 </div>
               </div>
             </section>
 
             <section className={sectionClass}>
-              <h2 className="text-2xl font-bold text-slate-900">Report Preview</h2>
-              <p className="mt-2 text-sm text-slate-500">
-                {reportData ? `${reportData.total_records} records loaded.` : 'Run a report to preview data.'}
-              </p>
-              <div className="mt-6 max-h-[34rem] overflow-auto rounded-[1.5rem] border border-slate-200">
-                {reportData && reportData.rows.length ? (
+              <SectionTitle icon={FileText} title="Report Preview" subtitle={reportData ? `${reportData.total_records} rows` : 'Run a report to preview it here.'} tone="from-sky-500 to-indigo-500" />
+              <div className="mt-5 max-h-[34rem] overflow-auto rounded-2xl border border-slate-200">
+                {reportLoading ? (
+                  <div className="space-y-2 p-4">
+                    {Array.from({ length: 6 }, (_, index) => <div key={index} className="h-6 animate-pulse rounded bg-slate-100" />)}
+                  </div>
+                ) : reportData && reportData.rows.length ? (
                   <table className="min-w-full text-sm">
-                    <thead>
-                      <tr className="bg-slate-50 text-left text-slate-500">
-                        {Object.keys(reportData.rows[0].values).map((column) => (
-                          <th key={column} className="px-4 py-3 capitalize">{column.replace(/_/g, ' ')}</th>
+                    <thead className="sticky top-0">
+                      <tr className={`text-left ${tableHeadClass}`}>
+                        {reportColumns.map((column) => (
+                          <th key={column} className="px-4 py-3">{column.replace(/_/g, ' ')}</th>
                         ))}
                       </tr>
                     </thead>
                     <tbody>
-                      {reportData.rows.map((row, index) => (
-                        <tr key={index} className="border-t border-slate-100 text-slate-700">
-                          {Object.keys(reportData.rows[0].values).map((column) => (
-                            <td key={column} className="px-4 py-3">{String(row.values[column] ?? '')}</td>
-                          ))}
-                        </tr>
-                      ))}
+                      {reportData.rows.map((row, index) => {
+                        const rowType = String(row.values.row_type ?? '');
+                        return (
+                          <tr
+                            key={index}
+                            className={`border-t border-slate-100 text-slate-700 ${
+                              rowType === 'overall_total'
+                                ? 'bg-indigo-50 font-semibold text-indigo-900'
+                                : rowType === 'batch_total'
+                                  ? 'bg-sky-50/70 font-semibold text-slate-900'
+                                  : ''
+                            }`}
+                          >
+                            {reportColumns.map((column) => (
+                              <td key={column} className="px-4 py-2.5">
+                                {column === 'status' ? statusLabel(String(row.values[column] ?? '')) : String(row.values[column] ?? '')}
+                              </td>
+                            ))}
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 ) : (
-                  <div className="p-6 text-sm text-slate-500">No report data available.</div>
+                  <EmptyState
+                    icon={BarChart3}
+                    title={reportData ? 'No data' : 'No report yet'}
+                    text={reportData ? 'Nothing matches these filters.' : 'Pick a report on the left and press Run Report.'}
+                  />
                 )}
               </div>
             </section>
@@ -2077,9 +2237,43 @@ function AttendanceManagementContent() {
 
 function HeroMetric({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-3xl bg-slate-50 p-4 text-center">
-      <p className="text-sm text-slate-500">{label}</p>
-      <p className="mt-2 text-2xl font-semibold text-slate-900">{value}</p>
+    <div className="min-w-[7rem] rounded-2xl bg-white/15 px-4 py-3 ring-1 ring-white/20 backdrop-blur-sm">
+      <p className="text-xs font-semibold uppercase tracking-[0.16em] text-sky-100">{label}</p>
+      <p className="mt-1 text-2xl font-bold text-white">{value}</p>
+    </div>
+  );
+}
+
+function SectionTitle({
+  icon: Icon,
+  title,
+  subtitle,
+  tone,
+}: {
+  icon: typeof Users;
+  title: string;
+  subtitle?: string;
+  tone: string;
+}) {
+  return (
+    <div className="flex items-start gap-3">
+      <span className={`rounded-2xl bg-gradient-to-br ${tone} p-3 text-white shadow-sm`}>
+        <Icon className="h-5 w-5" />
+      </span>
+      <div>
+        <h2 className="text-xl font-bold text-slate-900">{title}</h2>
+        {subtitle ? <p className="mt-1 text-sm text-slate-500">{subtitle}</p> : null}
+      </div>
+    </div>
+  );
+}
+
+function EmptyState({ icon: Icon, title, text }: { icon: typeof Users; title: string; text: string }) {
+  return (
+    <div className="flex flex-col items-center gap-2 px-4 py-10 text-center">
+      <Icon className="h-8 w-8 text-indigo-300" />
+      <p className="text-sm font-semibold text-slate-700">{title}</p>
+      <p className="max-w-sm text-xs text-slate-500">{text}</p>
     </div>
   );
 }
@@ -2087,32 +2281,29 @@ function HeroMetric({ label, value }: { label: string; value: string }) {
 function StatCard({
   label,
   value,
+  hint,
   icon: Icon,
   tone,
 }: {
   label: string;
   value: string;
+  hint?: string;
   icon: typeof Users;
-  tone: 'indigo' | 'amber' | 'emerald' | 'rose';
+  tone: 'emerald' | 'sky' | 'amber' | 'violet';
 }) {
   const colors = {
-    indigo: 'bg-indigo-100 text-indigo-600',
-    amber: 'bg-amber-100 text-amber-700',
-    emerald: 'bg-emerald-100 text-emerald-700',
-    rose: 'bg-rose-100 text-rose-700',
+    emerald: 'from-emerald-500 to-teal-600',
+    sky: 'from-sky-500 to-indigo-600',
+    amber: 'from-amber-500 to-orange-600',
+    violet: 'from-violet-500 to-fuchsia-600',
   };
 
   return (
-    <div className="rounded-[1.75rem] bg-white p-5 shadow-sm">
-      <div className="flex items-center gap-4">
-        <div className={`rounded-2xl p-3 ${colors[tone]}`}>
-          <Icon className="h-5 w-5" />
-        </div>
-        <div>
-          <p className="text-sm text-slate-500">{label}</p>
-          <p className="mt-1 text-2xl font-bold text-slate-900">{value}</p>
-        </div>
-      </div>
+    <div className={`relative overflow-hidden rounded-2xl bg-gradient-to-br ${colors[tone]} p-5 text-white shadow-sm`}>
+      <Icon className="pointer-events-none absolute -bottom-3 -right-3 h-20 w-20 text-white/15" />
+      <p className="text-xs font-semibold uppercase tracking-[0.16em] text-white/80">{label}</p>
+      <p className="mt-2 text-3xl font-bold">{value}</p>
+      {hint ? <p className="mt-1 text-xs text-white/80">{hint}</p> : null}
     </div>
   );
 }
@@ -2127,17 +2318,17 @@ function SmallMetricCard({
   tone: 'emerald' | 'rose' | 'amber' | 'orange' | 'indigo';
 }) {
   const colors = {
-    emerald: 'bg-emerald-50 border-emerald-200 text-emerald-700',
-    rose: 'bg-rose-50 border-rose-200 text-rose-700',
-    amber: 'bg-amber-50 border-amber-200 text-amber-700',
-    orange: 'bg-orange-50 border-orange-200 text-orange-700',
-    indigo: 'bg-indigo-50 border-indigo-200 text-indigo-700',
+    emerald: 'from-emerald-500 to-teal-600',
+    rose: 'from-rose-500 to-pink-600',
+    amber: 'from-amber-500 to-orange-600',
+    orange: 'from-orange-500 to-red-500',
+    indigo: 'from-indigo-500 to-sky-600',
   };
 
   return (
-    <div className={`rounded-2xl border p-4 ${colors[tone]}`}>
-      <p className="text-xs uppercase tracking-[0.2em]">{label}</p>
-      <p className="mt-2 text-2xl font-bold">{value}</p>
+    <div className={`rounded-2xl bg-gradient-to-br ${colors[tone]} p-4 text-white shadow-sm`}>
+      <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-white/80">{label}</p>
+      <p className="mt-1.5 text-2xl font-bold">{value}</p>
     </div>
   );
 }
@@ -2156,7 +2347,7 @@ class AttendanceErrorBoundary extends Component<{ children: ReactNode }, Attenda
   static getDerivedStateFromError(error: Error): AttendanceBoundaryState {
     return {
       hasError: true,
-      message: error?.message || 'Attendance module render error',
+      message: error?.message || 'Attendance page error',
     };
   }
 
@@ -2169,9 +2360,9 @@ class AttendanceErrorBoundary extends Component<{ children: ReactNode }, Attenda
       return (
         <div className="min-h-screen bg-slate-50 p-6">
           <div className="mx-auto max-w-3xl rounded-3xl border border-rose-200 bg-white p-8 shadow-sm">
-            <h2 className="text-2xl font-bold text-slate-900">Attendance module recover mode</h2>
+            <h2 className="text-2xl font-bold text-slate-900">Something went wrong on the attendance page</h2>
             <p className="mt-3 text-sm text-slate-600">
-              Page render error aaya tha, isliye white screen ke bajay safe fallback dikhaya gaya hai.
+              The page hit an error while drawing. Your saved attendance is safe; reload to try again.
             </p>
             <p className="mt-3 text-sm text-rose-600">{this.state.message}</p>
             <button

@@ -92,3 +92,18 @@ export function getCurrentTimeHHMM() {
   const minutes = String(now.getMinutes()).padStart(2, '0');
   return `${hours}:${minutes}`;
 }
+
+/**
+ * Today's date as YYYY-MM-DD in the user's local time (India for this school).
+ * `new Date().toISOString().slice(0, 10)` is the UTC date, which is still "yesterday"
+ * between 00:00 and 05:30 IST and made attendance open on the wrong day.
+ */
+export function todayDateKey(now: Date = new Date()) {
+  return dateToKeyFromDate(now);
+}
+
+/** Blank cells needed before day 1 so a month grid starts on the right weekday (Sunday first). */
+export function monthLeadingBlankDays(value?: string) {
+  const baseDate = parseCalendarDate(value) || new Date();
+  return new Date(baseDate.getFullYear(), baseDate.getMonth(), 1).getDay();
+}

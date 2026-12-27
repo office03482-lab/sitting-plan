@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 import calendar
 import json
 import logging
@@ -18,12 +18,17 @@ from fastapi import HTTPException
 
 from app.attendance.contracts import sanitize_response_payload
 from app.config import settings
-from app.services.supabase_admin import get_supabase_admin_client
+from app.services.supabase_admin import get_supabase_admin_client, ilike_contains
 from app.services.supabase_metrics import get_attendance_overview_rpc, get_school_core_counts_cached
 
 logger = logging.getLogger(__name__)
 
 ATTENDANCE_LOOKUP_CHUNK_SIZE = 100
+# Supabase/PostgREST returns at most this many rows per request; anything bigger must be read page by page.
+SUPABASE_PAGE_SIZE = 1000
+SUPABASE_MAX_PAGES = 500
+# The school works on Indian time; "today" must not flip at 00:00 UTC (05:30 IST).
+SCHOOL_TIMEZONE = timezone(timedelta(hours=5, minutes=30))
 STAFF_LOOKUP_CHUNK_SIZE = 100
 MAX_STUDENT_LOOKUP = 1000
 MAX_STAFF_LOOKUP = 200
@@ -46,6 +51,27 @@ ATTENDANCE_STAFF_DASHBOARD_CACHE_TTL_SECONDS = 45
 ATTENDANCE_STAFF_DASHBOARD_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 ATTENDANCE_STAFF_DASHBOARD_IN_FLIGHT: dict[str, dict[str, Any]] = {}
 ATTENDANCE_STAFF_DASHBOARD_IN_FLIGHT_LOCK = Lock()
+
+
+def _today_school() -> date:
+    """Today's date in the school's timezone (Asia/Kolkata, no DST)."""
+    return datetime.now(SCHOOL_TIMEZONE).date()
+
+
+def _read_all_pages(build_query: Any, *, page_size: int = SUPABASE_PAGE_SIZE) -> list[dict[str, Any]]:
+    """Run ``build_query()`` page by page so results over 1000 rows are not cut off.
+
+    ``build_query`` must return a fresh, deterministically ordered query each time.
+    """
+    rows: list[dict[str, Any]] = []
+    start = 0
+    for _ in range(SUPABASE_MAX_PAGES):
+        page = list(build_query().range(start, start + page_size - 1).execute().data or [])
+        rows.extend(page)
+        if len(page) < page_size:
+            break
+        start += page_size
+    return rows
 
 
 def _iso(value: Any) -> Any:
@@ -445,20 +471,22 @@ def _execute_student_attendance_chunk(
     for attempt in range(1, ATTENDANCE_CHUNK_RETRY_COUNT + 1):
         start = time.monotonic()
         try:
-            query = (
-                get_supabase_admin_client()
-                .schema("attendance")
-                .table("student_attendance")
-                .select("id, school_id, student_id, subject_id, attendance_date, status, absence_reason, metadata, created_at")
-                .eq("school_id", school_id)
-            )
-            if date_from:
-                query = query.gte("attendance_date", date_from[:10])
-            if date_to:
-                query = query.lte("attendance_date", date_to[:10])
-            response = query.in_("student_id", chunk_ids).order("attendance_date", desc=True).execute()
+            def _build_query() -> Any:
+                query = (
+                    get_supabase_admin_client()
+                    .schema("attendance")
+                    .table("student_attendance")
+                    .select("id, school_id, student_id, subject_id, attendance_date, status, absence_reason, metadata, created_at")
+                    .eq("school_id", school_id)
+                )
+                if date_from:
+                    query = query.gte("attendance_date", date_from[:10])
+                if date_to:
+                    query = query.lte("attendance_date", date_to[:10])
+                return query.in_("student_id", chunk_ids).order("attendance_date", desc=True).order("id")
+
+            rows = _read_all_pages(_build_query)
             duration_ms = round((time.monotonic() - start) * 1000)
-            rows = list(response.data or [])
             logger.info(
                 "attendance.chunk.complete",
                 extra={
@@ -569,19 +597,21 @@ def _execute_staff_attendance_chunk(
     date_from: str | None = None,
     date_to: str | None = None,
 ) -> list[dict[str, Any]]:
-    query = (
-        get_supabase_admin_client()
-        .schema("attendance")
-        .table("staff_attendance")
-        .select("id, school_id, staff_member_id, attendance_date, status, check_in, check_out, metadata, created_at")
-        .eq("school_id", school_id)
-    )
-    if date_from:
-        query = query.gte("attendance_date", date_from[:10])
-    if date_to:
-        query = query.lte("attendance_date", date_to[:10])
-    response = query.in_("staff_member_id", chunk_ids).order("attendance_date", desc=True).execute()
-    return list(response.data or [])
+    def _build_query() -> Any:
+        query = (
+            get_supabase_admin_client()
+            .schema("attendance")
+            .table("staff_attendance")
+            .select("id, school_id, staff_member_id, attendance_date, status, check_in, check_out, metadata, created_at")
+            .eq("school_id", school_id)
+        )
+        if date_from:
+            query = query.gte("attendance_date", date_from[:10])
+        if date_to:
+            query = query.lte("attendance_date", date_to[:10])
+        return query.in_("staff_member_id", chunk_ids).order("attendance_date", desc=True).order("id")
+
+    return _read_all_pages(_build_query)
 
 
 def split_batch_to_class_section(batch_name: str | None) -> tuple[str, str]:
@@ -889,11 +919,11 @@ def _fetch_timetable_candidates_from_legacy_batches(
         .or_(
             ",".join(
                 [
-                    f"class_name.ilike.%{escaped_pipe}%",
-                    f"class_name.ilike.%{escaped_dash}%",
-                    f"class_name.ilike.%{escaped_space}%",
-                    f"class_name.ilike.%{escaped_class}%",
-                    *([f"class_name.ilike.%{escaped_batch}%"] if escaped_batch else []),
+                    f"class_name.ilike.*{escaped_pipe}*",
+                    f"class_name.ilike.*{escaped_dash}*",
+                    f"class_name.ilike.*{escaped_space}*",
+                    f"class_name.ilike.*{escaped_class}*",
+                    *([f"class_name.ilike.*{escaped_batch}*"] if escaped_batch else []),
                     f"section.eq.{_escape_postgrest_like(normalized_section)}",
                 ]
             )
@@ -958,11 +988,11 @@ def _fetch_timetable_candidates_any_day(
         .or_(
             ",".join(
                 [
-                    f"class_name.ilike.%{escaped_pipe}%",
-                    f"class_name.ilike.%{escaped_dash}%",
-                    f"class_name.ilike.%{escaped_space}%",
-                    f"class_name.ilike.%{escaped_class}%",
-                    *([f"class_name.ilike.%{escaped_batch}%"] if escaped_batch else []),
+                    f"class_name.ilike.*{escaped_pipe}*",
+                    f"class_name.ilike.*{escaped_dash}*",
+                    f"class_name.ilike.*{escaped_space}*",
+                    f"class_name.ilike.*{escaped_class}*",
+                    *([f"class_name.ilike.*{escaped_batch}*"] if escaped_batch else []),
                     f"section.eq.{_escape_postgrest_like(normalized_section)}",
                 ]
             )
@@ -992,7 +1022,7 @@ def _fetch_timetable_candidates_by_batch_name(
         .select("id, staff_member_id, subject_id, day_of_week, start_time, end_time, class_name, session_type, metadata, is_active")
         .eq("school_id", school_id)
         .eq("is_active", True)
-        .ilike("class_name", f"%{escaped_batch}%")
+        .ilike("class_name", ilike_contains(escaped_batch))
     )
     if weekday:
         query = query.eq("day_of_week", weekday)
@@ -1185,7 +1215,7 @@ def get_teacher_current_class(
     if not teacher:
         raise ValueError("Logged-in teacher mapping not found")
 
-    selected_date = datetime.fromisoformat(target_date[:10]).date() if target_date else datetime.now().date()
+    selected_date = datetime.fromisoformat(target_date[:10]).date() if target_date else _today_school()
     weekday = _day_of_week_value(selected_date)
 
     current_rows_response = (
@@ -1275,7 +1305,7 @@ def get_batch_current_class(
     target_date: str | None = None,
     current_time: str | None = None,
 ) -> dict[str, Any]:
-    selected_date = datetime.fromisoformat(target_date[:10]).date() if target_date else datetime.now().date()
+    selected_date = datetime.fromisoformat(target_date[:10]).date() if target_date else _today_school()
     weekday = _day_of_week_value(selected_date)
     class_name, section = _resolve_class_section_from_batch_name(
         school_id,
@@ -1470,7 +1500,7 @@ def list_batch_day_classes(
     target_date: str | None = None,
     current_time: str | None = None,
 ) -> list[dict[str, Any]]:
-    selected_date = datetime.fromisoformat(target_date[:10]).date() if target_date else datetime.now().date()
+    selected_date = datetime.fromisoformat(target_date[:10]).date() if target_date else _today_school()
     weekday = _day_of_week_value(selected_date)
     class_name, section = _resolve_class_section_from_batch_name(
         school_id,
@@ -1600,12 +1630,13 @@ def _fetch_students(
             .eq("school_id", school_id)
             .eq("is_active", True)
             .order("full_name")
+            .order("id")
         )
 
         if normalized_search:
             escaped = _escape_postgrest_like(normalized_search)
             query = query.or_(
-                f"full_name.ilike.%{escaped}%,roll_number.ilike.%{escaped}%,father_name.ilike.%{escaped}%"
+                f"full_name.ilike.*{escaped}*,roll_number.ilike.*{escaped}*,father_name.ilike.*{escaped}*"
             )
 
         if normalized_batch:
@@ -1644,6 +1675,42 @@ def _fetch_students(
             },
         )
         return []
+
+
+def _fetch_all_students(
+    school_id: str,
+    *,
+    search: str | None = None,
+    batch: str | None = None,
+) -> list[dict[str, Any]]:
+    """Every active student (a school can have more than 1000)."""
+    rows: list[dict[str, Any]] = []
+    skip = 0
+    for _ in range(SUPABASE_MAX_PAGES):
+        page = _fetch_students(school_id, search=search, batch=batch, skip=skip, limit=SUPABASE_PAGE_SIZE)
+        rows.extend(page)
+        if len(page) < SUPABASE_PAGE_SIZE:
+            break
+        skip += SUPABASE_PAGE_SIZE
+    return rows
+
+
+def _fetch_all_staff(
+    school_id: str,
+    *,
+    search: str | None = None,
+    department: str | None = None,
+) -> list[dict[str, Any]]:
+    """Every active staff member, serialized like ``list_staff``."""
+    rows: list[dict[str, Any]] = []
+    skip = 0
+    for _ in range(SUPABASE_MAX_PAGES):
+        page = list_staff(school_id, skip=skip, limit=SUPABASE_PAGE_SIZE, search=search, department=department)
+        rows.extend(page)
+        if len(page) < SUPABASE_PAGE_SIZE:
+            break
+        skip += SUPABASE_PAGE_SIZE
+    return rows
 
 
 def _fetch_batches(school_id: str) -> dict[str, dict[str, Any]]:
@@ -1789,17 +1856,18 @@ def _fetch_staff_members(
         .eq("school_id", school_id)
         .eq("is_active", True)
         .order("full_name")
+        .order("id")
     )
     normalized_search = _normalize(search)
     if normalized_search:
         escaped = _escape_postgrest_like(normalized_search)
         query = query.or_(
-            f"full_name.ilike.%{escaped}%,employee_code.ilike.%{escaped}%,department.ilike.%{escaped}%,designation.ilike.%{escaped}%"
+            f"full_name.ilike.*{escaped}*,employee_code.ilike.*{escaped}*,department.ilike.*{escaped}*,designation.ilike.*{escaped}*"
         )
     normalized_department = _normalize(department)
     if normalized_department:
         escaped_department = _escape_postgrest_like(normalized_department)
-        query = query.or_(f"department.ilike.%{escaped_department}%,designation.ilike.%{escaped_department}%")
+        query = query.or_(f"department.ilike.*{escaped_department}*,designation.ilike.*{escaped_department}*")
     normalized_source = _cf(source or "all")
     if normalized_source == "teachers":
         query = query.eq("staff_type", "teaching")
@@ -2142,8 +2210,14 @@ def _resolve_actor_staff_member_id(school_id: str, actor: dict[str, Any] | None 
     return str(rows[0].get("id")) if rows and rows[0].get("id") else None
 
 
-def _serialize_leave(row: dict[str, Any], *, staff_names_by_id: dict[str, str]) -> dict[str, Any]:
+def _serialize_leave(
+    row: dict[str, Any],
+    *,
+    staff_names_by_id: dict[str, str],
+    approver_names_by_id: dict[str, str] | None = None,
+) -> dict[str, Any]:
     staff_member_id = str(row.get("staff_member_id") or "")
+    approver_id = _normalize(row.get("approver_profile_id"))
     from_date = _normalize(row.get("from_date"))
     to_date = _normalize(row.get("to_date"))
     return {
@@ -2155,7 +2229,7 @@ def _serialize_leave(row: dict[str, Any], *, staff_names_by_id: dict[str, str]) 
         "to_date": f"{to_date}T23:59:59" if to_date else None,
         "reason": row.get("reason"),
         "status": _normalize(row.get("status")) or "pending",
-        "approved_by": _normalize(row.get("approver_profile_id")) or None,
+        "approved_by": (approver_names_by_id or {}).get(approver_id) or approver_id or None,
         "created_at": _iso(row.get("created_at")),
     }
 
@@ -2305,6 +2379,7 @@ def list_leaves(
         .eq("school_id", school_id)
         .eq("is_active", True)
         .order("created_at", desc=True)
+        .order("id")
     )
     if actor_staff_member_id:
         query = query.eq("staff_member_id", actor_staff_member_id)
@@ -2331,8 +2406,32 @@ def list_leaves(
             if row.get("id")
         }
 
+    approver_ids = _sanitize_lookup_ids([row.get("approver_profile_id") for row in rows], require_uuid=True)
+    approver_names_by_id: dict[str, str] = {}
+    if approver_ids:
+        try:
+            profile_rows = (
+                get_supabase_admin_client()
+                .table("profiles")
+                .select("id, full_name, display_name, email")
+                .in_("id", approver_ids)
+                .execute()
+            ).data or []
+            approver_names_by_id = {
+                str(item.get("id")): _normalize(item.get("full_name"))
+                or _normalize(item.get("display_name"))
+                or _normalize(item.get("email"))
+                for item in profile_rows
+                if item.get("id")
+            }
+        except Exception:
+            logger.exception("attendance.list_leaves.approver_lookup_failed", extra={"school_id": school_id})
+
     return sanitize_response_payload(
-        [_serialize_leave(row, staff_names_by_id=staff_names_by_id) for row in rows],
+        [
+            _serialize_leave(row, staff_names_by_id=staff_names_by_id, approver_names_by_id=approver_names_by_id)
+            for row in rows
+        ],
         log_label="attendance.list_leaves",
     )
 
@@ -2363,14 +2462,10 @@ def get_student_marking(
         raise HTTPException(status_code=422, detail="Subject could not be resolved for the selected class and section.")
     subject = subject_rows[0]
 
+    # Read every student: the roster is filtered below, and a school can have more than 1000 students.
     serialized_students = [
         _serialize_student(row, batch_lookup)
-        for row in _fetch_students(
-            school_id,
-            search=search,
-            skip=0,
-            limit=MAX_STUDENT_LOOKUP,
-        )
+        for row in _fetch_all_students(school_id, search=search)
     ]
 
     def _build_student_marking_roster(target_class_name: str, target_section: str) -> list[dict[str, Any]]:
@@ -2409,17 +2504,18 @@ def get_student_marking(
     attendance_rows: list[dict[str, Any]] = []
     if student_ids or not students:
         try:
-            attendance_response = (
-                get_supabase_admin_client()
-                .schema("attendance")
-                .table("student_attendance")
-                .select("student_id, status, absence_reason")
-                .eq("school_id", school_id)
-                .eq("subject_id", subject.get("id"))
-                .eq("attendance_date", date_value[:10])
-                .execute()
+            attendance_rows = _read_all_pages(
+                lambda: (
+                    get_supabase_admin_client()
+                    .schema("attendance")
+                    .table("student_attendance")
+                    .select("id, student_id, status, absence_reason")
+                    .eq("school_id", school_id)
+                    .eq("subject_id", subject.get("id"))
+                    .eq("attendance_date", date_value[:10])
+                    .order("id")
+                )
             )
-            attendance_rows = list(attendance_response.data or [])
             existing_by_student_id = {
                 str(row.get("student_id")): row
                 for row in attendance_rows
@@ -2462,6 +2558,9 @@ def get_student_marking(
         "section": resolved_section or section,
         "subject_id": subject.get("id") if subject else None,
         "subject_name": subject.get("name") if subject else "",
+        # True when some of these students already have attendance saved for
+        # this subject and date: saving again corrects it.
+        "already_saved": any(str(row.get("id")) in existing_by_student_id for row in students),
         "students": [
             {
                 "student_id": row.get("id"),
@@ -2482,13 +2581,7 @@ def get_staff_marking(
     department: str,
     search: str | None = None,
 ) -> dict[str, Any]:
-    staff_rows = list_staff(
-        school_id,
-        skip=0,
-        limit=100,
-        search=search,
-        department=department,
-    )
+    staff_rows = _fetch_all_staff(school_id, search=search, department=department)
     staff_ids = _sanitize_lookup_ids([row.get("id") for row in staff_rows], require_uuid=True)
     attendance_by_staff_id: dict[str, dict[str, Any]] = {}
     if staff_ids:
@@ -2606,6 +2699,7 @@ def save_staff_marking(
         .upsert(normalized_entries, on_conflict="staff_member_id,attendance_date")
         .execute()
     )
+    ATTENDANCE_STAFF_DASHBOARD_CACHE.clear()
     return {"message": "Staff attendance saved successfully"}
 
 
@@ -2646,7 +2740,7 @@ def save_student_marking(
     students_response = (
         get_supabase_admin_client()
         .table("students")
-        .select("id, class_name, section")
+        .select("id, class_name, section, full_name, roll_number, batch_id")
         .eq("school_id", school_id)
         .eq("is_active", True)
         .in_("id", student_ids)
@@ -2727,26 +2821,29 @@ def save_student_marking(
             detail="No valid student attendance rows matched the selected school.",
         )
 
+    # A second save for the same subject and date corrects the saved attendance:
+    # read what is already there so the reply can say so and so that only
+    # students who become absent now get an absence notification.
+    saved_subject_id = str(shared_subject.get("id")) if shared_subject else ""
     unique_student_ids = sorted({str(row.get("student_id")) for row in payload_rows if row.get("student_id")})
-    unique_subject_ids = sorted({str(row.get("subject_id")) for row in payload_rows if row.get("subject_id")})
-    if unique_student_ids and unique_subject_ids:
-        duplicate_check = (
-            get_supabase_admin_client()
-            .schema("attendance")
-            .table("student_attendance")
-            .select("id, student_id, subject_id, attendance_date", count="exact")
-            .eq("school_id", school_id)
-            .eq("attendance_date", date_value[:10])
-            .in_("student_id", unique_student_ids)
-            .in_("subject_id", unique_subject_ids)
-            .limit(1)
-            .execute()
-        )
-        if int(getattr(duplicate_check, "count", 0) or 0) > 0:
-            raise HTTPException(
-                status_code=409,
-                detail="Attendance already saved for this batch, subject, and date.",
+    existing_status_by_student: dict[str, str] = {}
+    for chunk in _chunk_values(unique_student_ids, 200):
+        existing_rows = _read_all_pages(
+            lambda chunk=chunk: (
+                get_supabase_admin_client()
+                .schema("attendance")
+                .table("student_attendance")
+                .select("id, student_id, status")
+                .eq("school_id", school_id)
+                .eq("subject_id", saved_subject_id)
+                .eq("attendance_date", date_value[:10])
+                .in_("student_id", chunk)
+                .order("id")
             )
+        )
+        for existing in existing_rows:
+            if existing.get("student_id"):
+                existing_status_by_student[str(existing.get("student_id"))] = _cf(existing.get("status"))
 
     (
         get_supabase_admin_client()
@@ -2759,7 +2856,77 @@ def save_student_marking(
     ATTENDANCE_STUDENT_RECORDS_CACHE.clear()
     ATTENDANCE_STUDENT_DASHBOARD_CACHE.clear()
     ATTENDANCE_OVERVIEW_CACHE.clear()
-    return {"message": "Student attendance saved successfully"}
+
+    updated_count = sum(1 for row in payload_rows if str(row.get("student_id")) in existing_status_by_student)
+    created_count = len(payload_rows) - updated_count
+
+    batch_lookup: dict[str, dict[str, Any]] = {}
+    newly_absent_rows = [
+        row for row in payload_rows
+        if _cf(row.get("status")) == "absent"
+        and existing_status_by_student.get(str(row.get("student_id"))) != "absent"
+    ]
+    if newly_absent_rows:
+        batch_lookup = _fetch_batches(school_id)
+    subject_name = _normalize((shared_subject or {}).get("name"))
+    absence_notifications = [
+        {
+            "student_id": str(row.get("student_id")),
+            "message": build_student_absent_message(
+                students_by_id.get(str(row.get("student_id"))) or {},
+                batch_lookup=batch_lookup,
+                subject_name=subject_name,
+                date_value=date_value[:10],
+            ),
+        }
+        for row in newly_absent_rows
+    ]
+
+    return {
+        "message": (
+            "Student attendance updated successfully"
+            if updated_count
+            else "Student attendance saved successfully"
+        ),
+        "updated": updated_count > 0,
+        "created_count": created_count,
+        "updated_count": updated_count,
+        "absence_notifications": absence_notifications,
+    }
+
+
+def _format_attendance_date(date_value: str) -> str:
+    try:
+        parsed = date.fromisoformat(str(date_value)[:10])
+    except ValueError:
+        return str(date_value)
+    return f"{parsed.day} {parsed.strftime('%b %Y')}"
+
+
+def build_student_absent_message(
+    student_row: dict[str, Any],
+    *,
+    batch_lookup: dict[str, dict[str, Any]] | None = None,
+    subject_name: str | None = None,
+    date_value: str | None = None,
+) -> str:
+    """e.g. "Asha Verma (Roll 1042, DROPPER NEET | A) was marked absent in Physics on 27 Dec 2026." """
+    name = _normalize(student_row.get("full_name")) or _normalize(student_row.get("name")) or "A student"
+    roll = _normalize(student_row.get("roll_number")) or _normalize(student_row.get("roll_no"))
+    batch = (batch_lookup or {}).get(str(student_row.get("batch_id") or "")) or {}
+    batch_label = _normalize(batch.get("name"))
+    if not batch_label:
+        class_name = _normalize(student_row.get("class_name"))
+        section = _normalize(student_row.get("section"))
+        batch_label = f"{class_name} | {section}" if class_name and section else class_name
+    details = [part for part in (f"Roll {roll}" if roll else "", batch_label) if part]
+    message = f"{name} ({', '.join(details)})" if details else name
+    message += " was marked absent"
+    if _normalize(subject_name):
+        message += f" in {_normalize(subject_name)}"
+    if date_value:
+        message += f" on {_format_attendance_date(date_value)}"
+    return message + "."
 
 
 def list_integrated_students(
@@ -2893,7 +3060,7 @@ async def list_student_records(
         if settings.is_production:
             raise
 
-    students = _fetch_students(school_id, limit=MAX_STUDENT_LOOKUP)
+    students = _fetch_all_students(school_id)
     batches = _fetch_batches(school_id)
     student_rows = [_serialize_student(row, batches) for row in students]
     resolved_batch_filter_pairs: list[tuple[str, str | None]] = []
@@ -2933,7 +3100,6 @@ async def list_student_records(
                 "school_id": school_id,
             },
         )
-        student_ids = student_ids[:MAX_STUDENT_LOOKUP]
     rows, failed_chunks = await _fetch_student_attendance_rows_batched(
         school_id,
         student_ids,
@@ -3082,16 +3248,10 @@ def list_staff_records(
     date_from: str | None = None,
     date_to: str | None = None,
     skip: int = 0,
-    limit: int = 100,
+    limit: int | None = 100,
 ) -> list[dict[str, Any]]:
-    lookup_limit = max(min(max(skip + limit, 100), MAX_STAFF_LOOKUP), limit)
-    staff_rows = list_staff(
-        school_id,
-        skip=0,
-        limit=lookup_limit,
-        search=staff_name,
-        department=department,
-    )
+    """Staff attendance rows, newest first. ``limit=None`` returns every matching row (reports)."""
+    staff_rows = _fetch_all_staff(school_id, search=staff_name, department=department)
     filtered_staff = [
         row
         for row in staff_rows
@@ -3128,6 +3288,9 @@ def list_staff_records(
         }
         for row in rows
     ]
+    # Rows come from several chunked queries; keep one stable newest-first order before paging.
+    payload.sort(key=lambda item: (_normalize(item.get("staff_name")).lower(), str(item.get("id") or "")))
+    payload.sort(key=lambda item: str(item.get("date") or ""), reverse=True)
     logger.info(
         "attendance.staff_records.response_size",
         extra={
@@ -3137,7 +3300,10 @@ def list_staff_records(
             "first_date_type": type(rows[0].get("attendance_date")).__name__ if rows else None,
         },
     )
-    return payload[skip : skip + limit]
+    safe_skip = max(skip, 0)
+    if limit is None:
+        return payload[safe_skip:]
+    return payload[safe_skip : safe_skip + max(limit, 0)]
 
 
 def delete_student_record(school_id: str, *, record_id: str) -> dict[str, Any]:
@@ -3175,12 +3341,11 @@ def delete_all_student_records(
     date_from: str | None = None,
     date_to: str | None = None,
 ) -> dict[str, Any]:
-    filtered_students = list_students(
-        school_id,
-        skip=0,
-        limit=MAX_STUDENT_LOOKUP,
-        search=student_name,
-    )
+    batch_lookup = _fetch_batches(school_id)
+    filtered_students = [
+        _serialize_student(row, batch_lookup)
+        for row in _fetch_all_students(school_id, search=student_name)
+    ]
     matching_students = [
         row
         for row in filtered_students
@@ -3197,19 +3362,22 @@ def delete_all_student_records(
 
     candidate_rows: list[dict[str, Any]] = []
     for chunk in _chunk_values(student_ids, ATTENDANCE_LOOKUP_CHUNK_SIZE):
-        query = (
-            get_supabase_admin_client()
-            .schema("attendance")
-            .table("student_attendance")
-            .select("id")
-            .eq("school_id", school_id)
-            .in_("student_id", chunk)
-        )
-        if date_from:
-            query = query.gte("attendance_date", date_from[:10])
-        if date_to:
-            query = query.lte("attendance_date", date_to[:10])
-        candidate_rows.extend(list(query.execute().data or []))
+        def _build_query(chunk: list[str] = chunk) -> Any:
+            query = (
+                get_supabase_admin_client()
+                .schema("attendance")
+                .table("student_attendance")
+                .select("id")
+                .eq("school_id", school_id)
+                .in_("student_id", chunk)
+            )
+            if date_from:
+                query = query.gte("attendance_date", date_from[:10])
+            if date_to:
+                query = query.lte("attendance_date", date_to[:10])
+            return query.order("id")
+
+        candidate_rows.extend(_read_all_pages(_build_query))
     record_ids = _sanitize_lookup_ids([row.get("id") for row in candidate_rows], require_uuid=True)
     if not record_ids:
         return {
@@ -3318,7 +3486,7 @@ async def get_student_calendar(
         return cached
 
     # Determine month range
-    today = datetime.utcnow().date()
+    today = _today_school()
     month_text = (month or today.isoformat())[:7]
     try:
         year_int, month_int = map(int, month_text.split("-"))
@@ -3687,7 +3855,7 @@ def get_staff_dashboard(
                 date_from=date_from,
                 date_to=date_to,
                 skip=0,
-                limit=MAX_STAFF_LOOKUP,
+                limit=None,
             )
             present_count = sum(1 for row in records if row.get("status") == "present")
             absent_count = sum(1 for row in records if row.get("status") == "absent")
@@ -3812,6 +3980,7 @@ def delete_staff_record(school_id: str, record_id: str) -> dict[str, Any]:
     deleted_rows = list(response.data or [])
     if not deleted_rows:
         raise ValueError("Staff attendance record not found")
+    ATTENDANCE_STAFF_DASHBOARD_CACHE.clear()
     return {"message": "Staff attendance record deleted successfully"}
 
 
@@ -3823,32 +3992,29 @@ def delete_all_staff_records(
     date_from: str | None = None,
     date_to: str | None = None,
 ) -> dict[str, Any]:
-    filtered_staff = list_staff(
-        school_id,
-        skip=0,
-        limit=MAX_STAFF_LOOKUP,
-        search=staff_name,
-        department=department,
-    )
+    filtered_staff = _fetch_all_staff(school_id, search=staff_name, department=department)
     staff_ids = _sanitize_lookup_ids([row.get("id") for row in filtered_staff])
     if not staff_ids:
         return {"message": "0 staff attendance record(s) deleted successfully", "deleted_count": 0}
 
     candidate_rows: list[dict[str, Any]] = []
     for chunk in _chunk_values(staff_ids, STAFF_LOOKUP_CHUNK_SIZE):
-        query = (
-            get_supabase_admin_client()
-            .schema("attendance")
-            .table("staff_attendance")
-            .select("id")
-            .eq("school_id", school_id)
-            .in_("staff_member_id", chunk)
-        )
-        if date_from:
-            query = query.gte("attendance_date", date_from[:10])
-        if date_to:
-            query = query.lte("attendance_date", date_to[:10])
-        candidate_rows.extend(list(query.execute().data or []))
+        def _build_query(chunk: list[str] = chunk) -> Any:
+            query = (
+                get_supabase_admin_client()
+                .schema("attendance")
+                .table("staff_attendance")
+                .select("id")
+                .eq("school_id", school_id)
+                .in_("staff_member_id", chunk)
+            )
+            if date_from:
+                query = query.gte("attendance_date", date_from[:10])
+            if date_to:
+                query = query.lte("attendance_date", date_to[:10])
+            return query.order("id")
+
+        candidate_rows.extend(_read_all_pages(_build_query))
 
     record_ids = _sanitize_lookup_ids([row.get("id") for row in candidate_rows])
     if not record_ids:
@@ -3867,6 +4033,7 @@ def delete_all_staff_records(
         )
         deleted_count += len(list(deleted_response.data or []))
 
+    ATTENDANCE_STAFF_DASHBOARD_CACHE.clear()
     return {"message": f"{deleted_count} staff attendance record(s) deleted successfully", "deleted_count": deleted_count}
 
 
@@ -3909,13 +4076,16 @@ def approve_leave_request(
     status: str,
     approved_by: str | None = None,
 ) -> dict[str, Any]:
+    # approver_profile_id is a uuid column (profiles.id); a display name such as "HR Admin" made the
+    # whole update fail, so only a real profile id is stored.
+    approver_profile_id = _normalize(approved_by)
     response = (
         get_supabase_admin_client()
         .schema("attendance")
         .table("leave_requests")
         .update({
             "status": _normalize(status) or "approved",
-            "approver_profile_id": _normalize(approved_by) or None,
+            "approver_profile_id": approver_profile_id if _is_valid_uuid(approver_profile_id) else None,
         })
         .eq("id", leave_id)
         .eq("school_id", school_id)

@@ -4,18 +4,34 @@ export const studentRecordStatusBaseClass =
   'inline-flex w-fit items-center justify-center rounded-full border px-3 py-1 text-xs font-semibold leading-none';
 
 export const inputClass =
-  'w-full rounded-2xl border border-slate-300 bg-white px-4 py-3 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-slate-900 focus:ring-4 focus:ring-slate-200/70';
+  'w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-800 shadow-sm outline-none transition placeholder:text-slate-400 focus:border-indigo-300 focus:ring-4 focus:ring-indigo-100';
 
-export const sectionClass = 'rounded-[1.75rem] border border-slate-200 bg-white p-6 shadow-[0_16px_40px_rgba(15,23,42,0.06)]';
+export const fieldLabelClass = 'mb-1.5 block text-xs font-semibold uppercase tracking-[0.14em] text-slate-500';
+
+export const primaryButtonClass =
+  'inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-indigo-600 to-sky-600 px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:from-indigo-700 hover:to-sky-700 disabled:cursor-not-allowed disabled:opacity-60';
+
+export const secondaryButtonClass =
+  'inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 shadow-sm transition hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-700 disabled:cursor-not-allowed disabled:opacity-60';
+
+export const tableHeadClass = 'bg-gradient-to-r from-indigo-50 to-sky-50 text-xs font-semibold uppercase tracking-[0.14em] text-indigo-700';
+
+/** "half_day" -> "Half day" for status pills and buttons. */
+export function statusLabel(status?: string | null) {
+  const text = String(status || '').replace(/_/g, ' ').trim();
+  return text ? text.charAt(0).toUpperCase() + text.slice(1) : '';
+}
+
+export const sectionClass = 'rounded-[1.75rem] border border-slate-200/70 bg-white p-5 shadow-sm sm:p-6';
 
 export const statusButtonBase = 'rounded-full px-3 py-1.5 text-xs font-semibold transition';
 
-export const deleteButtonClass = 'rounded-full bg-rose-100 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-200';
+export const deleteButtonClass = 'rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 transition hover:bg-rose-100';
 
 export const studentRecordDeleteButtonClass =
-  'inline-flex w-fit items-center justify-center rounded-full border border-rose-200 bg-rose-50 px-3 py-1 text-xs font-semibold leading-none text-rose-700 transition hover:border-rose-300 hover:bg-rose-100';
+  'inline-flex w-fit items-center justify-center rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold leading-none text-rose-700 transition hover:border-rose-300 hover:bg-rose-100';
 
-export const deleteAllButtonClass = 'rounded-full bg-rose-600 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-700';
+export const deleteAllButtonClass = 'rounded-xl border border-rose-200 bg-white px-4 py-2 text-sm font-semibold text-rose-700 shadow-sm transition hover:bg-rose-50';
 
 export function studentStatusClass(status: StudentAttendanceStatus) {
   if (status === 'present') return 'bg-emerald-100 text-emerald-700';

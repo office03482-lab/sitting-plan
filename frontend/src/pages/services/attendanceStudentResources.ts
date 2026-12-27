@@ -8,6 +8,7 @@ import {
   toArray,
 } from '../../modules/attendance/utils/commonUtils';
 import { getManagedAttendanceCategory } from '../../modules/attendance/utils/batchUtils';
+import { collectAllPages } from '../../modules/attendance/utils/paging';
 
 export type AttendanceStudentResources = {
   managedBatches: Batch[];
@@ -61,10 +62,14 @@ export async function fetchAttendanceStudentResources(
   schoolId: string | number,
   overviewSubjectOptions: AttendanceSubject[] = [],
 ): Promise<AttendanceStudentResources> {
-  const studentsRes = await apiService.listIntegratedStudents({
-    school_id: schoolId,
-    limit: attendanceStudentListPageSize,
-  });
+  // The server returns at most 500 students per call; a school can have more (ASPIRE has ~1250).
+  const studentRows = await collectAllPages<AttendanceStudent>(
+    async (skip, limit) =>
+      toArray<AttendanceStudent>(
+        (await apiService.listIntegratedStudents({ school_id: schoolId, skip, limit })).data,
+      ),
+    attendanceStudentListPageSize,
+  );
   const batchesRes = await apiService
     .listBatches(schoolId, true)
     .catch(() => ({ data: [] as Batch[] }));
@@ -73,7 +78,7 @@ export async function fetchAttendanceStudentResources(
       ? ({ data: overviewSubjectOptions } as { data: AttendanceSubject[] })
       : await apiService.listAttendanceSubjects(schoolId).catch(() => ({ data: [] as AttendanceSubject[] }));
 
-  const students = toArray<AttendanceStudent>(studentsRes.data);
+  const students = studentRows;
   const managedBatches = normalizeManagedBatches(
     toArray<Batch>(batchesRes.data),
     students,

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { FileSearch, RefreshCw } from 'lucide-react';
 import { apiService, isRequestCanceled } from '@services/api';
 import { useAuth } from '@/contexts/AuthProvider';
 import { useEffectiveSchoolId } from '@hooks/useEffectiveSchoolId';
@@ -7,8 +8,12 @@ import {
   sectionClass,
   inputClass,
   deleteAllButtonClass,
+  fieldLabelClass,
+  secondaryButtonClass,
+  statusLabel,
   studentRecordDeleteButtonClass,
   studentRecordStatusClass,
+  tableHeadClass,
 } from '../modules/attendance/utils/styleUtils';
 import { formatDate, toDateKey } from '../modules/attendance/utils/dateUtils';
 import {
@@ -40,7 +45,11 @@ interface StudentRecordsPanelProps {
   managedClassOptions: string[];
   onAlert: (alert: { type: 'success' | 'error' | 'warning' | 'info'; message: string } | null) => void;
   onRefresh: () => void;
+  isPlatformSuperAdmin?: boolean;
 }
+
+// The records endpoint returns at most this many rows per request.
+const STUDENT_RECORD_LIMIT = 500;
 
 export default function StudentRecordsPanel({
   isVisible,
@@ -51,7 +60,9 @@ export default function StudentRecordsPanel({
   managedClassOptions,
   onAlert,
   onRefresh,
+  isPlatformSuperAdmin = false,
 }: StudentRecordsPanelProps) {
+  const [recordsLoading, setRecordsLoading] = useState(false);
   const { authReady, sessionReady, schoolContextReady, session } = useAuth();
   const canRunAttendanceRequests = authReady && sessionReady && schoolContextReady && !!session;
   const effectiveSchoolId = useEffectiveSchoolId();
@@ -144,6 +155,7 @@ export default function StudentRecordsPanel({
     }
     recordsRequestKeyRef.current = requestKey;
     const loadPromise = (async () => {
+      setRecordsLoading(true);
       try {
         const response = await apiService.listStudentAttendanceRecords({
           school_id: effectiveSchoolId,
@@ -153,7 +165,7 @@ export default function StudentRecordsPanel({
           student_name: filters.recordStudentName || undefined,
           date_from: filters.date_from || undefined,
           date_to: filters.date_to || undefined,
-          limit: 500,
+          limit: STUDENT_RECORD_LIMIT,
         });
         if (recordsRequestKeyRef.current !== requestKey) return;
         const nextRecords = toArray<StudentAttendanceRecord>(response.data);
@@ -164,7 +176,9 @@ export default function StudentRecordsPanel({
         if (isRequestCanceled(error)) {
           return;
         }
-        onAlert({ type: 'error', message: getApiErrorMessage(error, 'Student records load nahi hue.') });
+        onAlert({ type: 'error', message: getApiErrorMessage(error, 'Could not load student attendance records.') });
+      } finally {
+        if (recordsRequestKeyRef.current === requestKey) setRecordsLoading(false);
       }
     })().finally(() => {
       if (recordsRequestKeyRef.current === requestKey) {
@@ -179,19 +193,23 @@ export default function StudentRecordsPanel({
     if (!window.confirm('Delete this student attendance record?')) return;
     try {
       await apiService.deleteStudentAttendanceRecord(recordId);
-      onAlert({ type: 'success', message: 'Student attendance record delete ho gaya.' });
+      onAlert({ type: 'success', message: 'Attendance record deleted.' });
       onRefresh();
     } catch (error: any) {
-      onAlert({ type: 'error', message: getApiErrorMessage(error, 'Student attendance record delete nahi hua.') });
+      onAlert({ type: 'error', message: getApiErrorMessage(error, 'Could not delete the attendance record.') });
     }
   };
 
   const handleDeleteAllRecords = async () => {
-    const action = window.confirm('Current filters ke hisaab se saare student attendance records delete karne hain?');
+    const action = window.confirm(
+      isPlatformSuperAdmin
+        ? 'Delete every student attendance record that matches the current filters?'
+        : 'Send a request to delete every student attendance record that matches the current filters? A Super Admin must approve it.'
+    );
     if (!action) return;
     try {
       const selectedRecordBatchName = String(filters.record_batch_name || '').trim();
-      await apiService.deleteAllStudentAttendanceRecords({
+      const response = await apiService.deleteAllStudentAttendanceRecords({
         school_id: effectiveSchoolId,
         class_name: recordBatchParts.className || undefined,
         section: selectedRecordBatchName ? recordBatchParts.section || undefined : undefined,
@@ -199,10 +217,15 @@ export default function StudentRecordsPanel({
         date_from: filters.date_from || undefined,
         date_to: filters.date_to || undefined,
       });
-      onAlert({ type: 'success', message: 'Filtered student attendance records delete ho gaye.' });
+      // Non-platform admins only create an approval request; nothing is deleted yet.
+      if (response?.data?.mode === 'approval_required') {
+        onAlert({ type: 'info', message: response.data?.message || 'Delete request sent for Super Admin approval.' });
+        return;
+      }
+      onAlert({ type: 'success', message: response?.data?.message || 'Matching attendance records deleted.' });
       onRefresh();
     } catch (error: any) {
-      onAlert({ type: 'error', message: getApiErrorMessage(error, 'Student attendance records delete nahi hue.') });
+      onAlert({ type: 'error', message: getApiErrorMessage(error, 'Could not delete the attendance records.') });
     }
   };
 
@@ -268,72 +291,102 @@ export default function StudentRecordsPanel({
     void loadRecords({ force: true });
   }, [canRunAttendanceRequests, isVisible, refreshToken]);
 
+  const chevron = (
+    <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" /></svg>
+  );
+  const selectWrapClass = 'relative w-full overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm transition focus-within:border-indigo-300 focus-within:ring-4 focus-within:ring-indigo-100';
+  const selectClass = 'w-full cursor-pointer appearance-none bg-transparent px-4 py-3 pr-12 text-sm font-medium text-slate-800 outline-none';
+  const chevronClass = 'pointer-events-none absolute inset-y-0 right-0 flex w-10 items-center justify-center text-indigo-500';
+  const hasAnyFilter = Boolean(
+    filters.record_class_name || filters.record_batch_name || filters.recordStudentName || filters.date_from || filters.date_to
+  );
+
   return (
     <div className={`${sectionClass} min-w-0`}>
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h2 className="text-2xl font-bold text-slate-900">Student Records</h2>
-          <p className="mt-2 text-sm text-slate-500">Batch-wise records with total students count.</p>
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="flex items-start gap-3">
+          <span className="rounded-2xl bg-gradient-to-br from-sky-500 to-cyan-500 p-3 text-white shadow-sm">
+            <FileSearch className="h-5 w-5" />
+          </span>
+          <div>
+            <h2 className="text-xl font-bold text-slate-900">Student Records</h2>
+            <p className="mt-1 text-sm text-slate-500">Saved attendance, newest first. Choose a filter to see records.</p>
+          </div>
         </div>
         <div className="flex flex-wrap gap-2">
-          <button onClick={() => loadRecords({ force: true })} className="rounded-full border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100">
-            Apply Filters
+          <button type="button" onClick={() => loadRecords({ force: true })} className={secondaryButtonClass}>
+            <RefreshCw className={`h-4 w-4 ${recordsLoading ? 'animate-spin' : ''}`} />
+            Refresh
           </button>
           <button type="button" onClick={handleDeleteAllRecords} className={deleteAllButtonClass}>
-            Delete All
+            {isPlatformSuperAdmin ? 'Delete All' : 'Request Delete All'}
           </button>
         </div>
       </div>
-      <p className="mt-4 text-sm text-slate-600">
-        Selected {filters.record_batch_name ? 'batch' : filters.record_class_name ? 'class' : 'filter'} total students: <span className="font-semibold text-slate-900">{selectedRecordStudentCount}</span>
-      </p>
-      <div className="mt-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
-        <p>Debug: records response {records.length}, rendered {filteredRecords.length}</p>
-        <p className="mt-1 break-all">Request: {recordsRequestKeyRef.current || 'N/A'}</p>
-      </div>
-      <div className="mt-6 grid gap-4 md:grid-cols-2 xl:grid-cols-5">
-        <div className="relative w-full overflow-hidden rounded-2xl border border-sky-200 bg-sky-50 shadow-sm">
-          <select
-            value={filters.record_class_name}
-            onChange={(e) => setFilters({ ...filters, record_class_name: e.target.value, record_batch_name: '' })}
-            className={`w-full cursor-pointer appearance-none bg-transparent px-4 py-3 pr-16 text-sm font-medium text-slate-900 outline-none transition placeholder:text-slate-400 focus:bg-white focus:ring-4 focus:ring-slate-200/70`}
-            style={{ backgroundImage: 'none' }}
-          >
-            <option value="">All Classes</option>
-            {managedClassOptions.map((item: string) => <option key={item} value={item}>{item}</option>)}
-          </select>
-          <div className="pointer-events-none absolute inset-y-0 right-0 flex w-12 items-center justify-center border-l border-sky-200 bg-white/80 text-sky-700">
-            <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" /></svg>
+      {filters.record_batch_name || filters.record_class_name ? (
+        <p className="mt-3 inline-flex rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 text-xs font-semibold text-indigo-700">
+          {filters.record_batch_name ? 'Batch' : 'Class'} strength: {selectedRecordStudentCount}
+        </p>
+      ) : null}
+      <div className="mt-5 grid gap-4 md:grid-cols-2 xl:grid-cols-5">
+        <div>
+          <label className={fieldLabelClass}>Class</label>
+          <div className={selectWrapClass}>
+            <select
+              value={filters.record_class_name}
+              onChange={(e) => setFilters({ ...filters, record_class_name: e.target.value, record_batch_name: '' })}
+              className={selectClass}
+              style={{ backgroundImage: 'none' }}
+            >
+              <option value="">All classes</option>
+              {managedClassOptions.map((item: string) => <option key={item} value={item}>{item}</option>)}
+            </select>
+            <div className={chevronClass}>{chevron}</div>
           </div>
         </div>
-        <div className="relative w-full overflow-hidden rounded-2xl border border-sky-200 bg-sky-50 shadow-sm">
-          <select
-            value={filters.record_batch_name}
-            onChange={(e) => {
-              const nextBatchName = e.target.value;
-              setFilters({
-                ...filters,
-                record_batch_name: nextBatchName,
-              });
-            }}
-            className={`w-full cursor-pointer appearance-none bg-transparent px-4 py-3 pr-16 text-sm font-medium text-slate-900 outline-none transition placeholder:text-slate-400 focus:bg-white focus:ring-4 focus:ring-slate-200/70`}
-            style={{ backgroundImage: 'none' }}
-          >
-            <option value="">All Batches</option>
-            {(managedBatchOptions.length ? managedBatchOptions : buildAttendanceBatchOptionNames(students))
-              .filter((item: string) => batchMatchesClassSelection(item, filters.record_class_name))
-              .map((item) => <option key={item} value={item}>{item}</option>)}
-          </select>
-          <div className="pointer-events-none absolute inset-y-0 right-0 flex w-12 items-center justify-center border-l border-sky-200 bg-white/80 text-sky-700">
-            <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" /></svg>
+        <div>
+          <label className={fieldLabelClass}>Batch</label>
+          <div className={selectWrapClass}>
+            <select
+              value={filters.record_batch_name}
+              onChange={(e) => {
+                const nextBatchName = e.target.value;
+                setFilters({
+                  ...filters,
+                  record_batch_name: nextBatchName,
+                });
+              }}
+              className={selectClass}
+              style={{ backgroundImage: 'none' }}
+            >
+              <option value="">All batches</option>
+              {(managedBatchOptions.length ? managedBatchOptions : buildAttendanceBatchOptionNames(students))
+                .filter((item: string) => batchMatchesClassSelection(item, filters.record_class_name))
+                .map((item) => <option key={item} value={item}>{item}</option>)}
+            </select>
+            <div className={chevronClass}>{chevron}</div>
           </div>
         </div>
-        <input value={filters.recordStudentName} onChange={(e) => setFilters({ ...filters, recordStudentName: e.target.value })} className={inputClass} placeholder="Student name" />
-        <input type="date" value={filters.date_from} onChange={(e) => setFilters({ ...filters, date_from: e.target.value })} className={inputClass} />
-        <input type="date" value={filters.date_to} onChange={(e) => setFilters({ ...filters, date_to: e.target.value })} className={inputClass} />
+        <div>
+          <label className={fieldLabelClass}>Student</label>
+          <input value={filters.recordStudentName} onChange={(e) => setFilters({ ...filters, recordStudentName: e.target.value })} className={inputClass} placeholder="Name or roll no." />
+        </div>
+        <div>
+          <label className={fieldLabelClass}>From</label>
+          <input type="date" value={filters.date_from} onChange={(e) => setFilters({ ...filters, date_from: e.target.value })} className={inputClass} />
+        </div>
+        <div>
+          <label className={fieldLabelClass}>To</label>
+          <input type="date" min={filters.date_from || undefined} value={filters.date_to} onChange={(e) => setFilters({ ...filters, date_to: e.target.value })} className={inputClass} />
+        </div>
       </div>
-      <div className="mt-6 max-h-72 overflow-auto rounded-[1.5rem] border border-slate-200">
-        <div className="grid min-w-[52rem] grid-cols-[1.2fr_1fr_1fr_0.8fr_0.7fr] gap-4 bg-slate-50 px-4 py-3 text-xs uppercase tracking-[0.22em] text-slate-500">
+      {records.length >= STUDENT_RECORD_LIMIT ? (
+        <p className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs font-medium text-amber-800">
+          Showing the newest {STUDENT_RECORD_LIMIT} records only. Narrow the dates or pick a batch to see older ones.
+        </p>
+      ) : null}
+      <div className="mt-5 max-h-80 overflow-auto rounded-2xl border border-slate-200">
+        <div className={`sticky top-0 z-10 grid min-w-[52rem] grid-cols-[1.2fr_1fr_1fr_0.8fr_0.7fr] gap-4 px-4 py-3 ${tableHeadClass}`}>
           <span>Student</span>
           <span>Batch</span>
           <span>Date / Class</span>
@@ -341,21 +394,30 @@ export default function StudentRecordsPanel({
           <span>Action</span>
         </div>
         <div className="divide-y divide-slate-100">
+          {recordsLoading && !filteredRecords.length ? (
+            Array.from({ length: 4 }, (_, index) => (
+              <div key={index} className="grid min-w-[52rem] grid-cols-[1.2fr_1fr_1fr_0.8fr_0.7fr] gap-4 px-4 py-4">
+                <span className="h-4 w-40 animate-pulse rounded bg-slate-100" />
+                <span className="h-4 w-28 animate-pulse rounded bg-slate-100" />
+                <span className="h-4 w-24 animate-pulse rounded bg-slate-100" />
+                <span className="h-5 w-16 animate-pulse rounded-full bg-slate-100" />
+                <span className="h-5 w-14 animate-pulse rounded bg-slate-100" />
+              </div>
+            ))
+          ) : null}
           {filteredRecords.map((record) => (
-            <div key={record.id} className="grid min-w-[52rem] grid-cols-[1.2fr_1fr_1fr_0.8fr_0.7fr] gap-4 px-4 py-3 text-sm text-slate-700">
+            <div key={record.id} className="grid min-w-[52rem] grid-cols-[1.2fr_1fr_1fr_0.8fr_0.7fr] gap-4 px-4 py-3 text-sm text-slate-700 hover:bg-slate-50/70">
               <div>
-                <p>{record.student_name}</p>
+                <p className="font-medium text-slate-900">{record.student_name}</p>
                 {shouldDisplayAttendanceSubject(record.subject_name) ? <p className="mt-1 text-xs text-slate-500">Subject: {record.subject_name}</p> : null}
-                {shouldDisplayAttendanceTeacher(record.marked_by) ? <p className="mt-1 text-xs text-slate-500">Teacher: {record.marked_by}</p> : null}
+                {shouldDisplayAttendanceTeacher(record.marked_by) ? <p className="mt-1 text-xs text-slate-500">Marked by: {record.marked_by}</p> : null}
                 {record.absence_reason ? <p className="mt-1 text-xs text-amber-700">Remark: {record.absence_reason}</p> : null}
               </div>
-              <span>
-                <span className="text-xs text-slate-600">
-                  {String(record.batch_name || '').trim()
-                    || String(filters.record_batch_name || '').trim()
-                    || getAttendanceRecordBatchLabel(managedBatches, record.class_name, record.section)
-                    || '-'}
-                </span>
+              <span className="text-xs text-slate-600">
+                {String(record.batch_name || '').trim()
+                  || String(filters.record_batch_name || '').trim()
+                  || getAttendanceRecordBatchLabel(managedBatches, record.class_name, record.section)
+                  || '—'}
               </span>
               <div>
                 <p>{formatDate(record.date)}</p>
@@ -363,14 +425,22 @@ export default function StudentRecordsPanel({
                   {[String(record.class_name || '').trim(), String(record.section || '').trim()].filter(Boolean).join(' | ')}
                 </p>
               </div>
-              <span className={studentRecordStatusClass(record.status)}>{record.status}</span>
+              <span className={studentRecordStatusClass(record.status)}>{statusLabel(record.status)}</span>
               <button type="button" onClick={() => handleDeleteRecord(record.id)} className={studentRecordDeleteButtonClass}>
                 Delete
               </button>
             </div>
           ))}
-          {!filteredRecords.length ? (
-            <div className="px-4 py-5 text-sm text-slate-500">Selected filters ke hisaab se koi student record nahi mila.</div>
+          {!filteredRecords.length && !recordsLoading ? (
+            <div className="flex flex-col items-center gap-2 px-4 py-10 text-center">
+              <FileSearch className="h-8 w-8 text-sky-300" />
+              <p className="text-sm font-semibold text-slate-700">{hasAnyFilter ? 'No records found' : 'Choose a filter'}</p>
+              <p className="max-w-sm text-xs text-slate-500">
+                {hasAnyFilter
+                  ? 'No attendance has been saved for these filters yet.'
+                  : 'Pick a class, batch, student or date range to see saved attendance.'}
+              </p>
+            </div>
           ) : null}
         </div>
       </div>
