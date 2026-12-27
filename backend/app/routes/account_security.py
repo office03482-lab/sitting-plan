@@ -337,7 +337,7 @@ def api_reset_two_step(
 
 
 @router.get("/templates")
-async def api_get_portal_templates(_: User = Depends(require_access_control_user)):
+def api_get_portal_templates(_: User = Depends(require_access_control_user)):
     t0 = time.time()
     result = get_permission_templates()
     logging.getLogger("app.performance").info("portal_templates duration=%.3fs", time.time() - t0)
@@ -345,7 +345,7 @@ async def api_get_portal_templates(_: User = Depends(require_access_control_user
 
 
 @router.get("/overview")
-async def api_get_portal_overview(
+def api_get_portal_overview(
     entity_type: str = Query(...),
     batch_id: str | None = Query(default=None),
     class_name: str | None = Query(default=None),
@@ -381,7 +381,7 @@ async def api_get_portal_overview(
 
 
 @router.get("/students/{student_id}")
-async def api_get_student_portal_access(
+def api_get_student_portal_access(
     student_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
     _: User = Depends(require_access_control_user),
@@ -391,7 +391,7 @@ async def api_get_student_portal_access(
 
 
 @router.post("/students/{student_id}/create-login")
-async def api_create_student_login(
+def api_create_student_login(
     student_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict[str, Any] = Depends(get_authenticated_actor_context),
@@ -402,7 +402,7 @@ async def api_create_student_login(
 
 
 @router.post("/students/{student_id}/reset-password")
-async def api_reset_student_password(
+def api_reset_student_password(
     student_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict[str, Any] = Depends(get_authenticated_actor_context),
@@ -413,7 +413,7 @@ async def api_reset_student_password(
 
 
 @router.post("/students/{student_id}/disable")
-async def api_disable_student_login(
+def api_disable_student_login(
     student_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict[str, Any] = Depends(get_authenticated_actor_context),
@@ -428,7 +428,7 @@ async def api_disable_student_login(
 
 
 @router.post("/students/{student_id}/enable")
-async def api_enable_student_login(
+def api_enable_student_login(
     student_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict[str, Any] = Depends(get_authenticated_actor_context),
@@ -443,7 +443,7 @@ async def api_enable_student_login(
 
 
 @router.post("/students/{student_id}/force-logout")
-async def api_force_logout_student(
+def api_force_logout_student(
     student_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict[str, Any] = Depends(get_authenticated_actor_context),
@@ -458,7 +458,7 @@ async def api_force_logout_student(
 
 
 @router.post("/students/bulk-generate")
-async def api_bulk_generate_student_accounts(
+def api_bulk_generate_student_accounts(
     payload: dict[str, Any] = Body(default_factory=dict),
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict[str, Any] = Depends(get_authenticated_actor_context),
@@ -478,7 +478,7 @@ async def api_bulk_generate_student_accounts(
 
 
 @router.post("/credentials/export")
-async def api_export_credentials(payload: dict[str, Any] = Body(default_factory=dict), _: User = Depends(require_access_control_user)):
+def api_export_credentials(payload: dict[str, Any] = Body(default_factory=dict), _: User = Depends(require_access_control_user)):
     payload = _ensure_dict_payload(payload)
     rows = list(payload.get("rows") or [])
     content = create_credentials_workbook(rows)
@@ -490,7 +490,7 @@ async def api_export_credentials(payload: dict[str, Any] = Body(default_factory=
 
 
 @router.get("/credentials/recent")
-async def api_recent_generated_credentials(
+def api_recent_generated_credentials(
     limit: int = Query(default=100, ge=1, le=250),
     created_by_me: bool = Query(default=False),
     tenant: TenantContext = Depends(get_tenant_context),
@@ -506,7 +506,7 @@ async def api_recent_generated_credentials(
 
 
 @router.get("/credentials/profile/{profile_id}")
-async def api_generated_credential_details(
+def api_generated_credential_details(
     profile_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
     _: User = Depends(require_access_control_user),
@@ -516,7 +516,7 @@ async def api_generated_credential_details(
 
 
 @router.get("/history")
-async def api_account_history(
+def api_account_history(
     search: str | None = Query(default=None),
     profile_id: str | None = Query(default=None),
     limit: int = Query(default=50, ge=1, le=200),
@@ -529,7 +529,7 @@ async def api_account_history(
 
 
 @router.get("/audit-log")
-async def api_account_audit_log(
+def api_account_audit_log(
     search: str | None = Query(default=None),
     profile_id: str | None = Query(default=None),
     limit: int = Query(default=50, ge=1, le=200),
@@ -542,7 +542,7 @@ async def api_account_audit_log(
 
 
 @router.get("/users/{profile_id}/permissions")
-async def api_user_permissions(
+def api_user_permissions(
     profile_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
     _: User = Depends(require_access_control_user),
@@ -552,7 +552,7 @@ async def api_user_permissions(
 
 
 @router.get("/users/{profile_id}/permission-summary")
-async def api_user_permission_summary(
+def api_user_permission_summary(
     profile_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
     _: User = Depends(require_access_control_user),
@@ -562,7 +562,7 @@ async def api_user_permission_summary(
 
 
 @router.put("/users/{profile_id}/permissions")
-async def api_update_user_permissions(
+def api_update_user_permissions(
     profile_id: str,
     payload: dict[str, Any] = Body(default_factory=dict),
     tenant: TenantContext = Depends(get_tenant_context),
@@ -583,7 +583,7 @@ async def api_update_user_permissions(
 
 
 @router.post("/users/{profile_id}/reset-to-template")
-async def api_reset_user_permissions_to_template(
+def api_reset_user_permissions_to_template(
     profile_id: str,
     payload: dict[str, Any] = Body(default_factory=dict),
     tenant: TenantContext = Depends(get_tenant_context),
@@ -602,7 +602,7 @@ async def api_reset_user_permissions_to_template(
 
 
 @router.get("/roles/{role}/permissions")
-async def api_role_permissions(
+def api_role_permissions(
     role: str,
     _: User = Depends(require_access_control_user),
 ):
@@ -610,7 +610,7 @@ async def api_role_permissions(
 
 
 @router.get("/parents/{guardian_id}")
-async def api_get_parent_portal_access(
+def api_get_parent_portal_access(
     guardian_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
     _: User = Depends(require_access_control_user),
@@ -620,7 +620,7 @@ async def api_get_parent_portal_access(
 
 
 @router.post("/parents/{guardian_id}/create-login")
-async def api_create_parent_login(
+def api_create_parent_login(
     guardian_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict[str, Any] = Depends(get_authenticated_actor_context),
@@ -631,7 +631,7 @@ async def api_create_parent_login(
 
 
 @router.post("/parents/{guardian_id}/reset-password")
-async def api_reset_parent_password(
+def api_reset_parent_password(
     guardian_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict[str, Any] = Depends(get_authenticated_actor_context),
@@ -642,7 +642,7 @@ async def api_reset_parent_password(
 
 
 @router.post("/parents/{guardian_id}/disable")
-async def api_disable_parent_login(
+def api_disable_parent_login(
     guardian_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict[str, Any] = Depends(get_authenticated_actor_context),
@@ -657,7 +657,7 @@ async def api_disable_parent_login(
 
 
 @router.post("/parents/{guardian_id}/enable")
-async def api_enable_parent_login(
+def api_enable_parent_login(
     guardian_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict[str, Any] = Depends(get_authenticated_actor_context),
@@ -672,7 +672,7 @@ async def api_enable_parent_login(
 
 
 @router.post("/parents/{guardian_id}/force-logout")
-async def api_force_logout_parent(
+def api_force_logout_parent(
     guardian_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict[str, Any] = Depends(get_authenticated_actor_context),
@@ -687,7 +687,7 @@ async def api_force_logout_parent(
 
 
 @router.post("/parents/bulk-generate")
-async def api_bulk_generate_parent_accounts(
+def api_bulk_generate_parent_accounts(
     payload: dict[str, Any] = Body(default_factory=dict),
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict[str, Any] = Depends(get_authenticated_actor_context),
@@ -708,7 +708,7 @@ async def api_bulk_generate_parent_accounts(
 
 
 @router.post("/staff/{staff_member_id}/reset-password")
-async def api_reset_staff_password(
+def api_reset_staff_password(
     staff_member_id: str,
     role_key: str = Query(default="teacher"),
     tenant: TenantContext = Depends(get_tenant_context),
@@ -725,7 +725,7 @@ async def api_reset_staff_password(
 
 
 @router.post("/staff/bulk-generate")
-async def api_bulk_generate_staff_accounts(
+def api_bulk_generate_staff_accounts(
     payload: dict[str, Any] = Body(default_factory=dict),
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict[str, Any] = Depends(get_authenticated_actor_context),
@@ -745,7 +745,7 @@ async def api_bulk_generate_staff_accounts(
 
 
 @router.get("/sessions")
-async def api_list_sessions(
+def api_list_sessions(
     tenant: TenantContext = Depends(get_tenant_context),
     _: User = Depends(require_access_control_user),
 ):
@@ -754,7 +754,7 @@ async def api_list_sessions(
 
 
 @router.post("/sessions/register")
-async def api_register_session(
+def api_register_session(
     payload: dict[str, Any] = Body(default_factory=dict),
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict[str, Any] = Depends(get_authenticated_actor_context),
@@ -785,7 +785,7 @@ async def api_register_session(
 
 
 @router.post("/sessions/heartbeat")
-async def api_session_heartbeat(
+def api_session_heartbeat(
     payload: dict[str, Any] = Body(default_factory=dict),
     actor: dict[str, Any] = Depends(get_authenticated_actor_context),
     _: User = Depends(get_authenticated_user),
@@ -795,7 +795,7 @@ async def api_session_heartbeat(
 
 
 @router.post("/sessions/logout-current")
-async def api_logout_current_session(
+def api_logout_current_session(
     payload: dict[str, Any] = Body(default_factory=dict),
     actor: dict[str, Any] = Depends(get_authenticated_actor_context),
     _: User = Depends(get_authenticated_user),
@@ -806,7 +806,7 @@ async def api_logout_current_session(
 
 
 @router.post("/sessions/{profile_id}/logout-all")
-async def api_logout_all_profile_sessions(
+def api_logout_all_profile_sessions(
     profile_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict[str, Any] = Depends(get_authenticated_actor_context),
@@ -817,7 +817,7 @@ async def api_logout_all_profile_sessions(
 
 
 @router.post("/sessions/{session_id}/logout-device")
-async def api_logout_device_session(
+def api_logout_device_session(
     session_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict[str, Any] = Depends(get_authenticated_actor_context),
@@ -828,7 +828,7 @@ async def api_logout_device_session(
 
 
 @router.post("/profiles/{profile_id}/disable")
-async def api_disable_profile_account(
+def api_disable_profile_account(
     profile_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict[str, Any] = Depends(get_authenticated_actor_context),
@@ -839,7 +839,7 @@ async def api_disable_profile_account(
 
 
 @router.post("/profiles/{profile_id}/enable")
-async def api_enable_profile_account(
+def api_enable_profile_account(
     profile_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict[str, Any] = Depends(get_authenticated_actor_context),
@@ -850,7 +850,7 @@ async def api_enable_profile_account(
 
 
 @router.post("/password/change-complete")
-async def api_complete_password_change(
+def api_complete_password_change(
     actor: dict[str, Any] = Depends(get_authenticated_actor_context),
     _: User = Depends(get_authenticated_user),
 ):

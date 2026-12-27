@@ -43,7 +43,7 @@ def require_parent_link_admin(
 
 
 @router.get("/guardians")
-async def api_list_guardians(
+def api_list_guardians(
     search: str | None = Query(default=None),
     limit: int = Query(default=100, ge=1, le=500),
     tenant: TenantContext = Depends(get_tenant_context),
@@ -54,7 +54,7 @@ async def api_list_guardians(
 
 
 @router.get("/students/{student_id}")
-async def api_list_student_parents(
+def api_list_student_parents(
     student_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
     _: User = Depends(require_parent_link_admin),
@@ -64,7 +64,7 @@ async def api_list_student_parents(
 
 
 @router.post("/students/{student_id}")
-async def api_create_or_link_parent(
+def api_create_or_link_parent(
     student_id: str,
     payload: ParentLinkRequest,
     tenant: TenantContext = Depends(get_tenant_context),
@@ -88,7 +88,7 @@ async def api_create_or_link_parent(
 
 
 @router.delete("/students/{student_id}/{guardian_id}")
-async def api_unlink_parent(
+def api_unlink_parent(
     student_id: str,
     guardian_id: str,
     tenant: TenantContext = Depends(get_tenant_context),

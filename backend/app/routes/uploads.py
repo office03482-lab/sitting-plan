@@ -9,6 +9,8 @@ from app.middleware.tenant_context import TenantContext, get_tenant_context
 from app.models import User, UserRole
 from app.services.bulk_action_requests import is_platform_admin_user
 from app.services.route_retrofit import commit_route_retrofit, prepare_route_retrofit, storage_delta_gb
+from app.services.lms_submission_files import upload_submission_file
+from app.services.supabase_lms import _get_student_by_profile_id
 from app.services.supabase_storage import upload_file_to_supabase_storage
 
 router = APIRouter(prefix="/api/uploads", tags=["Uploads"])
@@ -159,8 +161,16 @@ async def api_upload_assignment(
         delta=storage_delta_gb(_file_size_bytes(file)),
         reason="uploads.assignment",
     )
-    category = "assignment_submission" if submission else "assignment"
-    folder = "submissions" if submission else "teacher-material"
+    if submission:
+        # A student's work goes to a private bucket; the client gets the storage path and a short-lived link.
+        if not _is_student_user(user):
+            raise HTTPException(status_code=403, detail="Only students can upload assignment submissions")
+        student = _get_student_by_profile_id(school_id, str(actor.get("profile_id") or "").strip())
+        result = await upload_submission_file(school_id, str(student.get("id") or ""), file)
+        commit_route_retrofit(reservation)
+        return result
+    category = "assignment"
+    folder = "teacher-material"
     result = await upload_file_to_supabase_storage(
         school_id=school_id,
         category=category,

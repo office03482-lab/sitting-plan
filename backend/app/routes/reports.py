@@ -435,7 +435,7 @@ def build_enriched_room_plan(db: Session, plan: SeatingPlan) -> dict:
 
 
 @router.get("/pdf/{plan_id}")
-async def export_pdf(
+def export_pdf(
     plan_id: str,
     school_id: str = Depends(resolve_school_id_from_seating_plan_context),
     scope_context: PermissionScopeContext = Depends(require_reports_scope),
@@ -538,7 +538,7 @@ async def export_pdf(
 
 
 @router.get("/excel/{plan_id}")
-async def export_excel(
+def export_excel(
     plan_id: str,
     school_id: str = Depends(resolve_school_id_from_seating_plan_context),
     scope_context: PermissionScopeContext = Depends(require_reports_scope),
@@ -574,7 +574,7 @@ async def export_excel(
 
 
 @router.get("/excel/all-rooms/{exam_id}")
-async def export_all_rooms_excel(
+def export_all_rooms_excel(
     exam_id: str,
     plan_type: str | None = None,
     school_id: str = Depends(resolve_school_id_from_exam_context),

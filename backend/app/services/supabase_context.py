@@ -133,10 +133,21 @@ def _ensure_supabase_school_exists(school_id: str) -> dict[str, Any]:
     return result
 
 
+# Positive membership answers are remembered briefly: the check ran on every request
+# (often 2-3 times per request, ~250 ms each). "Not a member" is never cached, so a
+# newly granted membership works at once; a removed one stops working within a minute.
+_MEMBERSHIP_CACHE_TTL_SECONDS = 60
+_membership_cache: dict[tuple[str, str], float] = {}
+
+
 def _validate_school_membership(actor: dict[str, Any], school_id: str) -> bool:
     profile_id = str(actor.get("profile_id") or "").strip()
     if not profile_id or not school_id:
         return False
+    cache_key = (profile_id, str(school_id))
+    cached_until = _membership_cache.get(cache_key)
+    if cached_until and cached_until > time.monotonic():
+        return True
     from app.services.supabase_admin import get_supabase_admin_client
     supabase = get_supabase_admin_client()
     try:
@@ -149,7 +160,10 @@ def _validate_school_membership(actor: dict[str, Any], school_id: str) -> bool:
             .limit(1)
             .execute()
         )
-        return len(list(response.data or [])) > 0
+        is_member = len(list(response.data or [])) > 0
+        if is_member:
+            _membership_cache[cache_key] = time.monotonic() + _MEMBERSHIP_CACHE_TTL_SECONDS
+        return is_member
     except Exception:
         logger.exception("auth.membership_validation_failed", extra={"profile_id": profile_id, "school_id": school_id})
         return False

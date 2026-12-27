@@ -106,13 +106,8 @@ def _resolve_content_type(file: UploadFile, file_name: str) -> str:
     return str(guessed or "application/octet-stream")
 
 
-async def upload_file_to_supabase_storage(
-    *,
-    school_id: str,
-    category: str,
-    file: UploadFile,
-    folder: str | None = None,
-) -> dict[str, Any]:
+async def read_validated_upload(category: str, file: UploadFile) -> tuple[bytes, str, str]:
+    """Check an upload against its category's rules; returns (bytes, clean file name, content type)."""
     config = UPLOAD_BUCKETS.get(category)
     if not config:
         raise HTTPException(status_code=400, detail="Unsupported upload category")
@@ -135,6 +130,19 @@ async def upload_file_to_supabase_storage(
         raise HTTPException(status_code=400, detail="Uploaded file is empty")
     if size > max_bytes:
         raise HTTPException(status_code=400, detail=f"File exceeds max size of {max_bytes // (1024 * 1024)} MB")
+    return file_bytes, original_name, content_type
+
+
+async def upload_file_to_supabase_storage(
+    *,
+    school_id: str,
+    category: str,
+    file: UploadFile,
+    folder: str | None = None,
+) -> dict[str, Any]:
+    file_bytes, original_name, content_type = await read_validated_upload(category, file)
+    size = len(file_bytes)
+    config = UPLOAD_BUCKETS[category]
 
     bucket = str(config["bucket"])
     path_prefix = folder.strip("/").replace("\\", "/") if folder else category

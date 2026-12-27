@@ -24,7 +24,7 @@ router = APIRouter()
 
 
 @router.post("/generate")
-async def generate_seating_plans_route(
+def generate_seating_plans_route(
     request: GenerateSeatingRequest,
     tenant: TenantContext = Depends(get_tenant_context),
 ):
@@ -41,7 +41,7 @@ async def generate_seating_plans_route(
 
 
 @router.get("/plans/{room_id}", response_model=List[SeatingPlanResponse])
-async def list_plans(
+def list_plans(
     room_id: str,
     exam_id: str = None,
     tenant: TenantContext = Depends(get_tenant_context),
@@ -51,7 +51,7 @@ async def list_plans(
 
 
 @router.get("/plans", response_model=List[SeatingPlanResponse])
-async def list_all_plans(
+def list_all_plans(
     exam_id: str = None,
     tenant: TenantContext = Depends(get_tenant_context),
 ):
@@ -60,7 +60,7 @@ async def list_all_plans(
 
 
 @router.get("/{plan_id}/layout")
-async def get_plan_layout(
+def get_plan_layout(
     plan_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
 ):
@@ -69,7 +69,7 @@ async def get_plan_layout(
 
 
 @router.post("/{plan_id}/finalize")
-async def finalize_plan(
+def finalize_plan(
     plan_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
 ):
@@ -78,7 +78,7 @@ async def finalize_plan(
 
 
 @router.patch("/{plan_id}/status")
-async def update_plan_status_route(
+def update_plan_status_route(
     plan_id: str,
     status: str,
     tenant: TenantContext = Depends(get_tenant_context),
@@ -91,7 +91,7 @@ async def update_plan_status_route(
 
 
 @router.get("/{plan_id}/audit")
-async def audit_plan_route(
+def audit_plan_route(
     plan_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
 ):
@@ -100,7 +100,7 @@ async def audit_plan_route(
 
 
 @router.delete("/{plan_id}")
-async def delete_plan(
+def delete_plan(
     plan_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
 ):
@@ -109,7 +109,7 @@ async def delete_plan(
 
 
 @router.delete("")
-async def delete_all_plans(
+def delete_all_plans(
     is_admin: bool = False,
     tenant: TenantContext = Depends(get_tenant_context),
 ):
@@ -123,7 +123,7 @@ async def delete_all_plans(
 
 
 @router.get("/template/download")
-async def download_seating_template():
+def download_seating_template():
     try:
         excel_file = create_seating_plan_template()
         return StreamingResponse(

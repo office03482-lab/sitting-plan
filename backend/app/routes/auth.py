@@ -770,7 +770,7 @@ def serialize_role_user(user: User) -> UserRolePowerResponse:
 
 
 @router.get("/users", response_model=List[UserRolePowerResponse])
-async def list_role_users(
+def list_role_users(
     tenant: TenantContext = Depends(get_tenant_context),
     _: User = Depends(require_user_management_access),
 ):
@@ -793,7 +793,7 @@ async def list_role_users(
 
 
 @router.get("/users/administrators", response_model=AdministratorOverviewResponse)
-async def list_administrator_users(
+def list_administrator_users(
     tenant: TenantContext = Depends(get_tenant_context),
     actor_user: User = Depends(require_user_management_access),
 ):
@@ -821,7 +821,7 @@ async def list_administrator_users(
 
 
 @router.post("/users", response_model=UserRolePowerResponse)
-async def create_role_user(
+def create_role_user(
     payload: UserRolePowerCreate,
     tenant: TenantContext = Depends(get_tenant_context),
     _: User = Depends(require_user_management_access),
@@ -958,7 +958,7 @@ async def create_role_user(
 
 
 @router.put("/users/{user_id}", response_model=UserRolePowerResponse)
-async def update_role_user(
+def update_role_user(
     user_id: str,
     payload: UserRolePowerUpdate,
     tenant: TenantContext = Depends(get_tenant_context),
@@ -1070,7 +1070,7 @@ async def update_role_user(
 
 
 @router.delete("/users/{user_id}")
-async def delete_role_user(
+def delete_role_user(
     user_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
     _: User = Depends(require_user_management_access),
@@ -1094,7 +1094,7 @@ async def delete_role_user(
 
 
 @router.post("/users/{user_id}/reset-password")
-async def reset_role_user_password(
+def reset_role_user_password(
     user_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
     _: User = Depends(require_user_management_access),
@@ -1119,7 +1119,7 @@ async def reset_role_user_password(
 
 
 @router.post("/users/{user_id}/transfer-ownership")
-async def transfer_school_admin_ownership(
+def transfer_school_admin_ownership(
     user_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict[str, Any] = Depends(get_authenticated_actor_context),
@@ -1153,7 +1153,7 @@ async def transfer_school_admin_ownership(
 
 
 @router.get("/permissions", response_model=List[ModulePermissionInfo])
-async def list_permissions(
+def list_permissions(
     _: User = Depends(require_user_management_access),
 ):
     catalog = _load_permission_catalog()

@@ -18,7 +18,7 @@ router = APIRouter()
 
 
 @router.post("")
-async def create_exam(
+def create_exam(
     exam_data: dict,
     tenant: TenantContext = Depends(get_tenant_context),
 ):
@@ -26,14 +26,14 @@ async def create_exam(
 
 
 @router.get("")
-async def list_exams(
+def list_exams(
     tenant: TenantContext = Depends(get_tenant_context),
 ):
     return list_exams_supabase(tenant.school_id)
 
 
 @router.get("/{exam_id}")
-async def get_exam(
+def get_exam(
     exam_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
 ):
@@ -41,7 +41,7 @@ async def get_exam(
 
 
 @router.put("/{exam_id}")
-async def update_exam(
+def update_exam(
     exam_id: str,
     exam_data: dict,
     tenant: TenantContext = Depends(get_tenant_context),
@@ -50,7 +50,7 @@ async def update_exam(
 
 
 @router.delete("/{exam_id}")
-async def delete_exam(
+def delete_exam(
     exam_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
 ):
@@ -58,7 +58,7 @@ async def delete_exam(
 
 
 @router.delete("", summary="Delete all exams")
-async def delete_all_exams(
+def delete_all_exams(
     tenant: TenantContext = Depends(get_tenant_context),
     is_admin: bool = False,
 ):

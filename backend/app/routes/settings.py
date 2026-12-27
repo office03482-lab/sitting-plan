@@ -179,7 +179,7 @@ def _build_school_update_payload(existing_row: dict, settings_data: dict) -> tup
 
 
 @router.get("")
-async def get_settings(
+def get_settings(
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
 ):
@@ -194,7 +194,7 @@ async def get_settings(
 
 
 @router.put("")
-async def update_settings(
+def update_settings(
     settings_data: SchoolSettings,
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
@@ -227,7 +227,7 @@ async def update_settings(
 
 
 @router.post("/reset")
-async def reset_settings(
+def reset_settings(
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
 ):

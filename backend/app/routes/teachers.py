@@ -15,7 +15,7 @@ router = APIRouter()
 
 
 @router.post("", response_model=TeacherResponse)
-async def create_teacher(
+def create_teacher(
     teacher: TeacherCreate,
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
@@ -26,7 +26,7 @@ async def create_teacher(
 
 
 @router.get("", response_model=List[TeacherResponse])
-async def list_teachers(
+def list_teachers(
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
     skip: int = 0,
@@ -38,14 +38,14 @@ async def list_teachers(
 
 
 @router.get("/count")
-async def get_teachers_count(
+def get_teachers_count(
     tenant: TenantContext = Depends(get_tenant_context),
 ):
     return supabase_teachers.count_teachers(tenant.school_id)
 
 
 @router.get("/{teacher_id}", response_model=TeacherResponse)
-async def get_teacher(
+def get_teacher(
     teacher_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
 ):
@@ -54,7 +54,7 @@ async def get_teacher(
 
 
 @router.put("/{teacher_id}", response_model=TeacherResponse)
-async def update_teacher(
+def update_teacher(
     teacher_id: str,
     teacher_update: TeacherUpdate,
     tenant: TenantContext = Depends(get_tenant_context),
@@ -64,7 +64,7 @@ async def update_teacher(
 
 
 @router.delete("/{teacher_id}")
-async def delete_teacher(
+def delete_teacher(
     teacher_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
 ):

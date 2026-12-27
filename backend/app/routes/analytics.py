@@ -76,7 +76,7 @@ def require_platform_analytics_user(user: User = Depends(get_authenticated_user)
 
 
 @router.get("/student/{student_id}", response_model=StudentAnalyticsResponse)
-async def api_get_student_analytics(
+def api_get_student_analytics(
     student_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
@@ -113,7 +113,7 @@ async def api_get_student_analytics(
 
 
 @router.get("/test/{test_id}", response_model=TestAnalyticsResponse)
-async def api_get_test_analytics(
+def api_get_test_analytics(
     test_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
@@ -134,7 +134,7 @@ async def api_get_test_analytics(
 
 
 @router.get("/batch/{batch_id}", response_model=BatchAnalyticsResponse)
-async def api_get_batch_analytics(
+def api_get_batch_analytics(
     batch_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
@@ -155,7 +155,7 @@ async def api_get_batch_analytics(
 
 
 @router.get("/school/{target_school_id}", response_model=SchoolAnalyticsResponse)
-async def api_get_school_analytics(
+def api_get_school_analytics(
     target_school_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
@@ -181,7 +181,7 @@ async def api_get_school_analytics(
 
 
 @router.get("/platform", response_model=PlatformAnalyticsResponse)
-async def api_get_platform_analytics(
+def api_get_platform_analytics(
     actor: dict = Depends(get_authenticated_actor_context),
     user: User = Depends(require_platform_analytics_user),
 ):

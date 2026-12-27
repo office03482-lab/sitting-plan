@@ -164,6 +164,21 @@ def get_supabase_admin_client() -> Client:
     return _build_supabase_admin_client(url, service_role_key)
 
 
+def ilike_contains(text: str, *, loose_spaces: bool = False) -> str:
+    """A PostgREST ilike pattern for "contains text".
+
+    The query string is sent without percent-encoding, so a '%' wildcard joins the
+    next characters into an escape: '%203%' is read as ' 3%' and '%Aakash%' as a
+    broken byte, which makes Supabase fail with a 500. PostgREST also accepts '*'
+    as the wildcard, which has no such problem. With loose_spaces, any run of
+    spaces matches any spacing ("BLOCK A - 201" finds "BLOCK  A -   201").
+    """
+    cleaned = str(text or "").replace("*", " ").replace("%", " ").strip()
+    if loose_spaces:
+        return "*" + "*".join(cleaned.split()) + "*"
+    return f"*{cleaned}*"
+
+
 def fetch_all(
     client: Client,
     table: str,
@@ -172,12 +187,32 @@ def fetch_all(
     filters: Dict[str, Any] | None = None,
     schema: str | None = None,
 ) -> List[Dict[str, Any]]:
-    query = client.schema(schema).table(table).select(select) if schema else client.table(table).select(select)
-    if filters:
-        for key, value in filters.items():
-            query = query.eq(key, value)
-    response = query.execute()
-    return list(response.data or [])
+    """Every matching row. Supabase returns at most 1000 rows per request, so read page by page."""
+    page_size = 1000
+
+    def build_query(ordered: bool):
+        query = client.schema(schema).table(table).select(select) if schema else client.table(table).select(select)
+        if filters:
+            for key, value in filters.items():
+                query = query.eq(key, value)
+        # A fixed order keeps pages from overlapping; tables without an id are read unordered.
+        return query.order("id") if ordered else query
+
+    rows: List[Dict[str, Any]] = []
+    ordered = True
+    start = 0
+    while True:
+        try:
+            page = list(build_query(ordered).range(start, start + page_size - 1).execute().data or [])
+        except Exception:
+            if ordered and start == 0:
+                ordered = False
+                continue
+            raise
+        rows.extend(page)
+        if len(page) < page_size:
+            return rows
+        start += page_size
 
 
 def insert_rows(

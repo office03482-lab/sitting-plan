@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
+from starlette.concurrency import run_in_threadpool
 from fastapi import Depends, Query, Request
 from starlette.middleware.base import BaseHTTPMiddleware
 
@@ -125,6 +126,20 @@ class TenantContextMiddleware(BaseHTTPMiddleware):
         super().__init__(app)
         self.enabled = settings.tenant_context_enabled if enabled is None else enabled
 
+    @staticmethod
+    def _enrich(request: Request) -> None:
+        actor = _resolve_actor_from_request(request)
+        if actor.get("school_id") or actor.get("role"):
+            school_id = resolve_school_id_from_actor(
+                request=request,
+                explicit_school_id=request.query_params.get("school_id"),
+                actor=actor,
+            )
+            if school_id:
+                request.state.tenant_context = _build_context(
+                    school_id, actor, source="tenant_context:middleware"
+                )
+
     async def dispatch(self, request: Request, call_next):
         if not self.enabled or is_anonymous_request(request.method, request.url.path):
             return await call_next(request)
@@ -132,17 +147,9 @@ class TenantContextMiddleware(BaseHTTPMiddleware):
         try:
             existing = getattr(request.state, "tenant_context", None)
             if not isinstance(existing, TenantContext) or not existing.school_id:
-                actor = _resolve_actor_from_request(request)
-                if actor.get("school_id") or actor.get("role"):
-                    school_id = resolve_school_id_from_actor(
-                        request=request,
-                        explicit_school_id=request.query_params.get("school_id"),
-                        actor=actor,
-                    )
-                    if school_id:
-                        request.state.tenant_context = _build_context(
-                            school_id, actor, source="tenant_context:middleware"
-                        )
+                # The lookups below call Supabase synchronously; run them off the event
+                # loop so one request's lookup does not hold up every other request.
+                await run_in_threadpool(self._enrich, request)
         except Exception:
             logger.debug(
                 "tenant_context.middleware_skip",

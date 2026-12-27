@@ -31,7 +31,7 @@ router = APIRouter(prefix="/api/hostels", tags=["Hostels"])
 
 
 @router.get("", response_model=list[HostelResponse])
-async def list_hostels(
+def list_hostels(
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
 ):
@@ -48,7 +48,7 @@ async def list_hostels(
 
 
 @router.get("/{hostel_id}", response_model=HostelResponse)
-async def get_hostel(
+def get_hostel(
     hostel_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
@@ -68,7 +68,7 @@ async def get_hostel(
 
 
 @router.get("/{hostel_id}/rooms", response_model=list[HostelRoomResponse])
-async def list_hostel_rooms(
+def list_hostel_rooms(
     hostel_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
@@ -88,7 +88,7 @@ async def list_hostel_rooms(
 
 
 @router.post("", response_model=HostelResponse)
-async def create_hostel(
+def create_hostel(
     payload: HostelCreate,
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
@@ -108,7 +108,7 @@ async def create_hostel(
 
 
 @router.put("/{hostel_id}", response_model=HostelResponse)
-async def update_hostel(
+def update_hostel(
     hostel_id: str,
     payload: HostelUpdate,
     tenant: TenantContext = Depends(get_tenant_context),
@@ -129,7 +129,7 @@ async def update_hostel(
 
 
 @router.delete("/{hostel_id}")
-async def delete_hostel(
+def delete_hostel(
     hostel_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
@@ -149,7 +149,7 @@ async def delete_hostel(
 
 
 @router.post("/{hostel_id}/rooms", response_model=HostelRoomResponse)
-async def add_hostel_room(
+def add_hostel_room(
     hostel_id: str,
     payload: HostelRoomCreate,
     tenant: TenantContext = Depends(get_tenant_context),
@@ -170,7 +170,7 @@ async def add_hostel_room(
 
 
 @router.put("/{hostel_id}/rooms/{room_id}", response_model=HostelRoomResponse)
-async def update_hostel_room(
+def update_hostel_room(
     hostel_id: str,
     room_id: str,
     payload: HostelRoomUpdate,
@@ -192,7 +192,7 @@ async def update_hostel_room(
 
 
 @router.delete("/{hostel_id}/rooms/{room_id}")
-async def delete_hostel_room(
+def delete_hostel_room(
     hostel_id: str,
     room_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
@@ -341,7 +341,7 @@ def _build_hostel_pdf(report_type: str, rows: list[dict[str, Any]]) -> BytesIO:
 
 
 @router.get("/reports/data", response_model=HostelReportResponse)
-async def get_hostel_report_data(
+def get_hostel_report_data(
     report_type: str = Query(..., pattern="^(occupancy|allocation|vacancy)$"),
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
@@ -369,7 +369,7 @@ async def get_hostel_report_data(
 
 
 @router.get("/reports/export")
-async def export_hostel_report(
+def export_hostel_report(
     report_type: str = Query(..., pattern="^(occupancy|allocation|vacancy)$"),
     export_format: str = Query(..., pattern="^(pdf|excel|csv)$"),
     tenant: TenantContext = Depends(get_tenant_context),

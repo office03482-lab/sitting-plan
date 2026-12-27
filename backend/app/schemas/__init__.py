@@ -220,6 +220,9 @@ class StudentBase(BaseModel):
     reference_name: Optional[str] = None
     reference_number: Optional[str] = None
     reference_remark: Optional[str] = None
+    # Admission details (DOB, gender, parents, address, previous school ...),
+    # same names as the Excel import.
+    details: Optional[Dict[str, Any]] = None
 
     @field_validator("batch_id", mode="before")
     @classmethod
@@ -288,6 +291,7 @@ class StudentUpdate(BaseModel):
     reference_name: Optional[str] = None
     reference_number: Optional[str] = None
     reference_remark: Optional[str] = None
+    details: Optional[Dict[str, Any]] = None
     is_active: Optional[bool] = None
 
     @field_validator("batch_id", mode="before")
@@ -319,6 +323,7 @@ class StudentResponse(StudentBase):
     """Student response schema"""
     id: str | int
     school_id: str | int
+    has_photo: bool = False
     name: Optional[str] = None
     batch: Optional[str] = None
     is_active: bool
@@ -1631,6 +1636,7 @@ class StudentAttendanceMarkingResponse(BaseModel):
     section: str
     subject_id: Optional[int | str] = None
     subject_name: Optional[str] = None
+    already_saved: bool = False
     students: List[StudentAttendanceMarkingRow] = Field(default_factory=list)
 
 
@@ -2057,6 +2063,7 @@ class OnlineTestResultResponse(BaseModel):
     attempt_id: str
     test_id: str
     student_id: str
+    student_name: Optional[str] = None
     status: str
     total_questions: int
     attempted_questions: int

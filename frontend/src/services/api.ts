@@ -1,7 +1,7 @@
 import axios, { AxiosInstance } from 'axios';
 import { runtimeConfig } from '@lib/runtimeConfig';
 import type {
-  Student, Room, SeatingPlan, RoomLayout, Exam,
+  Student, StudentFilesResponse, Room, SeatingPlan, RoomLayout, Exam,
   Teacher, TimetableEntry, TimetableView, DayOfWeek, Invigilator, RoomInvigilator,
   BulkActionRequest, PlatformAuditLogListResponse, PlatformDashboardSummary, PlatformWorkflowRequestDetail,
   PlatformAuditCenterResponse, PlatformGlobalSearchResponse, PlatformHealthDashboardResponse, PlatformNotification, PlatformNotificationListResponse, PlatformOnboardingResponse, PlatformSchoolListResponse, PlatformSchoolSummary, PlatformSupportActionResponse,
@@ -497,6 +497,37 @@ class ApiService {
     });
   }
 
+  /** The student's saved photo and documents, with links valid for one hour. */
+  async getStudentFiles(studentId: string | number, schoolId?: string | number) {
+    return this.api.get<StudentFilesResponse>(`/students/${studentId}/files`, {
+      params: schoolId ? { school_id: schoolId } : undefined,
+    });
+  }
+
+  /** Photo links (valid one hour) for several students, keyed by student id. */
+  async getStudentPhotoLinks(studentIds: Array<string | number>, schoolId?: string | number) {
+    return this.api.post<{ links: Record<string, string> }>(
+      '/students/photo-links',
+      { student_ids: studentIds.map((id) => String(id)) },
+      { params: schoolId ? { school_id: schoolId } : undefined },
+    );
+  }
+
+  async uploadStudentFile(studentId: string | number, kind: 'photo' | 'document', file: File, schoolId?: string | number) {
+    const formData = new FormData();
+    formData.append('file', file);
+    return this.api.post<{ kind: string; id?: string; name?: string; url?: string | null }>(`/students/${studentId}/files`, formData, {
+      params: { kind, ...(schoolId ? { school_id: schoolId } : {}) },
+      timeout: 180000,
+    });
+  }
+
+  async deleteStudentFile(studentId: string | number, fileId: string, schoolId?: string | number) {
+    return this.api.delete(`/students/${studentId}/files/${fileId}`, {
+      params: schoolId ? { school_id: schoolId } : undefined,
+    });
+  }
+
   async deleteStudent(studentId: string | number) {
     return this.api.delete(`/students/${studentId}`);
   }
@@ -819,7 +850,8 @@ class ApiService {
   // ==================== Online Tests ====================
 
   async listOnlineTests() {
-    return this.api.get<OnlineTest[]>('/online-tests/tests');
+    // The server default is 50 tests; ask for its maximum so older tests are not hidden.
+    return this.api.get<OnlineTest[]>('/online-tests/tests', { params: { limit: 200 } });
   }
 
   async getOnlineTest(testId: string | number) {
@@ -845,8 +877,9 @@ class ApiService {
     if (!params.test_id) {
       throw new Error('test_id is required to list online test questions.');
     }
+    // Without a limit the server sends only the first 100 questions of a paper.
     return this.api.get<OnlineTestQuestion[]>(`/online-tests/tests/${params.test_id}/questions`, {
-      params: params.section_id ? { section_id: params.section_id } : undefined,
+      params: params.section_id ? { section_id: params.section_id, limit: 300 } : { limit: 300 },
     });
   }
 
@@ -919,8 +952,8 @@ class ApiService {
     return this.api.delete(`/online-tests/questions/${questionId}`);
   }
 
-  async listOnlineTestAttempts(params: { test_id?: string | number } = {}) {
-    return this.api.get<OnlineTestAttempt[]>('/online-tests/attempts', { params });
+  async listOnlineTestAttempts(params: { test_id?: string | number; limit?: number } = {}) {
+    return this.api.get<OnlineTestAttempt[]>('/online-tests/attempts', { params: { limit: 2000, ...params } });
   }
 
   async getOnlineTestAttempt(attemptId: string | number) {
@@ -949,8 +982,10 @@ class ApiService {
   async listOnlineTestResults(params: {
     test_id?: string | number;
     student_id?: string | number;
+    limit?: number;
   } = {}) {
-    return this.api.get<OnlineTestResult[]>('/online-tests/results', { params });
+    // The server default is 100 rows; a class result sheet needs every student.
+    return this.api.get<OnlineTestResult[]>('/online-tests/results', { params: { limit: 2000, ...params } });
   }
 
   async getOnlineTestResult(resultId: string | number) {
@@ -1017,6 +1052,14 @@ class ApiService {
 
   async listQBQuestions(params: Record<string, unknown> = {}) {
     return this.api.get<Array<Record<string, unknown>>>('/question-bank/questions', { params });
+  }
+
+  async importQBQuestions(file: File) {
+    const formData = new FormData();
+    formData.append('file', file);
+    return this.api.post<{ created_count: number; skipped_count: number }>('/question-bank/questions/import', formData, {
+      timeout: 180000,
+    });
   }
 
   async getQBQuestion(questionId: string) {
@@ -1219,6 +1262,18 @@ class ApiService {
     data: { submission_text?: string; attachment_url?: string; submission_files?: Array<Record<string, unknown>>; metadata?: Record<string, unknown> } = {},
   ) {
     return this.api.post<LmsAssignmentSubmission>(`/lms/assignments/${assignmentId}/submit`, data);
+  }
+
+  async listLmsAssignmentSubmissions(assignmentId: string | number) {
+    return this.api.get<import('@types').LmsAssignmentSubmissions>(`/lms/assignments/${assignmentId}/submissions`);
+  }
+
+  async gradeLmsAssignmentSubmission(
+    assignmentId: string | number,
+    studentId: string | number,
+    data: { score_awarded?: number | null; feedback?: string | null; status?: string },
+  ) {
+    return this.api.post<LmsAssignmentSubmission>(`/lms/assignments/${assignmentId}/grade/${studentId}`, data);
   }
 
   // ==================== Rooms ====================
@@ -1430,6 +1485,13 @@ class ApiService {
     return this.api.post<OfflineExamEvaluation>(`/offline-exams/${examId}/evaluations`, data);
   }
 
+  async saveOfflineExamEvaluationsBulk(
+    examId: string,
+    rows: Array<{ student_id: string; question_id: string; marks_awarded: number; set_label?: string }>,
+  ) {
+    return this.api.post<{ saved_count: number }>(`/offline-exams/${examId}/evaluations/bulk`, rows, { timeout: 180000 });
+  }
+
   async importOfflineExamScores(examId: string, file: File) {
     const formData = new FormData();
     formData.append('file', file);
@@ -1589,6 +1651,8 @@ class ApiService {
     room_id?: string | number;
     class_name?: string;
     exclude_entry_id?: string | number;
+    start_date?: string | null;
+    end_date?: string | null;
   }, schoolId: string | number = 1) {
     return this.api.post('/timetable/check-conflict', data, {
       params: { school_id: schoolId },
@@ -1607,6 +1671,8 @@ class ApiService {
     class_name?: string;
     school_id?: string | number;
     reference_date?: string;
+    range_start?: string;
+    range_end?: string;
   }) {
     return this.api.get<TimetableView[]>('/timetable', { params });
   }
@@ -1638,20 +1704,28 @@ class ApiService {
     });
   }
 
+  async listTimetableSubjects(schoolId: string | number = 1) {
+    return this.api.get<string[]>('/timetable/subjects', {
+      params: { school_id: schoolId },
+    });
+  }
+
   async downloadTimetableTemplate() {
     return this.api.get('/timetable/template', {
       responseType: 'blob',
     });
   }
 
-  async uploadTimetableExcel(file: File | FormData, schoolId: string | number = 1) {
+  async uploadTimetableExcel(file: File | FormData, schoolId: string | number = 1, onlyThisDate = false) {
     const formData = file instanceof FormData ? file : (() => {
       const next = new FormData();
       next.append('file', file);
       return next;
     })();
     return this.api.post('/timetable/upload', formData, {
-      params: { school_id: schoolId },
+      params: { school_id: schoolId, only_this_date: onlyThisDate || undefined },
+      // Every row is checked for clashes before it is saved, so a long sheet takes a while.
+      timeout: 600000,
     });
   }
 
@@ -1686,6 +1760,14 @@ class ApiService {
 
   async endLiveClass(sessionId: string | number) {
     return this.api.post<{ session: LiveClassSession; message: string }>(`/live-classes/${sessionId}/end`);
+  }
+
+  async cancelLiveClass(sessionId: string | number) {
+    return this.api.post<{ session: LiveClassSession; message: string }>(`/live-classes/${sessionId}/cancel`);
+  }
+
+  async deleteLiveClass(sessionId: string | number) {
+    return this.api.delete<{ message: string }>(`/live-classes/${sessionId}`);
   }
 
   async joinLiveClass(sessionId: string | number) {

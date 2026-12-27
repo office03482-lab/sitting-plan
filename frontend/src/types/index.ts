@@ -687,11 +687,29 @@ export interface AuthResponse {
 }
 
 // ==================== Student ====================
+export interface StudentSavedDocument {
+  id: string;
+  name: string;
+  size?: number | null;
+  content_type?: string | null;
+  uploaded_at?: string | null;
+  url?: string | null;
+}
+
+export interface StudentFilesResponse {
+  photo_url?: string | null;
+  documents: StudentSavedDocument[];
+}
+
 export interface Student {
   id: string | number;
   roll_number: string;
   full_name: string;
   name?: string;
+  /** Admission details (DOB, gender, parents, address ...) saved with the student. */
+  details?: Record<string, string | boolean | null>;
+  /** True when a photo is saved for the student (see getStudentPhotoLinks). */
+  has_photo?: boolean;
   photoDataUrl?: string;
   father_name?: string;
   batch_id?: string;
@@ -970,7 +988,8 @@ export interface TimetableEntry {
   teacher_name?: string;
   room_name?: string;
   start_date?: string;
-  end_date?: string;
+  /** null clears an end date when an entry is edited. */
+  end_date?: string | null;
   skip_conflict_check?: boolean;
 }
 
@@ -1352,6 +1371,8 @@ export interface StudentAttendanceMarkingResponse {
   section: string;
   subject_id?: string | number;
   subject_name?: string;
+  /** Attendance for this subject and date is already saved; saving again updates it. */
+  already_saved?: boolean;
   students: StudentAttendanceMarkingRow[];
 }
 
@@ -1905,6 +1926,7 @@ export interface OnlineTestResult {
   attempt_id: string;
   test_id: string;
   student_id: string;
+  student_name?: string | null;
   status: string;
   total_questions: number;
   attempted_questions: number;
@@ -2202,6 +2224,36 @@ export interface LmsAssignment {
   submission_count: number;
   created_at?: string | null;
   updated_at?: string | null;
+}
+
+/** One student's work in the teacher's marking list. */
+export interface LmsGradingRow {
+  submission_id: string;
+  student_id: string;
+  student_name: string;
+  roll_number?: string | null;
+  batch_name?: string | null;
+  class_name?: string | null;
+  section?: string | null;
+  status: string;
+  submitted_at?: string | null;
+  graded_at?: string | null;
+  is_late: boolean;
+  score_awarded?: number | null;
+  feedback?: string | null;
+  submission_text?: string | null;
+  submission_files: Array<Record<string, unknown>>;
+  can_grade: boolean;
+}
+
+export interface LmsAssignmentSubmissions {
+  assignment: { id: string; course_id: string; course_title: string; title: string; status: string; due_at?: string | null; max_score: number };
+  submissions: LmsGradingRow[];
+  submitted_count: number;
+  graded_count: number;
+  late_count: number;
+  audience_count?: number | null;
+  not_submitted_count?: number | null;
 }
 
 export interface LmsProgressItem {
@@ -2730,6 +2782,8 @@ export interface OfflineExamSeatingPlan {
   set_label?: string | null;
   invigilator_id?: string | null;
   is_active: boolean;
+  student?: OfflineExamStudentSummary | null;
+  room?: { id?: string; name?: string | null } | null;
   created_at?: string | null;
   updated_at?: string | null;
 }

@@ -9,7 +9,7 @@ from uuid import UUID
 
 from fastapi import HTTPException
 
-from app.services.supabase_admin import get_supabase_admin_client
+from app.services.supabase_admin import get_supabase_admin_client, ilike_contains
 from app.services.supabase_analytics import get_student_analytics
 from app.services.supabase_hostel_requests import list_hostel_requests
 from app.services.supabase_lms import _list_parent_linked_students, get_progress_dashboard, list_assignments
@@ -184,7 +184,7 @@ def _load_recent_timetable_rows(school_id: str, student: dict[str, Any]) -> list
         )
         class_name = _normalize(student.get("class_name"))
         if class_name:
-            query = query.ilike("class_name", f"%{class_name}%")
+            query = query.ilike("class_name", ilike_contains(class_name))
         rows = list(query.limit(12).execute().data or [])
         return [dict(row) for row in rows]
     except Exception:
