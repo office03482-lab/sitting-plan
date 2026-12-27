@@ -1,59 +1,47 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Award, BarChart3, CheckCircle2, CircleOff, Target } from 'lucide-react';
+import { ArrowLeft, Award, BarChart3, CheckCircle2, CircleOff, Search, Target, Trophy, Users, XCircle } from 'lucide-react';
 import { useNavigate, useParams } from 'react-router-dom';
 
-import { Alert } from '@components/Alert';
-import { LoadingSpinner } from '@components/LoadingSpinner';
 import { useAuth } from '@/contexts/AuthProvider';
 import { apiService, getRequestErrorMessage } from '@services/api';
 import type { OnlineTest, OnlineTestAnalytics, OnlineTestResult } from '@types';
-import { onlineTestCardClass } from '@pages/onlineTestsShared';
+import {
+  cardClass,
+  EmptyState,
+  formatDateTime,
+  Hero,
+  heroButton,
+  inputClass,
+  Notice,
+  PageShell,
+  Pill,
+  ProgressBar,
+  SkeletonCards,
+  StatCard,
+} from '@/components/exams/ExamUi';
 
-type ResultStatCard = {
-  label: string;
-  value: string | number;
-  icon: typeof Award;
-};
+type AnalyticsRow = Record<string, unknown>;
 
 export default function OnlineTestResults() {
   const navigate = useNavigate();
   const { id = '' } = useParams();
   const { authReady, sessionReady, schoolContextReady, session, user } = useAuth();
   const canRunRequests = authReady && sessionReady && schoolContextReady && !!session;
-  const canViewAnalytics = user?.role === 'admin' || user?.role === 'teacher';
+  const isStaff = user?.role === 'admin' || user?.role === 'teacher';
 
   const [result, setResult] = useState<OnlineTestResult | null>(null);
   const [test, setTest] = useState<OnlineTest | null>(null);
-  const [peerResults, setPeerResults] = useState<OnlineTestResult[]>([]);
+  const [allResults, setAllResults] = useState<OnlineTestResult[]>([]);
   const [analytics, setAnalytics] = useState<OnlineTestAnalytics | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [search, setSearch] = useState('');
 
   useEffect(() => {
     if (!canRunRequests || !id) return;
     void loadPage();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [canRunRequests, id]);
-
-  const percentileText = useMemo(() => {
-    if (!result?.percentage && result?.percentage !== 0) return 'Not published';
-    if (result.percentage >= 85) return 'Outstanding performance';
-    if (result.percentage >= 60) return 'On track';
-    return 'Needs follow-up';
-  }, [result?.percentage]);
-
-  const statCards: ResultStatCard[] = result
-      ? [
-        { label: 'Score', value: `${result.score_obtained}/${result.max_score}`, icon: Award },
-        { label: 'Percentage', value: `${result.percentage || 0}%`, icon: Target },
-        { label: 'Correct', value: result.correct_answers, icon: CheckCircle2 },
-        { label: 'Unanswered', value: result.unanswered_questions, icon: CircleOff },
-        {
-          label: 'Pass / Fail',
-          value: result.passed === null || result.passed === undefined ? 'Not configured' : result.passed ? 'Pass' : 'Fail',
-          icon: result.passed ? CheckCircle2 : CircleOff,
-        },
-      ]
-    : [];
 
   const loadPage = async () => {
     try {
@@ -61,179 +49,217 @@ export default function OnlineTestResults() {
       setError('');
       const resultResponse = await apiService.getOnlineTestResult(id);
       setResult(resultResponse.data);
-
-      const nextRequests: Promise<unknown>[] = [apiService.getOnlineTest(resultResponse.data.test_id)];
-      if (canViewAnalytics) {
-        nextRequests.push(apiService.listOnlineTestResults({ test_id: resultResponse.data.test_id }));
-        nextRequests.push(apiService.getOnlineTestAnalytics({ test_id: resultResponse.data.test_id }));
-      }
-
-      const responses = await Promise.all(nextRequests);
-      setTest((responses[0] as Awaited<ReturnType<typeof apiService.getOnlineTest>>).data);
-
-      if (canViewAnalytics) {
-        setPeerResults((responses[1] as Awaited<ReturnType<typeof apiService.listOnlineTestResults>>).data || []);
-        setAnalytics((responses[2] as Awaited<ReturnType<typeof apiService.getOnlineTestAnalytics>>).data || null);
-      } else {
-        setPeerResults([]);
-        setAnalytics(null);
-      }
+      const testId = resultResponse.data.test_id;
+      const [testResponse, resultsResponse, analyticsResponse] = await Promise.all([
+        apiService.getOnlineTest(testId),
+        isStaff ? apiService.listOnlineTestResults({ test_id: testId }) : Promise.resolve(null),
+        isStaff ? apiService.getOnlineTestAnalytics({ test_id: testId }) : Promise.resolve(null),
+      ]);
+      setTest(testResponse.data);
+      setAllResults(resultsResponse?.data || []);
+      setAnalytics(analyticsResponse?.data || null);
     } catch (requestError) {
-      setError(getRequestErrorMessage(requestError, 'Online test result load nahi ho paya.'));
+      setError(getRequestErrorMessage(requestError, 'This result could not be loaded.'));
     } finally {
       setLoading(false);
     }
   };
 
+  const sortedResults = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    return [...allResults]
+      .filter((row) => !query || String(row.student_name || '').toLowerCase().includes(query))
+      .sort((left, right) => (left.rank_in_school ?? 99999) - (right.rank_in_school ?? 99999) || right.score_obtained - left.score_obtained);
+  }, [allResults, search]);
+
   if (loading) {
-    return <LoadingSpinner message="Online test result load ho raha hai..." />;
+    return (
+      <PageShell>
+        <div className="h-40 animate-pulse rounded-[1.75rem] bg-indigo-200/60" />
+        <div className="grid gap-4 md:grid-cols-4">
+          <SkeletonCards count={4} className="h-28" />
+        </div>
+      </PageShell>
+    );
   }
 
   if (!result || !test) {
     return (
-      <div className="p-4 md:p-6">
-        <Alert type="error" message={error || 'Result not found.'} />
-      </div>
+      <PageShell>
+        <Notice type="error" message={error || 'Result not found.'} />
+      </PageShell>
     );
   }
 
+  const percentage = result.percentage ?? 0;
+  const passLabel = result.passed === null || result.passed === undefined ? 'No pass mark' : result.passed ? 'Passed' : 'Not passed';
+  const studentLabel = isStaff && result.student_name ? `${result.student_name} · ` : '';
+  const autoMarked = result.correct_answers + result.incorrect_answers;
+
   return (
-    <div className="p-4 md:p-6">
-      <div className="mb-6 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-        <div>
-          <button
-            type="button"
-            onClick={() => navigate('/online-tests')}
-            className="mb-3 text-sm font-semibold text-slate-600 hover:text-slate-900"
-          >
-            Back to Online Tests
+    <PageShell>
+      <Hero
+        kicker="Online Test Result"
+        title={test.title}
+        description={`${studentLabel}Submitted ${formatDateTime(result.published_at || result.created_at, '—')}`}
+        actions={
+          <button type="button" onClick={() => navigate('/online-tests')} className={heroButton}>
+            <ArrowLeft size={16} /> Back to Online Tests
           </button>
-          <h1 className="text-2xl font-bold text-slate-900">{test.title} Result</h1>
-          <p className="mt-1 text-sm text-slate-600">Attempt #{result.attempt_id.slice(0, 8)} | {percentileText}</p>
+        }
+      />
+
+      {error ? <Notice type="error" message={error} onClose={() => setError('')} /> : null}
+
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <StatCard label="Score" value={`${result.score_obtained} / ${result.max_score}`} icon={Award} tone="indigo" />
+        <StatCard label="Percentage" value={`${percentage}%`} icon={Target} tone="sky" />
+        <StatCard
+          label="Rank in school"
+          value={result.rank_in_school ?? '—'}
+          helper={result.rank_in_batch ? `Rank in batch: ${result.rank_in_batch}` : undefined}
+          icon={Trophy}
+          tone="amber"
+        />
+        <StatCard
+          label="Result"
+          value={passLabel}
+          helper={result.pass_marks !== null && result.pass_marks !== undefined ? `Pass mark: ${result.pass_marks}` : undefined}
+          icon={result.passed === false ? XCircle : CheckCircle2}
+          tone={result.passed === false ? 'rose' : 'emerald'}
+        />
+      </div>
+
+      <section className={`${cardClass} p-6`}>
+        <h2 className="text-lg font-semibold text-slate-900">Answer summary</h2>
+        <div className="mt-4">
+          <ProgressBar value={percentage} tone={percentage >= 60 ? 'emerald' : percentage >= 35 ? 'amber' : 'indigo'} />
         </div>
-      </div>
-
-      {error ? <Alert type="error" message={error} onClose={() => setError('')} /> : null}
-
-      <div className="mb-6 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-        {statCards.map(({ label, value, icon: Icon }) => (
-          <section key={label} className={`${onlineTestCardClass} p-5`}>
-            <div className="flex items-center gap-3">
-              <div className="rounded-xl bg-blue-100 p-3 text-blue-700">
-                <Icon className="h-5 w-5" />
-              </div>
-              <div>
-                <p className="text-sm text-slate-500">{label}</p>
-                <p className="text-2xl font-bold text-slate-900">{value}</p>
-              </div>
-            </div>
-          </section>
-        ))}
-      </div>
-
-      <section className={`${onlineTestCardClass} mb-6 p-5`}>
-        <h2 className="text-lg font-semibold text-slate-900">Performance Breakdown</h2>
-        <div className="mt-4 grid gap-4 md:grid-cols-2 xl:grid-cols-5">
+        <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {[
-            ['Attempted Questions', result.attempted_questions],
-            ['Incorrect Answers', result.incorrect_answers],
-            ['Rank in Batch', result.rank_in_batch ?? 'Pending'],
-            ['Rank in School', result.rank_in_school ?? 'Pending'],
-            ['Pass Marks', result.pass_marks ?? 'Not set'],
-            ['Published', result.published_at ? new Date(result.published_at).toLocaleString() : 'Pending'],
-          ].map(([label, value]) => (
-            <div key={String(label)} className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
-              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">{label}</p>
-              <p className="mt-2 text-base font-semibold text-slate-900">{value}</p>
+            { label: 'Questions', value: result.total_questions, tone: 'bg-slate-50 text-slate-800', icon: BarChart3 },
+            { label: 'Correct', value: result.correct_answers, tone: 'bg-emerald-50 text-emerald-700', icon: CheckCircle2 },
+            { label: 'Wrong', value: result.incorrect_answers, tone: 'bg-rose-50 text-rose-700', icon: XCircle },
+            { label: 'Not answered', value: result.unanswered_questions, tone: 'bg-amber-50 text-amber-700', icon: CircleOff },
+          ].map(({ label, value, tone, icon: Icon }) => (
+            <div key={label} className={`flex items-center gap-3 rounded-2xl px-4 py-3 ${tone}`}>
+              <Icon size={20} />
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wide opacity-80">{label}</p>
+                <p className="text-xl font-bold">{value}</p>
+              </div>
             </div>
           ))}
         </div>
+        {result.attempted_questions > autoMarked ? (
+          <p className="mt-3 text-xs text-slate-500">Written (short or long) answers are not marked automatically and score 0 here.</p>
+        ) : null}
       </section>
 
-      {canViewAnalytics && analytics ? (
-        <section className={`${onlineTestCardClass} mb-6 p-5`}>
+      {isStaff && analytics ? (
+        <section className={`${cardClass} p-6`}>
           <div className="mb-4 flex items-center gap-2">
-            <BarChart3 className="h-5 w-5 text-slate-700" />
-            <h2 className="text-lg font-semibold text-slate-900">Admin Analytics</h2>
+            <BarChart3 className="h-5 w-5 text-indigo-600" />
+            <h2 className="text-lg font-semibold text-slate-900">Test analysis</h2>
           </div>
-          <div className="grid gap-4 md:grid-cols-3 xl:grid-cols-6">
+          <div className="grid gap-3 sm:grid-cols-3 xl:grid-cols-6">
             {[
               ['Attempts', analytics.total_attempts],
-              ['Completed', analytics.completed_attempts],
-              ['Evaluated', analytics.evaluated_results],
-              ['Average Score', analytics.average_score],
-              ['Average %', analytics.average_percentage],
-              ['Published', analytics.published_results],
+              ['Submitted', analytics.completed_attempts],
+              ['Results', analytics.evaluated_results],
+              ['Average score', analytics.average_score],
+              ['Average %', `${analytics.average_percentage}%`],
+              ['Highest', analytics.highest_score],
             ].map(([label, value]) => (
-              <div key={String(label)} className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
-                <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">{label}</p>
-                <p className="mt-2 text-lg font-bold text-slate-900">{value}</p>
+              <div key={String(label)} className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3">
+                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{label}</p>
+                <p className="mt-1 text-lg font-bold text-slate-900">{value}</p>
               </div>
             ))}
           </div>
-          <div className="mt-4 grid gap-4 xl:grid-cols-3">
-            <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">Question Wise Analysis</p>
-              <div className="mt-3 space-y-2 text-sm text-slate-700">
-                {analytics.question_wise_analysis?.slice(0, 4).map((item, index) => (
-                  <div key={String((item as Record<string, unknown>).question_id || index)}>
-                    <p className="font-medium text-slate-900">{String((item as Record<string, unknown>).prompt_text || 'Question')}</p>
-                    <p>{String((item as Record<string, unknown>).correct_rate || 0)}% correct</p>
-                  </div>
-                ))}
+          <div className="mt-5 grid gap-4 xl:grid-cols-2">
+            <div className="rounded-2xl border border-slate-200 p-4">
+              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Questions most answered wrong</p>
+              <div className="mt-3 space-y-3">
+                {[...((analytics.question_wise_analysis || []) as AnalyticsRow[])]
+                  .sort((left, right) => Number(left.correct_rate || 0) - Number(right.correct_rate || 0))
+                  .slice(0, 5)
+                  .map((item, index) => (
+                    <div key={String(item.question_id || index)}>
+                      <div className="flex items-center justify-between gap-3 text-sm">
+                        <p className="line-clamp-1 text-slate-800">{String(item.prompt_text || 'Question')}</p>
+                        <span className="shrink-0 font-semibold text-slate-700">{String(item.correct_rate || 0)}% correct</span>
+                      </div>
+                      <div className="mt-1">
+                        <ProgressBar value={Number(item.correct_rate || 0)} tone="amber" />
+                      </div>
+                    </div>
+                  ))}
+                {!(analytics.question_wise_analysis || []).length ? <p className="text-sm text-slate-500">No answers yet.</p> : null}
               </div>
             </div>
-            <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">Difficulty Wise Analysis</p>
-              <div className="mt-3 space-y-2 text-sm text-slate-700">
-                {analytics.difficulty_wise_analysis?.slice(0, 4).map((item, index) => (
-                  <div key={String((item as Record<string, unknown>).difficulty_level || index)} className="flex items-center justify-between gap-3">
-                    <span className="capitalize">{String((item as Record<string, unknown>).difficulty_level || 'medium')}</span>
-                    <span className="font-semibold">{String((item as Record<string, unknown>).correct_rate || 0)}%</span>
+            <div className="rounded-2xl border border-slate-200 p-4">
+              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">By difficulty</p>
+              <div className="mt-3 space-y-2">
+                {((analytics.difficulty_wise_analysis || []) as AnalyticsRow[]).map((item, index) => (
+                  <div key={String(item.difficulty_level || index)} className="flex items-center justify-between gap-3 text-sm">
+                    <Pill tone={item.difficulty_level === 'hard' ? 'rose' : item.difficulty_level === 'easy' ? 'emerald' : 'amber'}>
+                      {String(item.difficulty_level || 'medium')}
+                    </Pill>
+                    <span className="font-semibold text-slate-700">{String(item.correct_rate || 0)}% correct</span>
                   </div>
                 ))}
-              </div>
-            </div>
-            <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">Student Ranking</p>
-              <div className="mt-3 space-y-2 text-sm text-slate-700">
-                {analytics.student_ranking?.slice(0, 5).map((item, index) => (
-                  <div key={String((item as Record<string, unknown>).student_id || index)} className="flex items-center justify-between gap-3">
-                    <span>{String((item as Record<string, unknown>).student_name || 'Student')}</span>
-                    <span className="font-semibold">{String((item as Record<string, unknown>).percentage || 0)}%</span>
-                  </div>
-                ))}
+                {!(analytics.difficulty_wise_analysis || []).length ? <p className="text-sm text-slate-500">No answers yet.</p> : null}
               </div>
             </div>
           </div>
         </section>
       ) : null}
 
-      {canViewAnalytics ? (
-        <section className={`${onlineTestCardClass} p-5`}>
-          <h2 className="text-lg font-semibold text-slate-900">Peer Result Snapshot</h2>
-          {!peerResults.length ? (
-            <p className="mt-3 text-sm text-slate-600">No result rows available for this test yet.</p>
+      {isStaff ? (
+        <section className={`${cardClass} p-6`}>
+          <div className="mb-4 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+            <div className="flex items-center gap-2">
+              <Users className="h-5 w-5 text-indigo-600" />
+              <h2 className="text-lg font-semibold text-slate-900">All students ({allResults.length})</h2>
+            </div>
+            <div className="relative md:w-72">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search student" className={`${inputClass} pl-9`} />
+            </div>
+          </div>
+          {!sortedResults.length ? (
+            <EmptyState icon={Users} title="No results yet" text="Results appear here as students submit the test." />
           ) : (
-            <div className="mt-4 overflow-x-auto">
-              <table className="min-w-full divide-y divide-slate-200">
-                <thead className="bg-slate-50">
+            <div className="overflow-x-auto rounded-2xl border border-slate-200">
+              <table className="min-w-full divide-y divide-slate-200 text-sm">
+                <thead className="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
                   <tr>
-                    <th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">Result ID</th>
-                    <th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">Score</th>
-                    <th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">Percentage</th>
-                    <th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">Correct</th>
-                    <th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">Status</th>
+                    <th className="px-4 py-3">Rank</th>
+                    <th className="px-4 py-3">Student</th>
+                    <th className="px-4 py-3">Score</th>
+                    <th className="px-4 py-3">%</th>
+                    <th className="px-4 py-3">Correct</th>
+                    <th className="px-4 py-3">Wrong</th>
+                    <th className="px-4 py-3">Not answered</th>
+                    <th className="px-4 py-3">Submitted</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 bg-white">
-                  {peerResults.map((peerResult) => (
-                    <tr key={peerResult.id}>
-                      <td className="px-4 py-3 text-sm text-slate-700">{peerResult.id.slice(0, 8)}</td>
-                      <td className="px-4 py-3 text-sm text-slate-700">{peerResult.score_obtained}/{peerResult.max_score}</td>
-                      <td className="px-4 py-3 text-sm text-slate-700">{peerResult.percentage || 0}%</td>
-                      <td className="px-4 py-3 text-sm text-slate-700">{peerResult.correct_answers}</td>
-                      <td className="px-4 py-3 text-sm capitalize text-slate-700">{peerResult.status.replace('_', ' ')}</td>
+                  {sortedResults.map((row) => (
+                    <tr
+                      key={row.id}
+                      onClick={() => navigate(`/online-tests/results/${row.id}`)}
+                      className={`cursor-pointer transition hover:bg-indigo-50/50 ${row.id === result.id ? 'bg-indigo-50' : ''}`}
+                    >
+                      <td className="px-4 py-3 font-semibold text-slate-900">{row.rank_in_school ?? '—'}</td>
+                      <td className="px-4 py-3 text-slate-800">{row.student_name || 'Unknown student'}</td>
+                      <td className="px-4 py-3 text-slate-700">{row.score_obtained} / {row.max_score}</td>
+                      <td className="px-4 py-3 text-slate-700">{row.percentage ?? 0}%</td>
+                      <td className="px-4 py-3 text-emerald-700">{row.correct_answers}</td>
+                      <td className="px-4 py-3 text-rose-700">{row.incorrect_answers}</td>
+                      <td className="px-4 py-3 text-amber-700">{row.unanswered_questions}</td>
+                      <td className="px-4 py-3 text-slate-500">{formatDateTime(row.published_at || row.created_at, '—')}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -242,6 +268,6 @@ export default function OnlineTestResults() {
           )}
         </section>
       ) : null}
-    </div>
+    </PageShell>
   );
 }

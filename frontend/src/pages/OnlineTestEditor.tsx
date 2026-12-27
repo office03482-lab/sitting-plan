@@ -62,7 +62,7 @@ export default function OnlineTestEditor({ mode, testId }: OnlineTestEditorProps
       setTest(testResponse.data);
       setForm(mapTestToForm(testResponse.data));
     } catch (error) {
-      setPageError(getRequestErrorMessage(error, 'Online test editor load nahi ho paya.'));
+      setPageError(getRequestErrorMessage(error, 'The test could not be loaded.'));
     } finally {
       setLoading(false);
     }
@@ -109,14 +109,14 @@ export default function OnlineTestEditor({ mode, testId }: OnlineTestEditorProps
         },
       });
     } catch (error) {
-      setBanner({ type: 'error', message: getRequestErrorMessage(error, 'Online test save nahi ho paya.') });
+      setBanner({ type: 'error', message: getRequestErrorMessage(error, 'The test could not be saved.') });
     } finally {
       setSaving(false);
     }
   };
 
   if (loading) {
-    return <LoadingSpinner message="Online test editor load ho raha hai..." />;
+    return <LoadingSpinner message="Loading test…" />;
   }
 
   if (pageError) {

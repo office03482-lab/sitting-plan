@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
 from pydantic import BaseModel
 
 from app.middleware.auth import get_authenticated_user, user_has_permission
@@ -152,6 +152,14 @@ def api_list_questions(
     return qb_service.list_questions(_school_id(tenant), filters, skip, limit)
 
 
+@router.post("/questions/import")
+async def api_import_questions(file: UploadFile = File(...), tenant: TenantContext = Depends(get_tenant_context)):
+    if not file.filename or not file.filename.lower().endswith(".xlsx"):
+        raise HTTPException(status_code=400, detail="Only .xlsx files can be imported")
+    content = await file.read()
+    return qb_service.import_questions_workbook(_school_id(tenant), content)
+
+
 @router.get("/questions/{question_id}")
 def api_get_question(question_id: str, tenant: TenantContext = Depends(get_tenant_context)):
     q = qb_service.get_question(question_id, _school_id(tenant))
@@ -287,10 +295,13 @@ def api_list_versions(question_id: str, tenant: TenantContext = Depends(get_tena
 @router.post("/questions/{question_id}/versions/{version_id}/restore")
 def api_restore_version(question_id: str, version_id: str, tenant: TenantContext = Depends(get_tenant_context)):
     sid = _school_id(tenant)
-    version = qb_service.get_version(version_id)
+    version = qb_service.get_version(version_id, question_id, sid)
     if not version:
         raise HTTPException(status_code=404, detail="Version not found.")
-    snapshot = version.get("snapshot", {})
+    snapshot = dict(version.get("snapshot") or {})
+    # Keep the row's own identity and timestamps; restore only the content.
+    for key in ("id", "school_id", "created_at", "updated_at", "created_by", "deleted_at", "is_active", "version"):
+        snapshot.pop(key, None)
     current = qb_service.get_question(question_id, sid)
     if not current:
         raise HTTPException(status_code=404, detail="Question not found.")

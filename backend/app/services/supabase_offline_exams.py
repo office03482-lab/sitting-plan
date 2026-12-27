@@ -18,8 +18,39 @@ def _client():
     return get_supabase_admin_client()
 
 
+# Public views over the private exam schema (20260726_001_offline_exam_tables.sql).
+# Attendance, evaluations and seating views are named exam_attendance / exam_evaluations /
+# exam_seating, so adding the prefix to every name pointed at tables that do not exist.
+_OFFLINE_EXAM_VIEWS = {
+    "exams": "exam_exams",
+    "exam_sections": "exam_exam_sections",
+    "exam_questions": "exam_exam_questions",
+    "hall_tickets": "exam_hall_tickets",
+    "exam_attendance": "exam_attendance",
+    "exam_evaluations": "exam_evaluations",
+    "exam_results": "exam_exam_results",
+    "exam_seating": "exam_seating",
+}
+
+
 def _table(name: str):
-    return _client().table(f"{_OFFLINE_EXAMS_PUBLIC_PREFIX}{name}")
+    return _client().table(_OFFLINE_EXAM_VIEWS.get(name, f"{_OFFLINE_EXAMS_PUBLIC_PREFIX}{name}"))
+
+
+_PAGE_SIZE = 1000
+_ID_CHUNK = 150
+
+
+def _fetch_all_rows(build_query) -> list[dict[str, Any]]:
+    """Every row of a query. Supabase returns at most 1000 rows per request, so read page by page."""
+    rows: list[dict[str, Any]] = []
+    start = 0
+    while True:
+        page = list(build_query().range(start, start + _PAGE_SIZE - 1).execute().data or [])
+        rows.extend(dict(row) for row in page)
+        if len(page) < _PAGE_SIZE:
+            return rows
+        start += _PAGE_SIZE
 
 
 def _normalize(value: Any) -> str:
@@ -251,6 +282,8 @@ def _serialize_seating(row: dict[str, Any]) -> dict[str, Any]:
         "set_label": row.get("set_label"),
         "invigilator_id": _normalize(row.get("invigilator_id")) or None,
         "is_active": bool(row.get("is_active", True)),
+        "student": row.get("student"),
+        "room": row.get("room"),
         "created_at": row.get("created_at"),
         "updated_at": row.get("updated_at"),
     }
@@ -596,19 +629,21 @@ def duplicate_exam(school_id: str, exam_id: str, profile_id: str | None) -> dict
 
 def list_questions(school_id: str, exam_id: str) -> list[dict[str, Any]]:
     _get_exam_row(school_id, exam_id)
-    rows = list(
-        _table("exam_questions")
+    rows = _question_rows(school_id, exam_id)
+    return [_serialize_question(dict(row)) for row in rows]
+
+
+def _question_rows(school_id: str, exam_id: str) -> list[dict[str, Any]]:
+    return _fetch_all_rows(
+        lambda: _table("exam_questions")
         .select("*")
         .eq("school_id", school_id)
         .eq("exam_id", exam_id)
         .is_("deleted_at", "null")
         .order("section_id", desc=False)
         .order("display_order", desc=False)
-        .execute()
-        .data
-        or []
+        .order("id", desc=False)
     )
-    return [_serialize_question(dict(row)) for row in rows]
 
 
 def create_question(school_id: str, exam_id: str, profile_id: str | None, payload: dict[str, Any]) -> dict[str, Any]:
@@ -675,6 +710,8 @@ def update_question(school_id: str, question_id: str, profile_id: str | None, pa
         )
     _table("exam_questions").update(update_payload).eq("school_id", school_id).eq("id", question_id).execute()
     _recount_section_questions(school_id, _normalize(rows[0].get("section_id")))
+    if "marks" in update_payload:
+        _recompute_existing_results(school_id, _normalize(rows[0].get("exam_id")))
     _log_audit_entry(
         school_id=school_id,
         profile_id=profile_id,
@@ -704,6 +741,7 @@ def delete_question(school_id: str, question_id: str, profile_id: str | None) ->
     section_id = _normalize(rows[0].get("section_id"))
     _table("exam_questions").update({"deleted_at": _utc_now_iso(), "is_active": False}).eq("school_id", school_id).eq("id", question_id).execute()
     _recount_section_questions(school_id, section_id)
+    _recompute_existing_results(school_id, _normalize(rows[0].get("exam_id")))
     _log_audit_entry(
         school_id=school_id,
         profile_id=profile_id,
@@ -716,16 +754,14 @@ def delete_question(school_id: str, question_id: str, profile_id: str | None) ->
 
 def list_hall_tickets(school_id: str, exam_id: str) -> list[dict[str, Any]]:
     _get_exam_row(school_id, exam_id)
-    rows = list(
-        _table("hall_tickets")
+    rows = _fetch_all_rows(
+        lambda: _table("hall_tickets")
         .select("*")
         .eq("school_id", school_id)
         .eq("exam_id", exam_id)
         .is_("deleted_at", "null")
         .order("roll_number", desc=False)
-        .execute()
-        .data
-        or []
+        .order("id", desc=False)
     )
     student_ids = list({_normalize(r.get("student_id")) for r in rows if r.get("student_id")})
     student_map = _student_rows_by_ids(school_id, student_ids)
@@ -752,10 +788,14 @@ def generate_hall_tickets(school_id: str, exam_id: str, profile_id: str | None) 
     if existing_tickets:
         raise HTTPException(status_code=400, detail="Hall tickets already generated for this exam")
 
-    student_query = _client().table("students").select("id, full_name").eq("school_id", school_id).eq("is_active", True)
-    if batch_id:
-        student_query = student_query.eq("batch_id", batch_id)
-    students = list(student_query.execute().data or [])
+    def build_student_query():
+        query = _client().table("students").select("id, full_name").eq("school_id", school_id).eq("is_active", True)
+        if batch_id:
+            query = query.eq("batch_id", batch_id)
+        return query.order("full_name", desc=False).order("id", desc=False)
+
+    # Every student: a single request stopped at 1000 and left the rest without a hall ticket.
+    students = _fetch_all_rows(build_student_query)
     if not students:
         raise HTTPException(status_code=400, detail="No active students found for this exam")
 
@@ -771,8 +811,8 @@ def generate_hall_tickets(school_id: str, exam_id: str, profile_id: str | None) 
             "set_label": set_labels[(idx - 1) % total_sets],
             "status": "issued",
         })
-    if hall_ticket_rows:
-        _table("hall_tickets").insert(hall_ticket_rows).execute()
+    for start in range(0, len(hall_ticket_rows), 500):
+        _table("hall_tickets").insert(hall_ticket_rows[start : start + 500]).execute()
     _log_audit_entry(
         school_id=school_id,
         profile_id=profile_id,
@@ -784,36 +824,39 @@ def generate_hall_tickets(school_id: str, exam_id: str, profile_id: str | None) 
 
 
 def _student_rows_by_ids(school_id: str, student_ids: list[str]) -> dict[str, dict[str, Any]]:
-    cleaned_ids = [_normalize(sid) for sid in student_ids if _normalize(sid)]
+    cleaned_ids = sorted({_normalize(sid) for sid in student_ids if _normalize(sid)})
     if not cleaned_ids:
         return {}
-    rows = list(
-        _client()
-        .table("students")
-        .select("id, full_name, batch_id")
-        .eq("school_id", school_id)
-        .in_("id", cleaned_ids)
-        .execute()
-        .data
-        or []
-    )
-    return {_normalize(row.get("id")): dict(row) for row in rows}
+    student_map: dict[str, dict[str, Any]] = {}
+    # Small chunks keep the request URL short for exams with hundreds of students.
+    for start in range(0, len(cleaned_ids), _ID_CHUNK):
+        rows = list(
+            _client()
+            .table("students")
+            .select("id, full_name, batch_id, admission_no, roll_number")
+            .eq("school_id", school_id)
+            .in_("id", cleaned_ids[start : start + _ID_CHUNK])
+            .execute()
+            .data
+            or []
+        )
+        for row in rows:
+            student_map[_normalize(row.get("id"))] = dict(row)
+    return student_map
 
 
 # ─── Attendance ─────────────────────────────────────────────────────────
 
 def list_attendance(school_id: str, exam_id: str) -> list[dict[str, Any]]:
     _get_exam_row(school_id, exam_id)
-    rows = list(
-        _table("exam_attendance")
+    rows = _fetch_all_rows(
+        lambda: _table("exam_attendance")
         .select("*")
         .eq("school_id", school_id)
         .eq("exam_id", exam_id)
         .is_("deleted_at", "null")
         .order("created_at", desc=False)
-        .execute()
-        .data
-        or []
+        .order("id", desc=False)
     )
     student_ids = list({_normalize(r.get("student_id")) for r in rows if r.get("student_id")})
     student_map = _student_rows_by_ids(school_id, student_ids)
@@ -828,19 +871,38 @@ def mark_attendance(school_id: str, exam_id: str, profile_id: str | None, payloa
     student_id = _normalize(payload.get("student_id"))
     if not student_id:
         raise HTTPException(status_code=400, detail="student_id is required")
+    _assert_students_in_school(school_id, [student_id])
     insert_payload = {
         "school_id": school_id,
         "exam_id": exam_id,
         "student_id": student_id,
         "hall_ticket_id": _normalize_optional_uuid(payload.get("hall_ticket_id")),
         "status": _normalize(payload.get("status")) or "present",
-        "entry_time": payload.get("entry_time"),
-        "exit_time": payload.get("exit_time"),
+        "entry_time": payload.get("entry_time") or None,
+        "exit_time": payload.get("exit_time") or None,
         "remarks": payload.get("remarks"),
         "marked_by": _normalize_optional_uuid(profile_id),
     }
-    response = _table("exam_attendance").insert(insert_payload).execute()
-    rows = list(response.data or [])
+    # One attendance row per student: marking again corrects the earlier mark instead of adding a second one.
+    existing = list(
+        _table("exam_attendance")
+        .select("id")
+        .eq("school_id", school_id)
+        .eq("exam_id", exam_id)
+        .eq("student_id", student_id)
+        .is_("deleted_at", "null")
+        .limit(1)
+        .execute()
+        .data
+        or []
+    )
+    if existing:
+        attendance_id = _normalize(existing[0].get("id"))
+        _table("exam_attendance").update(insert_payload).eq("school_id", school_id).eq("id", attendance_id).execute()
+        rows = list(_table("exam_attendance").select("*").eq("school_id", school_id).eq("id", attendance_id).limit(1).execute().data or [])
+    else:
+        response = _table("exam_attendance").insert(insert_payload).execute()
+        rows = list(response.data or [])
     if not rows:
         raise HTTPException(status_code=500, detail="Attendance mark returned no row")
     return _serialize_attendance(dict(rows[0]))
@@ -850,47 +912,97 @@ def mark_attendance(school_id: str, exam_id: str, profile_id: str | None, payloa
 
 def list_evaluations(school_id: str, exam_id: str) -> list[dict[str, Any]]:
     _get_exam_row(school_id, exam_id)
-    rows = list(
-        _table("exam_evaluations")
-        .select("*")
-        .eq("school_id", school_id)
-        .eq("exam_id", exam_id)
-        .is_("deleted_at", "null")
-        .order("student_id", desc=False)
-        .execute()
-        .data
-        or []
-    )
+    rows = _evaluation_rows(school_id, exam_id)
     return [_serialize_evaluation(dict(row)) for row in rows]
 
 
-def save_evaluation(school_id: str, exam_id: str, profile_id: str | None, payload: dict[str, Any]) -> dict[str, Any]:
-    _get_exam_row(school_id, exam_id)
+def _evaluation_rows(school_id: str, exam_id: str, student_id: str | None = None) -> list[dict[str, Any]]:
+    def build_query():
+        query = (
+            _table("exam_evaluations")
+            .select("*")
+            .eq("school_id", school_id)
+            .eq("exam_id", exam_id)
+            .is_("deleted_at", "null")
+        )
+        if student_id:
+            query = query.eq("student_id", student_id)
+        return query.order("student_id", desc=False).order("id", desc=False)
+
+    return _fetch_all_rows(build_query)
+
+
+def _assert_students_in_school(school_id: str, student_ids: list[str]) -> None:
+    found = _student_rows_by_ids(school_id, student_ids)
+    missing = [sid for sid in {_normalize(item) for item in student_ids if _normalize(item)} if sid not in found]
+    if missing:
+        raise HTTPException(status_code=400, detail="Student not found in this school")
+
+
+def _marks_limits(exam: dict[str, Any], question: dict[str, Any]) -> tuple[float, float]:
+    max_marks = float(question.get("marks") or 0)
+    min_marks = -abs(float(question.get("negative_marks") or 0)) if exam.get("allow_negative_marking") else 0.0
+    return min_marks, max_marks
+
+
+def save_evaluation(
+    school_id: str,
+    exam_id: str,
+    profile_id: str | None,
+    payload: dict[str, Any],
+    *,
+    exam: dict[str, Any] | None = None,
+    question_map: dict[str, dict[str, Any]] | None = None,
+    recompute: bool = True,
+    existing_ids: dict[tuple[str, str], str] | None = None,
+) -> dict[str, Any]:
+    exam = exam or _get_exam_row(school_id, exam_id)
     student_id = _normalize(payload.get("student_id"))
     question_id = _normalize(payload.get("question_id"))
     if not student_id or not question_id:
         raise HTTPException(status_code=400, detail="student_id and question_id are required")
-    existing = list(
-        _table("exam_evaluations")
-        .select("id")
-        .eq("school_id", school_id)
-        .eq("exam_id", exam_id)
-        .eq("student_id", student_id)
-        .eq("question_id", question_id)
-        .is_("deleted_at", "null")
-        .limit(1)
-        .execute()
-        .data
-        or []
-    )
+    if question_map is None:
+        question_map = {_normalize(row.get("id")): row for row in _question_rows(school_id, exam_id)}
+        _assert_students_in_school(school_id, [student_id])
+    question = question_map.get(question_id)
+    if not question:
+        raise HTTPException(status_code=400, detail="Question not found in this exam")
+    try:
+        marks_awarded = float(payload.get("marks_awarded") if payload.get("marks_awarded") not in (None, "") else 0)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="Marks must be a number") from exc
+    min_marks, max_marks = _marks_limits(exam, question)
+    if marks_awarded > max_marks or marks_awarded < min_marks:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Marks for this question must be between {min_marks:g} and {max_marks:g}",
+        )
+    if existing_ids is not None:
+        known_id = existing_ids.get((student_id, question_id))
+        existing = [{"id": known_id}] if known_id else []
+    else:
+        existing = list(
+            _table("exam_evaluations")
+            .select("id")
+            .eq("school_id", school_id)
+            .eq("exam_id", exam_id)
+            .eq("student_id", student_id)
+            .eq("question_id", question_id)
+            .is_("deleted_at", "null")
+            .limit(1)
+            .execute()
+            .data
+            or []
+        )
     update_payload = {
         "school_id": school_id,
         "exam_id": exam_id,
         "student_id": student_id,
         "question_id": question_id,
         "set_label": _normalize(payload.get("set_label")) or "A",
-        "marks_awarded": float(payload.get("marks_awarded") or 0),
-        "max_marks": float(payload.get("max_marks") or 1),
+        "marks_awarded": marks_awarded,
+        # The question's own marks, not whatever the browser sent.
+        "max_marks": max_marks,
         "evaluator_id": _normalize_optional_uuid(profile_id),
         "evaluation_method": _normalize(payload.get("evaluation_method")) or "manual",
         "remarks": payload.get("remarks"),
@@ -900,22 +1012,54 @@ def save_evaluation(school_id: str, exam_id: str, profile_id: str | None, payloa
         eval_id = _normalize(existing[0].get("id"))
         _table("exam_evaluations").update(update_payload).eq("school_id", school_id).eq("id", eval_id).execute()
         rows = list(_table("exam_evaluations").select("*").eq("school_id", school_id).eq("id", eval_id).limit(1).execute().data or [])
-        return _serialize_evaluation(dict(rows[0])) if rows else update_payload
     else:
         response = _table("exam_evaluations").insert(update_payload).execute()
         rows = list(response.data or [])
-        return _serialize_evaluation(dict(rows[0])) if rows else update_payload
+    if recompute:
+        recompute_results(school_id, exam_id, [student_id], exam=exam, question_rows=list(question_map.values()))
+    return _serialize_evaluation(dict(rows[0])) if rows else update_payload
 
 
 def import_evaluations_from_excel(school_id: str, exam_id: str, profile_id: str | None, rows_data: list[dict[str, Any]]) -> dict[str, Any]:
-    _get_exam_row(school_id, exam_id)
-    created_count = 0
-    for row in rows_data:
+    exam = _get_exam_row(school_id, exam_id)
+    question_rows = _question_rows(school_id, exam_id)
+    question_map = {_normalize(row.get("id")): row for row in question_rows}
+    valid_rows: list[dict[str, Any]] = []
+    for index, row in enumerate(rows_data, start=2):
         student_id = _normalize(row.get("student_id"))
         question_id = _normalize(row.get("question_id"))
-        if student_id and question_id:
-            save_evaluation(school_id, exam_id, profile_id, row)
-            created_count += 1
+        if not student_id and not question_id:
+            continue
+        if not student_id or not question_id:
+            raise HTTPException(status_code=400, detail=f"Row {index}: student_id and question_id are both required")
+        if question_id not in question_map:
+            raise HTTPException(status_code=400, detail=f"Row {index}: question_id is not a question of this exam")
+        valid_rows.append(row)
+    student_ids = sorted({_normalize(row.get("student_id")) for row in valid_rows})
+    _assert_students_in_school(school_id, student_ids)
+    # Check every row first so a bad mark in row 40 does not leave rows 2-39 half saved.
+    for index, row in enumerate(valid_rows, start=2):
+        question = question_map[_normalize(row.get("question_id"))]
+        min_marks, max_marks = _marks_limits(exam, question)
+        try:
+            marks = float(row.get("marks_awarded") if row.get("marks_awarded") not in (None, "") else 0)
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=f"Row {index}: marks_awarded must be a number") from exc
+        if marks > max_marks or marks < min_marks:
+            raise HTTPException(status_code=400, detail=f"Row {index}: marks must be between {min_marks:g} and {max_marks:g}")
+    # One read of the existing marks instead of one per cell.
+    existing_ids = {
+        (_normalize(row.get("student_id")), _normalize(row.get("question_id"))): _normalize(row.get("id"))
+        for row in _evaluation_rows(school_id, exam_id)
+    }
+    for row in valid_rows:
+        saved = save_evaluation(
+            school_id, exam_id, profile_id, row, exam=exam, question_map=question_map, recompute=False, existing_ids=existing_ids
+        )
+        if saved.get("id"):
+            existing_ids[(_normalize(row.get("student_id")), _normalize(row.get("question_id")))] = _normalize(saved.get("id"))
+    recompute_results(school_id, exam_id, student_ids, exam=exam, question_rows=question_rows)
+    created_count = len(valid_rows)
     _log_audit_entry(
         school_id=school_id,
         profile_id=profile_id,
@@ -926,20 +1070,136 @@ def import_evaluations_from_excel(school_id: str, exam_id: str, profile_id: str 
     return {"created_count": created_count}
 
 
+def recompute_results(
+    school_id: str,
+    exam_id: str,
+    student_ids: list[str],
+    *,
+    exam: dict[str, Any] | None = None,
+    question_rows: list[dict[str, Any]] | None = None,
+) -> None:
+    """Total each student's marks into exam_results and refresh ranks.
+
+    Nothing else filled exam_results, so the Results tab, analytics and "Publish results"
+    always showed an empty list however many marks were entered.
+    """
+    exam = exam or _get_exam_row(school_id, exam_id)
+    question_rows = question_rows if question_rows is not None else _question_rows(school_id, exam_id)
+    question_ids = {_normalize(row.get("id")) for row in question_rows}
+    question_total = sum(float(row.get("marks") or 0) for row in question_rows)
+    max_score = question_total if question_total > 0 else float(exam.get("total_marks") or 0)
+    pass_marks = float(exam["pass_marks"]) if exam.get("pass_marks") is not None else None
+    total_questions = len(question_rows)
+
+    for student_id in sorted({_normalize(item) for item in student_ids if _normalize(item)}):
+        evaluations = [
+            row for row in _evaluation_rows(school_id, exam_id, student_id) if _normalize(row.get("question_id")) in question_ids
+        ]
+        score = round(sum(float(row.get("marks_awarded") or 0) for row in evaluations), 2)
+        evaluated = len(evaluations)
+        full_marks = sum(
+            1 for row in evaluations if float(row.get("max_marks") or 0) > 0 and float(row.get("marks_awarded") or 0) >= float(row.get("max_marks") or 0)
+        )
+        zero_marks = sum(1 for row in evaluations if float(row.get("marks_awarded") or 0) <= 0)
+        payload = {
+            "school_id": school_id,
+            "exam_id": exam_id,
+            "student_id": student_id,
+            "total_questions": total_questions,
+            "attempted_questions": evaluated,
+            "correct_answers": full_marks,
+            "incorrect_answers": zero_marks,
+            "unanswered_questions": max(total_questions - evaluated, 0),
+            "score_obtained": score,
+            "max_score": round(max_score, 2),
+            "percentage": round(score / max_score * 100, 2) if max_score > 0 else None,
+            "metadata": {
+                "passed": (score >= pass_marks) if pass_marks is not None else None,
+                "pass_marks": pass_marks,
+                "computed_from": "evaluations",
+            },
+        }
+        existing = list(
+            _table("exam_results")
+            .select("id")
+            .eq("school_id", school_id)
+            .eq("exam_id", exam_id)
+            .eq("student_id", student_id)
+            .limit(1)
+            .execute()
+            .data
+            or []
+        )
+        if existing:
+            payload["deleted_at"] = None
+            payload["is_active"] = True
+            _table("exam_results").update(payload).eq("school_id", school_id).eq("id", _normalize(existing[0].get("id"))).execute()
+        else:
+            _table("exam_results").insert(payload).execute()
+    _recalculate_ranks(school_id, exam_id)
+
+
+def _recompute_existing_results(school_id: str, exam_id: str) -> None:
+    """Totals change when a question's marks change or a question is removed."""
+    rows = _fetch_all_rows(
+        lambda: _table("exam_results")
+        .select("student_id")
+        .eq("school_id", school_id)
+        .eq("exam_id", exam_id)
+        .is_("deleted_at", "null")
+        .order("id", desc=False)
+    )
+    if rows:
+        recompute_results(school_id, exam_id, [_normalize(row.get("student_id")) for row in rows])
+
+
+def _recalculate_ranks(school_id: str, exam_id: str) -> None:
+    rows = _fetch_all_rows(
+        lambda: _table("exam_results")
+        .select("id, student_id, score_obtained, rank_in_batch, rank_in_school")
+        .eq("school_id", school_id)
+        .eq("exam_id", exam_id)
+        .is_("deleted_at", "null")
+        .order("id", desc=False)
+    )
+    if not rows:
+        return
+    student_map = _student_rows_by_ids(school_id, [_normalize(row.get("student_id")) for row in rows])
+
+    def _score(row: dict[str, Any]) -> float:
+        return round(float(row.get("score_obtained") or 0), 4)
+
+    batch_scores: dict[str, list[float]] = {}
+    for row in rows:
+        batch_id = _normalize(student_map.get(_normalize(row.get("student_id")), {}).get("batch_id")) or "unassigned"
+        batch_scores.setdefault(batch_id, []).append(_score(row))
+    school_scores = [_score(row) for row in rows]
+    for row in rows:
+        batch_id = _normalize(student_map.get(_normalize(row.get("student_id")), {}).get("batch_id")) or "unassigned"
+        # Equal marks share a rank (1, 1, 3).
+        school_rank = 1 + sum(1 for value in school_scores if value > _score(row))
+        batch_rank = 1 + sum(1 for value in batch_scores[batch_id] if value > _score(row))
+        changes: dict[str, int] = {}
+        if row.get("rank_in_school") != school_rank:
+            changes["rank_in_school"] = school_rank
+        if row.get("rank_in_batch") != batch_rank:
+            changes["rank_in_batch"] = batch_rank
+        if changes:
+            _table("exam_results").update(changes).eq("school_id", school_id).eq("id", _normalize(row.get("id"))).execute()
+
+
 # ─── Results ────────────────────────────────────────────────────────────
 
 def list_results(school_id: str, exam_id: str) -> list[dict[str, Any]]:
     _get_exam_row(school_id, exam_id)
-    rows = list(
-        _table("exam_results")
+    rows = _fetch_all_rows(
+        lambda: _table("exam_results")
         .select("*")
         .eq("school_id", school_id)
         .eq("exam_id", exam_id)
         .is_("deleted_at", "null")
         .order("score_obtained", desc=True)
-        .execute()
-        .data
-        or []
+        .order("id", desc=False)
     )
     student_ids = list({_normalize(r.get("student_id")) for r in rows if r.get("student_id")})
     student_map = _student_rows_by_ids(school_id, student_ids)
@@ -959,28 +1219,47 @@ def publish_results(school_id: str, exam_id: str, profile_id: str | None) -> dic
         action="offline_exams.results_published",
         entity_id=exam_id,
     )
-    count = list(
-        _table("exam_results").select("id", count="exact").eq("school_id", school_id).eq("exam_id", exam_id).limit(0).execute()
+    response = (
+        _table("exam_results")
+        .select("id", count="exact")
+        .eq("school_id", school_id)
+        .eq("exam_id", exam_id)
+        .is_("deleted_at", "null")
+        .limit(1)
+        .execute()
     )
-    return {"published_count": int(count[1] if isinstance(count, tuple) else 0)}
+    return {"published_count": int(response.count or 0)}
 
 
 # ─── Seating ────────────────────────────────────────────────────────────
 
 def list_seating(school_id: str, exam_id: str) -> list[dict[str, Any]]:
     _get_exam_row(school_id, exam_id)
-    rows = list(
-        _table("exam_seating")
+    rows = _fetch_all_rows(
+        lambda: _table("exam_seating")
         .select("*")
         .eq("school_id", school_id)
         .eq("exam_id", exam_id)
         .is_("deleted_at", "null")
         .order("room_id", desc=False)
         .order("seat_number", desc=False)
-        .execute()
-        .data
-        or []
+        .order("id", desc=False)
     )
+    # Names instead of bare ids on the seating list.
+    student_map = _student_rows_by_ids(school_id, [_normalize(row.get("student_id")) for row in rows])
+    room_ids = sorted({_normalize(row.get("room_id")) for row in rows if row.get("room_id")})
+    room_map: dict[str, dict[str, Any]] = {}
+    for start in range(0, len(room_ids), _ID_CHUNK):
+        for room in list(
+            _client().table("rooms").select("*").eq("school_id", school_id).in_("id", room_ids[start : start + _ID_CHUNK]).execute().data or []
+        ):
+            room_map[_normalize(room.get("id"))] = {
+                "id": _normalize(room.get("id")),
+                "name": room.get("name") or room.get("room_code"),
+            }
+    for row in rows:
+        row["student"] = student_map.get(_normalize(row.get("student_id")))
+        row["room"] = room_map.get(_normalize(row.get("room_id")))
     return [_serialize_seating(dict(row)) for row in rows]
 
 
@@ -1036,8 +1315,8 @@ def generate_seating(school_id: str, exam_id: str, profile_id: str | None, confi
         if seat_counter >= len(hall_tickets):
             break
 
-    if seating_rows:
-        _table("exam_seating").insert(seating_rows).execute()
+    for start in range(0, len(seating_rows), 500):
+        _table("exam_seating").insert(seating_rows[start : start + 500]).execute()
     _log_audit_entry(
         school_id=school_id,
         profile_id=profile_id,
@@ -1063,17 +1342,19 @@ def get_analytics(school_id: str, exam_id: str) -> dict[str, Any]:
         "exam_id": exam_id,
         "total_exams": 1,
         "total_students": total_students,
-        "average_score": sum(scores) / len(scores) if scores else 0,
-        "average_percentage": sum(percentages) / len(percentages) if percentages else 0,
+        "average_score": round(sum(scores) / len(scores), 2) if scores else 0,
+        "average_percentage": round(sum(percentages) / len(percentages), 2) if percentages else 0,
         "highest_score": max(scores) if scores else 0,
         "lowest_score": min(scores) if scores else 0,
-        "pass_rate": sum(1 for r in results if r.get("passed")) / total_students * 100 if total_students else 0,
-        "attendance_rate": present_count / len(attendance) * 100 if attendance else 0,
+        "pass_rate": round(sum(1 for r in results if r.get("passed")) / total_students * 100, 2) if total_students else 0,
+        "attendance_rate": round(present_count / len(attendance) * 100, 2) if attendance else 0,
         "subject_wise_analysis": [],
         "question_wise_analysis": [],
         "student_ranking": [
             {"student_id": r["student_id"], "student_name": (r.get("student") or {}).get("full_name", "Unknown"),
-             "score_obtained": r["score_obtained"], "percentage": r.get("percentage"), "rank": idx + 1}
+             "score_obtained": r["score_obtained"], "percentage": r.get("percentage"),
+             # Equal marks share a rank.
+             "rank": r.get("rank_in_school") or idx + 1}
             for idx, r in enumerate(results[:10])
         ],
     }

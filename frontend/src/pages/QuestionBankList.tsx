@@ -10,8 +10,6 @@ import {
   FileSearch,
   FileUp,
   Filter,
-  MessageSquare,
-  MoreHorizontal,
   Pencil,
   Pin,
   Plus,
@@ -25,9 +23,10 @@ import {
 import { useNavigate } from 'react-router-dom';
 
 import { Alert } from '@components/Alert';
-import { LoadingSpinner } from '@components/LoadingSpinner';
 import { useAuth } from '@/contexts/AuthProvider';
 import { apiService, getRequestErrorMessage } from '@services/api';
+import { Hero, heroButton, inputClass, SkeletonCards, StatCard } from '@/components/exams/ExamUi';
+import { optionDisplayText, resolveCorrectOptionIds } from '@/utils/examinations';
 
 type BankOption = {
   id?: string;
@@ -114,30 +113,25 @@ function formatCreatedAt(value?: string): string {
   return parsed.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
 }
 
+// Answer keys in the bank are written as option ids, option text or letters ("B");
+// comparing only ids left most answers unmarked and the preview said "not available".
 function resolveAnswerText(question: BankQuestion): string {
-  const answerKey = question.answer_key || {};
   const options = question.option_items || [];
-  const correctOptionId = typeof answerKey.correct_option_id === 'string' ? answerKey.correct_option_id : '';
-  if (correctOptionId) {
-    const matched = options.find((option) => String(option.id || option.label || '').trim() === correctOptionId.trim());
-    if (matched) {
-      return `${matched.label || matched.id || 'Answer'}: ${matched.value || ''}`;
-    }
-  }
-  return 'Answer key not available';
+  const correctIds = resolveCorrectOptionIds(question.answer_key, options);
+  const labels = correctIds
+    .map((id) => options.find((option) => String(option.id || '').trim() === id))
+    .filter((option): option is BankOption => Boolean(option))
+    .map((option) => optionDisplayText(option));
+  if (labels.length) return labels.join(' | ');
+  const raw = question.answer_key?.correct_option_id ?? question.answer_key?.expected_value ?? question.answer_key?.correct_value;
+  if (raw !== undefined && raw !== null && String(raw).trim()) return String(raw);
+  if (Array.isArray(question.answer_key?.accepted_values)) return (question.answer_key?.accepted_values as unknown[]).join(', ');
+  return 'Answer key not set';
 }
 
 function isCorrectOption(question: BankQuestion, option: BankOption): boolean {
-  const answerKey = question.answer_key || {};
-  const optionId = String(option.id || option.label || '').trim();
-  const singleCorrect = typeof answerKey.correct_option_id === 'string' ? answerKey.correct_option_id.trim() : '';
-  if (singleCorrect && optionId === singleCorrect) {
-    return true;
-  }
-  if (Array.isArray(answerKey.correct_option_ids)) {
-    return answerKey.correct_option_ids.some((item) => String(item || '').trim() === optionId);
-  }
-  return false;
+  const optionId = String(option.id || '').trim();
+  return Boolean(optionId) && resolveCorrectOptionIds(question.answer_key, question.option_items || []).includes(optionId);
 }
 
 function createExportRows(items: BankQuestion[]): string {
@@ -202,7 +196,8 @@ export default function QuestionBankList() {
     try {
       setLoading(true);
       setPageError('');
-      const params: Record<string, unknown> = { limit: 200 };
+      // Every question, not only the newest 200 (the counts and pages are worked out here).
+      const params: Record<string, unknown> = { limit: 5000 };
       if (filterSubject) params.subject = filterSubject;
       if (filterDifficulty) params.difficulty_level = filterDifficulty;
       const response = await apiService.listQBQuestions(params);
@@ -220,8 +215,13 @@ export default function QuestionBankList() {
     if (!file) return;
     try {
       setImporting(true);
-      const response = await apiService.importOnlineTestQuestionBank(file);
-      setBanner({ type: 'success', message: `${response.data.created_count || 0} questions imported.` });
+      // Imports go into this Question Bank; the old endpoint wrote to a separate table this page never shows.
+      const response = await apiService.importQBQuestions(file);
+      const skipped = response.data.skipped_count || 0;
+      setBanner({
+        type: 'success',
+        message: `${response.data.created_count || 0} questions imported as drafts.${skipped ? ` ${skipped} already in the bank were skipped.` : ''}`,
+      });
       void loadQuestions();
     } catch (error) {
       setBanner({ type: 'error', message: getRequestErrorMessage(error, 'Import failed.') });
@@ -319,6 +319,7 @@ export default function QuestionBankList() {
   };
 
   const handleDelete = async (questionId: string) => {
+    if (!window.confirm('Delete this question from the Question Bank?')) return;
     try {
       await apiService.deleteQBQuestion(questionId);
       setSelectedQuestionIds((current) => current.filter((id) => id !== questionId));
@@ -372,6 +373,7 @@ export default function QuestionBankList() {
 
   const handleBulkDelete = async () => {
     if (!selectedQuestions.length) return;
+    if (!window.confirm(`Delete ${selectedQuestions.length} selected question${selectedQuestions.length === 1 ? '' : 's'} from the Question Bank?`)) return;
     try {
       setBulkBusy(true);
       await Promise.all(selectedQuestions.map((question) => apiService.deleteQBQuestion(question.id)));
@@ -414,212 +416,156 @@ export default function QuestionBankList() {
     setPageJump(String(nextPage));
   };
 
-  if (loading) return <LoadingSpinner message="Loading question bank..." />;
+  if (loading) {
+    return (
+      <div className="min-h-full bg-gradient-to-b from-indigo-50/60 via-slate-50 to-sky-50/40">
+        <div className="mx-auto max-w-7xl space-y-6 p-4 md:p-6">
+          <div className="h-40 animate-pulse rounded-[1.75rem] bg-indigo-200/60" />
+          <div className="grid gap-4 md:grid-cols-4">
+            <SkeletonCards count={4} className="h-28" />
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
-    <div className="min-h-screen bg-[radial-gradient(circle_at_top_left,_rgba(30,58,138,0.08),_transparent_28%),linear-gradient(180deg,_#f8fbff_0%,_#eef4f7_100%)] p-4 md:p-6">
-      <div className="mx-auto max-w-7xl">
-        <div className="mb-6 rounded-[28px] border border-slate-200 bg-white/90 p-5 shadow-[0_20px_60px_rgba(15,23,42,0.08)] backdrop-blur">
-          <div className="mb-5 flex flex-col gap-5 xl:flex-row xl:items-start xl:justify-between">
-            <div className="min-w-0 flex-1">
-              <button
-                type="button"
-                onClick={() => navigate('/online-tests')}
-                className="mb-3 inline-flex items-center gap-2 text-sm font-semibold text-slate-600 transition hover:text-slate-900"
-              >
-                <ArrowLeft className="h-4 w-4" /> Exam Dashboard
+    <div className="min-h-full bg-gradient-to-b from-indigo-50/60 via-slate-50 to-sky-50/40 p-4 md:p-6">
+      <div className="mx-auto max-w-7xl space-y-5">
+        <Hero
+          kicker="Examinations"
+          title="Question Bank"
+          description="Every question your tests and exams can use. Add, import, review and publish questions here."
+          actions={
+            <>
+              <button type="button" onClick={() => navigate('/online-tests')} className={heroButton}>
+                <ArrowLeft className="h-4 w-4" /> Online Tests
               </button>
-              <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-                <div>
-                  <div className="mb-2 inline-flex items-center gap-2 rounded-full border border-blue-200 bg-blue-50 px-3 py-1 text-xs font-semibold uppercase tracking-[0.2em] text-blue-700">
-                    Questions Workspace
-                  </div>
-                  <h1 className="text-3xl font-bold tracking-tight text-slate-950">Question Bank</h1>
-                  <p className="mt-2 max-w-3xl text-sm text-slate-600">
-                    Existing question-bank logic same hai. Is screen par richer review cards, bulk actions, answer preview,
-                    aur teacher-friendly navigation add ki gayi hai.
-                  </p>
-                </div>
-                <div className="grid gap-3 sm:grid-cols-3">
-                  {[
-                    { label: 'Repository Size', value: String(questions.length), tone: 'text-slate-900' },
-                    { label: 'Active View', value: filterStatus ? formatStatusLabel(filterStatus) : 'All', tone: 'text-blue-700' },
-                    { label: 'Selected', value: String(selectedQuestionIds.length), tone: 'text-emerald-700' },
-                  ].map((item) => (
-                    <div key={item.label} className="rounded-2xl border border-slate-200 bg-slate-50/80 px-4 py-3">
-                      <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500">{item.label}</p>
-                      <p className={`mt-1 text-xl font-bold ${item.tone}`}>{item.value}</p>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap gap-2 xl:justify-end">
-              <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50">
+              <label className={`${heroButton} cursor-pointer`}>
                 <Upload className="h-4 w-4" />
-                {importing ? 'Importing...' : 'Import Questions'}
-                <input ref={fileInputRef} type="file" accept=".xlsx" className="hidden" onChange={handleBulkImport} />
+                {importing ? 'Importing…' : 'Import (.xlsx)'}
+                <input ref={fileInputRef} type="file" accept=".xlsx" className="hidden" onChange={handleBulkImport} disabled={importing} />
               </label>
-              <button
-                type="button"
-                onClick={handleExportSelected}
-                className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
-              >
-                <FileUp className="h-4 w-4" /> Export
+              <button type="button" onClick={handleExportSelected} className={heroButton}>
+                <FileUp className="h-4 w-4" /> Export CSV
               </button>
-              <button
-                type="button"
-                onClick={() => navigate('/question-bank/add')}
-                className="inline-flex items-center gap-2 rounded-xl bg-[#1e3a8a] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[#1b3277]"
-              >
-                <Plus className="h-4 w-4" /> Add Question
+              <button type="button" onClick={() => navigate('/question-bank/add')} className={heroButton}>
+                <Plus className="h-4 w-4" /> Add question
               </button>
+            </>
+          }
+        />
+
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          {[
+            { label: 'All questions', count: questions.length, icon: BookOpenCheck, tone: 'indigo', status: '' },
+            { label: 'Draft', count: statusCounts.draft, icon: FileSearch, tone: 'amber', status: 'draft' },
+            { label: 'In review', count: statusCounts.review, icon: Sparkles, tone: 'violet', status: 'review' },
+            { label: 'Published', count: statusCounts.published, icon: Eye, tone: 'emerald', status: 'published' },
+          ].map((item) => (
+            <button
+              key={item.label}
+              type="button"
+              onClick={() => setStatusView(item.status)}
+              className={`rounded-2xl text-left transition ${filterStatus === item.status ? 'ring-4 ring-indigo-200' : 'hover:-translate-y-0.5'}`}
+            >
+              <StatCard label={item.label} value={item.count} icon={item.icon} tone={item.tone} />
+            </button>
+          ))}
+        </div>
+
+        <div className="rounded-[1.75rem] border border-slate-200/70 bg-white p-5 shadow-sm">
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
+            <div className="relative min-w-0 flex-1">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="Search question text, code, chapter, topic or tag"
+                className={`${inputClass} pl-9`}
+              />
             </div>
+            <button
+              type="button"
+              onClick={() => setShowAdvancedFilters((current) => !current)}
+              className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-700"
+            >
+              <Filter className="h-4 w-4" />
+              {showAdvancedFilters ? 'Hide filters' : 'Show filters'}
+            </button>
           </div>
 
-          <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_220px]">
-            <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
-              <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
-                <div className="relative min-w-0 flex-1">
-                  <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                  <input
-                    value={search}
-                    onChange={(event) => setSearch(event.target.value)}
-                    placeholder="Search questions, ID, chapter, topic, or keywords..."
-                    className="w-full rounded-2xl border border-slate-200 bg-white py-3 pl-10 pr-4 text-sm text-slate-900 outline-none transition focus:border-blue-400"
-                  />
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setShowAdvancedFilters((current) => !current)}
-                    className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
-                  >
-                    <Filter className="h-4 w-4" />
-                    {showAdvancedFilters ? 'Hide Filters' : 'Show Filters'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setBanner({ type: 'success', message: 'More actions area reserved for future question-bank extensions.' })}
-                    className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
-                  >
-                    <MoreHorizontal className="h-4 w-4" /> More
-                  </button>
-                </div>
-              </div>
-
-              {showAdvancedFilters ? (
-                <div className="mt-4 flex flex-wrap items-center gap-3">
-                  <select
-                    value={filterSubject}
-                    onChange={(event) => setFilterSubject(event.target.value)}
-                    className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-blue-400"
-                  >
-                    <option value="">All subjects</option>
-                    {subjects.map((subject) => (
-                      <option key={subject} value={subject}>
-                        {subject}
-                      </option>
-                    ))}
-                  </select>
-
-                  <select
-                    value={filterDifficulty}
-                    onChange={(event) => setFilterDifficulty(event.target.value)}
-                    className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-blue-400"
-                  >
-                    <option value="">All difficulty</option>
-                    <option value="easy">Easy</option>
-                    <option value="medium">Medium</option>
-                    <option value="hard">Hard</option>
-                  </select>
-
-                  <select
-                    value={filterType}
-                    onChange={(event) => setFilterType(event.target.value)}
-                    className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-blue-400"
-                  >
-                    <option value="">All types</option>
-                    <option value="single_choice">MCQ</option>
-                    <option value="multiple_choice">MMCQ</option>
-                    <option value="short_answer">Short Answer</option>
-                    <option value="numerical">Numerical</option>
-                  </select>
-
-                  <select
-                    value={filterStatus}
-                    onChange={(event) => {
-                      setFilterStatus(event.target.value);
-                      setShowRecentOnly(false);
-                    }}
-                    className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-blue-400"
-                  >
-                    <option value="">All status</option>
-                    <option value="draft">Draft</option>
-                    <option value="review">Review</option>
-                    <option value="published">Published</option>
-                    <option value="archived">Archived</option>
-                  </select>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSearch('');
-                      setFilterSubject('');
-                      setFilterDifficulty('');
-                      setFilterType('');
-                      setFilterStatus('');
-                      setShowRecentOnly(false);
-                      setSelectedQuestionIds([]);
-                    }}
-                    className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-600 transition hover:bg-slate-50"
-                  >
-                    Clear Filters
-                  </button>
-
-                  {showRecentOnly ? (
-                    <span className="rounded-full border border-blue-200 bg-blue-100 px-2.5 py-1 text-xs font-semibold text-blue-700">
-                      Recent only
-                    </span>
-                  ) : null}
-
-                  <span className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-400">
-                    {filtered.length} results
-                  </span>
-                </div>
+          {showAdvancedFilters ? (
+            <div className="mt-4 flex flex-wrap items-center gap-3">
+              <select value={filterSubject} onChange={(event) => setFilterSubject(event.target.value)} className={`${inputClass} w-auto`}>
+                <option value="">All subjects</option>
+                {subjects.map((subject) => (
+                  <option key={subject} value={subject}>
+                    {subject}
+                  </option>
+                ))}
+              </select>
+              <select value={filterDifficulty} onChange={(event) => setFilterDifficulty(event.target.value)} className={`${inputClass} w-auto`}>
+                <option value="">All difficulty levels</option>
+                <option value="easy">Easy</option>
+                <option value="medium">Medium</option>
+                <option value="hard">Hard</option>
+              </select>
+              <select value={filterType} onChange={(event) => setFilterType(event.target.value)} className={`${inputClass} w-auto`}>
+                <option value="">All types</option>
+                <option value="single_choice">MCQ (one answer)</option>
+                <option value="multiple_choice">MCQ (many answers)</option>
+                <option value="short_answer">Short answer</option>
+                <option value="numerical">Numerical</option>
+              </select>
+              <select
+                value={filterStatus}
+                onChange={(event) => {
+                  setFilterStatus(event.target.value);
+                  setShowRecentOnly(false);
+                }}
+                className={`${inputClass} w-auto`}
+              >
+                <option value="">All statuses</option>
+                <option value="draft">Draft</option>
+                <option value="review">In review</option>
+                <option value="published">Published</option>
+                <option value="archived">Archived</option>
+              </select>
+              <button
+                type="button"
+                onClick={() => {
+                  setSearch('');
+                  setFilterSubject('');
+                  setFilterDifficulty('');
+                  setFilterType('');
+                  setFilterStatus('');
+                  setShowRecentOnly(false);
+                  setSelectedQuestionIds([]);
+                }}
+                className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-600 transition hover:bg-slate-50"
+              >
+                Clear filters
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setFilterStatus('');
+                  setShowRecentOnly(true);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-600 transition hover:bg-slate-50"
+              >
+                <Clock3 className="h-4 w-4" /> Newest 12
+              </button>
+              {showRecentOnly ? (
+                <span className="rounded-full bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-700 ring-1 ring-indigo-200">Newest only</span>
               ) : null}
+              <span className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-400">{filtered.length} shown</span>
             </div>
-
-            <div className="grid gap-3 sm:grid-cols-3 xl:grid-cols-1">
-              {[
-                { label: 'Draft', count: statusCounts.draft, icon: FileSearch, status: 'draft' },
-                { label: 'Review', count: statusCounts.review, icon: Sparkles, status: 'review' },
-                { label: 'Published', count: statusCounts.published, icon: Eye, status: 'published' },
-              ].map((item) => (
-                <button
-                  key={item.label}
-                  type="button"
-                  onClick={() => setStatusView(item.status)}
-                  className={`rounded-2xl border px-4 py-3 text-left shadow-sm transition ${
-                    filterStatus === item.status
-                      ? 'border-blue-300 bg-blue-50'
-                      : 'border-slate-200 bg-white hover:border-blue-300 hover:bg-blue-50/30'
-                  }`}
-                >
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <item.icon className="h-4 w-4 text-slate-600" />
-                      <span className="text-sm font-semibold text-slate-900">{item.label}</span>
-                    </div>
-                    <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700">
-                      {item.count}
-                    </span>
-                  </div>
-                </button>
-              ))}
-            </div>
-          </div>
+          ) : null}
+          <p className="mt-3 text-xs text-slate-500">
+            Import columns: Question, Option A–D, Correct Answer (letter, option text), Difficulty, Subject, Chapter, Topic, Explanation, Marks, Negative Marks.
+          </p>
         </div>
 
         {banner ? <Alert type={banner.type} message={banner.message} onClose={() => setBanner(null)} /> : null}
@@ -628,7 +574,7 @@ export default function QuestionBankList() {
           <div className="mb-5 rounded-2xl border border-amber-200 bg-amber-50/80 p-4 shadow-sm">
             <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
               <div>
-                <p className="text-sm font-semibold text-amber-900">Question bank feed temporarily unavailable</p>
+                <p className="text-sm font-semibold text-amber-900">The Question Bank could not be loaded</p>
                 <p className="mt-1 text-sm text-amber-800">{pageError}</p>
               </div>
               <button
@@ -642,54 +588,14 @@ export default function QuestionBankList() {
           </div>
         ) : null}
 
-        <div className="mb-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          {[
-            {
-              label: 'Add Question',
-              helper: 'Create a new bank question',
-              icon: Plus,
-              onClick: () => navigate('/question-bank/add'),
-            },
-            {
-              label: 'Import Questions',
-              helper: 'Upload an existing workbook',
-              icon: Upload,
-              onClick: () => fileInputRef.current?.click(),
-            },
-            {
-              label: 'Recent Questions',
-              helper: 'Show the newest 12 entries',
-              icon: Clock3,
-              onClick: () => {
-                setFilterStatus('');
-                setShowRecentOnly(true);
-              },
-            },
-          ].map((item) => (
-            <button
-              key={item.label}
-              type="button"
-              onClick={item.onClick}
-              className="flex items-center gap-3 rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-sm transition hover:border-blue-300 hover:bg-blue-50/30"
-            >
-              <span className="rounded-2xl bg-slate-100 p-2 text-slate-700">
-                <item.icon className="h-5 w-5" />
-              </span>
-              <div>
-                <p className="text-sm font-semibold text-slate-900">{item.label}</p>
-                <p className="text-xs text-slate-500">{item.helper}</p>
-              </div>
-            </button>
-          ))}
-        </div>
-
-        <div className="mb-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+        <div className="rounded-[1.75rem] border border-slate-200/70 bg-white p-5 shadow-sm">
           <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
             <div>
-              <p className="text-xs font-semibold uppercase tracking-[0.2em] text-slate-400">Bulk Review Deck</p>
-              <h2 className="mt-1 text-lg font-bold text-slate-950">Card-based moderation and question operations</h2>
+              <h2 className="text-lg font-bold text-slate-950">Questions</h2>
               <p className="mt-1 text-sm text-slate-600">
-                Select cards for bulk publish/review/delete. Click taxonomy pills to tighten the list instantly.
+                {selectedQuestionIds.length
+                  ? `${selectedQuestionIds.length} selected. Publish, send to review or delete them together.`
+                  : 'Tick questions to publish, review or delete several at once. Click a subject to filter by it.'}
               </p>
             </div>
 
@@ -837,10 +743,8 @@ export default function QuestionBankList() {
                                     : 'border-slate-200 bg-white text-slate-700'
                                 }`}
                               >
-                                <span className={`mr-2 font-semibold ${isCorrectOption(question, option) ? 'text-emerald-700' : 'text-slate-500'}`}>
-                                  {option.label || option.id}
-                                </span>
-                                <span>{option.value}</span>
+                                {isCorrectOption(question, option) ? <span className="mr-2 font-semibold text-emerald-700">✓</span> : null}
+                                <span>{optionDisplayText(option)}</span>
                               </div>
                             ))}
                           </div>
@@ -904,17 +808,6 @@ export default function QuestionBankList() {
                       title="Shortlist question"
                     >
                       <Pin className="h-4 w-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setBanner({ type: 'success', message: 'Discussion panel can be layered next without changing the bank logic.' })}
-                      className="relative inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 transition hover:border-blue-200 hover:text-blue-700"
-                      title="Discussion placeholder"
-                    >
-                      <MessageSquare className="h-4 w-4" />
-                      <span className="absolute -right-1.5 -top-1.5 rounded-full bg-slate-900 px-1.5 py-0.5 text-[10px] font-bold text-white">
-                        0
-                      </span>
                     </button>
                     <button
                       type="button"

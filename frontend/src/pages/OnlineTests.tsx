@@ -1,16 +1,71 @@
 import { useEffect, useMemo, useState } from 'react';
-import { BarChart3, ClipboardList, PenSquare, PlayCircle, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import {
+  BarChart3,
+  BookOpenCheck,
+  CalendarClock,
+  ClipboardList,
+  Copy,
+  Eye,
+  EyeOff,
+  Laptop,
+  PenSquare,
+  PlayCircle,
+  Plus,
+  RefreshCw,
+  Search,
+  Timer,
+  Trash2,
+  Trophy,
+  Users,
+} from 'lucide-react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 
-import { Alert } from '@components/Alert';
-import { LoadingSpinner } from '@components/LoadingSpinner';
 import { useAuth } from '@/contexts/AuthProvider';
 import { apiService, getRequestErrorMessage } from '@services/api';
 import { useEffectiveSchoolId } from '@hooks/useEffectiveSchoolId';
 import type { BatchAnalytics, OnlineTest, OnlineTestAnalytics, OnlineTestAttempt, OnlineTestResult, SchoolAnalytics, StudentAnalytics, TestAnalyticsDetail } from '@types';
-import { onlineTestCardClass } from '@pages/onlineTestsShared';
+import {
+  type BannerState,
+  cardClass,
+  dangerButton,
+  EmptyState,
+  examStatus,
+  formatDateTime,
+  Hero,
+  heroButton,
+  inputClass,
+  Notice,
+  noticeType,
+  PageShell,
+  Pill,
+  primaryButton,
+  SkeletonCards,
+  smallButton,
+  StatCard,
+} from '@/components/exams/ExamUi';
+import { testWindowState } from '@/utils/examinations';
 
-type BannerState = { type: 'success' | 'error' | 'warning' | 'info'; message: string } | null;
+type Row = Record<string, unknown>;
+
+function MiniList({ title, rows, empty }: { title: string; rows: Array<{ key: string; label: string; value: string }>; empty: string }) {
+  return (
+    <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
+      <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{title}</p>
+      <div className="mt-3 space-y-2 text-sm">
+        {rows.length ? (
+          rows.map((row) => (
+            <div key={row.key} className="flex items-center justify-between gap-3">
+              <span className="line-clamp-1 text-slate-700">{row.label}</span>
+              <span className="shrink-0 font-semibold text-slate-900">{row.value}</span>
+            </div>
+          ))
+        ) : (
+          <p className="text-slate-500">{empty}</p>
+        )}
+      </div>
+    </div>
+  );
+}
 
 export default function OnlineTests() {
   const navigate = useNavigate();
@@ -39,9 +94,11 @@ export default function OnlineTests() {
   const [selectedAnalyticsTestId, setSelectedAnalyticsTestId] = useState('');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [deletingId, setDeletingId] = useState('');
+  const [busyId, setBusyId] = useState('');
   const [error, setError] = useState('');
   const [banner, setBanner] = useState<BannerState>(null);
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
 
   useEffect(() => {
     const routeBanner = (location.state as { banner?: BannerState } | null)?.banner;
@@ -54,6 +111,7 @@ export default function OnlineTests() {
   useEffect(() => {
     if (!canRunRequests) return;
     void loadDashboard();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [canRunRequests]);
 
   useEffect(() => {
@@ -72,16 +130,13 @@ export default function OnlineTests() {
       setBatchAnalytics(null);
       return;
     }
-
     let active = true;
     const loadTeacherAnalytics = async () => {
       try {
         const testResponse = await apiService.getTestAnalyticsDetail(selectedAnalyticsTestId);
         if (!active) return;
         setTeacherAnalytics(testResponse.data);
-
-        const selectedTest = tests.find((item) => item.id === selectedAnalyticsTestId);
-        const batchId = selectedTest?.batch_id;
+        const batchId = tests.find((item) => item.id === selectedAnalyticsTestId)?.batch_id;
         if (batchId) {
           const batchResponse = await apiService.getBatchAnalytics(batchId);
           if (!active) return;
@@ -91,10 +146,9 @@ export default function OnlineTests() {
         }
       } catch (requestError) {
         if (!active) return;
-        setError(getRequestErrorMessage(requestError, 'Teacher analytics load nahi ho paye.'));
+        setError(getRequestErrorMessage(requestError, 'Test analysis could not be loaded.'));
       }
     };
-
     void loadTeacherAnalytics();
     return () => {
       active = false;
@@ -104,319 +158,235 @@ export default function OnlineTests() {
   const latestResultByTest = useMemo(() => {
     const mapped = new Map<string, OnlineTestResult>();
     for (const result of results) {
-      if (!mapped.has(result.test_id)) {
-        mapped.set(result.test_id, result);
-      }
+      if (!mapped.has(result.test_id)) mapped.set(result.test_id, result);
     }
     return mapped;
   }, [results]);
 
-  const activeAttemptByTest = useMemo(() => {
-    const mapped = new Map<string, OnlineTestAttempt>();
+  const resultCountByTest = useMemo(() => {
+    const mapped = new Map<string, number>();
+    for (const result of results) mapped.set(result.test_id, (mapped.get(result.test_id) || 0) + 1);
+    return mapped;
+  }, [results]);
+
+  const attemptsByTest = useMemo(() => {
+    const mapped = new Map<string, { used: number; active: OnlineTestAttempt | null }>();
     for (const attempt of attempts) {
-      if (attempt.status === 'in_progress' && !mapped.has(attempt.test_id)) {
-        mapped.set(attempt.test_id, attempt);
-      }
+      const entry = mapped.get(attempt.test_id) || { used: 0, active: null };
+      entry.used += 1;
+      if (attempt.status === 'in_progress' && !entry.active) entry.active = attempt;
+      mapped.set(attempt.test_id, entry);
     }
     return mapped;
   }, [attempts]);
 
+  const filteredTests = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    return tests.filter((test) => {
+      if (statusFilter && test.status !== statusFilter) return false;
+      if (!query) return true;
+      return [test.title, test.test_code, test.description].filter(Boolean).join(' ').toLowerCase().includes(query);
+    });
+  }, [search, statusFilter, tests]);
+
   const loadDashboard = async (showRefresh = false) => {
     try {
       setError('');
-      if (showRefresh) {
-        setRefreshing(true);
-      } else {
-        setLoading(true);
-      }
+      if (showRefresh) setRefreshing(true);
+      else setLoading(true);
 
-      const requests: Promise<unknown>[] = [apiService.listOnlineTests()];
-      if (isStudent || canManage) {
-        requests.push(apiService.listOnlineTestAttempts());
-        requests.push(apiService.listOnlineTestResults());
-      }
-      if (canViewAnalytics) {
-        requests.push(apiService.getOnlineTestAnalytics());
-      }
-      if (canViewStudentDashboard) {
-        requests.push(apiService.getStudentAnalytics('me'));
-      }
-      if (canViewSchoolDashboard && effectiveSchoolId) {
-        requests.push(apiService.getSchoolAnalytics(effectiveSchoolId));
-      }
-
-      const responses = await Promise.all(requests);
-      let cursor = 0;
-      setTests((responses[cursor++] as Awaited<ReturnType<typeof apiService.listOnlineTests>>).data || []);
-
-      if (isStudent || canManage) {
-        setAttempts((responses[cursor++] as Awaited<ReturnType<typeof apiService.listOnlineTestAttempts>>).data || []);
-        setResults((responses[cursor++] as Awaited<ReturnType<typeof apiService.listOnlineTestResults>>).data || []);
-      } else {
-        setAttempts([]);
-        setResults([]);
-      }
-
-      if (canViewAnalytics) {
-        setAnalytics((responses[cursor++] as Awaited<ReturnType<typeof apiService.getOnlineTestAnalytics>>).data || null);
-      } else {
-        setAnalytics(null);
-      }
-
-      if (canViewStudentDashboard) {
-        setStudentAnalytics((responses[cursor++] as Awaited<ReturnType<typeof apiService.getStudentAnalytics>>).data || null);
-      } else {
-        setStudentAnalytics(null);
-      }
-
-      if (canViewSchoolDashboard && effectiveSchoolId) {
-        setSchoolAnalytics((responses[cursor++] as Awaited<ReturnType<typeof apiService.getSchoolAnalytics>>).data || null);
-      } else {
-        setSchoolAnalytics(null);
-      }
+      const [testsResponse, attemptsResponse, resultsResponse, analyticsResponse, studentResponse, schoolResponse] = await Promise.all([
+        apiService.listOnlineTests(),
+        isStudent || canManage ? apiService.listOnlineTestAttempts() : Promise.resolve(null),
+        isStudent || canManage ? apiService.listOnlineTestResults() : Promise.resolve(null),
+        canViewAnalytics ? apiService.getOnlineTestAnalytics() : Promise.resolve(null),
+        canViewStudentDashboard ? apiService.getStudentAnalytics('me') : Promise.resolve(null),
+        canViewSchoolDashboard && effectiveSchoolId ? apiService.getSchoolAnalytics(effectiveSchoolId) : Promise.resolve(null),
+      ]);
+      setTests(testsResponse.data || []);
+      setAttempts(attemptsResponse?.data || []);
+      setResults(resultsResponse?.data || []);
+      setAnalytics(analyticsResponse?.data || null);
+      setStudentAnalytics(studentResponse?.data || null);
+      setSchoolAnalytics(schoolResponse?.data || null);
     } catch (requestError) {
-      setError(getRequestErrorMessage(requestError, 'Online tests load nahi ho paye.'));
+      setError(getRequestErrorMessage(requestError, 'Online tests could not be loaded.'));
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
   };
 
-  const handleDelete = async (testId: string) => {
-    const confirmed = window.confirm('Delete this online test? Questions and sections will be archived.');
-    if (!confirmed) return;
+  const handleDelete = async (test: OnlineTest) => {
+    if (!window.confirm(`Delete "${test.title}"? Its questions and sections are archived and students can no longer open it.`)) return;
     try {
-      setDeletingId(testId);
-      await apiService.deleteOnlineTest(testId);
-      setBanner({ type: 'success', message: 'Online test deleted successfully.' });
+      setBusyId(test.id);
+      await apiService.deleteOnlineTest(test.id);
+      setBanner({ type: 'success', message: 'Online test deleted.' });
       await loadDashboard(true);
     } catch (requestError) {
-      setBanner({ type: 'error', message: getRequestErrorMessage(requestError, 'Delete request failed.') });
+      setBanner({ type: 'error', message: getRequestErrorMessage(requestError, 'The test could not be deleted.') });
     } finally {
-      setDeletingId('');
+      setBusyId('');
     }
   };
 
-  const handleLifecycleAction = async (
-    action: 'publish' | 'unpublish' | 'duplicate',
-    testId: string,
-  ) => {
+  const handleLifecycleAction = async (action: 'publish' | 'unpublish' | 'duplicate', test: OnlineTest) => {
     try {
-      setRefreshing(true);
+      setBusyId(test.id);
       if (action === 'publish') {
-        await apiService.publishOnlineTest(testId);
-        setBanner({ type: 'success', message: 'Online test published successfully.' });
+        await apiService.publishOnlineTest(test.id);
+        setBanner({ type: 'success', message: `"${test.title}" is published. Students of its batch can now see it.` });
       } else if (action === 'unpublish') {
-        await apiService.unpublishOnlineTest(testId);
-        setBanner({ type: 'success', message: 'Online test moved back to draft.' });
+        await apiService.unpublishOnlineTest(test.id);
+        setBanner({ type: 'success', message: `"${test.title}" is back in draft and hidden from students.` });
       } else {
-        await apiService.duplicateOnlineTest(testId);
-        setBanner({ type: 'success', message: 'Online test duplicated successfully.' });
+        await apiService.duplicateOnlineTest(test.id);
+        setBanner({ type: 'success', message: `A copy of "${test.title}" was created as a draft.` });
       }
       await loadDashboard(true);
     } catch (requestError) {
-      setBanner({ type: 'error', message: getRequestErrorMessage(requestError, `Online test ${action} failed.`) });
+      setBanner({ type: 'error', message: getRequestErrorMessage(requestError, `The test could not be ${action === 'duplicate' ? 'copied' : `${action}ed`}.`) });
     } finally {
-      setRefreshing(false);
+      setBusyId('');
     }
   };
 
-  if (loading) {
-    return <LoadingSpinner message="Online tests load ho rahe hain..." />;
-  }
+  const publishedCount = tests.filter((test) => ['published', 'in_progress'].includes(test.status)).length;
+  const draftCount = tests.filter((test) => test.status === 'draft').length;
+  const submittedCount = isStudent ? results.length : analytics?.completed_attempts ?? results.length;
 
   return (
-    <div className="p-4 md:p-6">
-      <div className="mb-6 flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900">Online Tests</h1>
-          <p className="mt-1 text-sm text-slate-600">
-            {isStudent
-              ? 'Assigned tests attempt karo, progress track karo aur results dekho.'
-              : 'Tests publish karo, questions manage karo aur school-level progress track karo.'}
-          </p>
+    <PageShell>
+      <Hero
+        kicker="Examinations"
+        title="Online Tests"
+        description={
+          isStudent
+            ? 'Take the tests assigned to your batch and see your results.'
+            : 'Create tests, add questions, publish them to batches and follow the results.'
+        }
+        actions={
+          <>
+            <button type="button" onClick={() => void loadDashboard(true)} disabled={refreshing} className={heroButton}>
+              <RefreshCw size={16} className={refreshing ? 'animate-spin' : ''} /> Refresh
+            </button>
+            {canManage ? (
+              <>
+                <Link to="/question-bank" className={heroButton}>
+                  <BookOpenCheck size={16} /> Question Bank
+                </Link>
+                <Link to="/online-tests/create" className={heroButton}>
+                  <Plus size={16} /> Create test
+                </Link>
+              </>
+            ) : null}
+          </>
+        }
+      />
+
+      {banner ? <Notice type={noticeType(banner.type)} message={banner.message} onClose={() => setBanner(null)} /> : null}
+      {error ? <Notice type="error" message={error} onClose={() => setError('')} /> : null}
+
+      {loading ? (
+        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+          <SkeletonCards count={4} className="h-28" />
         </div>
-
-        <div className="flex flex-wrap gap-3">
-          <button
-            type="button"
-            onClick={() => void loadDashboard(true)}
-            disabled={refreshing}
-            className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-70"
-          >
-            <RefreshCw className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} />
-            Refresh
-          </button>
-          {canManage ? (
-            <Link
-              to="/online-tests/create"
-              className="inline-flex items-center gap-2 rounded-lg bg-[#c07a10] px-4 py-2 text-sm font-semibold text-white hover:bg-[#a6650b]"
-            >
-              <Plus className="h-4 w-4" />
-              Create Test
-            </Link>
-          ) : null}
+      ) : (
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <StatCard label={isStudent ? 'Tests for you' : 'Tests'} value={tests.length} icon={Laptop} tone="indigo" />
+          <StatCard label={isStudent ? 'Open now' : 'Published'} value={isStudent ? tests.filter((test) => testWindowState(test) === 'open').length : publishedCount} icon={PlayCircle} tone="emerald" />
+          <StatCard label={isStudent ? 'Submitted' : 'Drafts'} value={isStudent ? submittedCount : draftCount} icon={ClipboardList} tone="amber" />
+          <StatCard
+            label="Average score"
+            value={`${isStudent ? studentAnalytics?.overall_percentage ?? 0 : analytics?.average_percentage ?? 0}%`}
+            helper={!isStudent && analytics ? `${analytics.completed_attempts} submitted attempts` : undefined}
+            icon={Trophy}
+            tone="sky"
+          />
         </div>
-      </div>
+      )}
 
-      {banner ? <Alert type={banner.type} message={banner.message} onClose={() => setBanner(null)} /> : null}
-      {error ? <Alert type="error" message={error} onClose={() => setError('')} /> : null}
-
-      <div className="mb-6 grid gap-4 lg:grid-cols-3">
-        <section className={`${onlineTestCardClass} p-5`}>
-          <div className="flex items-center gap-3">
-            <div className="rounded-xl bg-blue-100 p-3 text-blue-700">
-              <ClipboardList className="h-5 w-5" />
-            </div>
-            <div>
-              <p className="text-sm text-slate-500">Visible Tests</p>
-              <p className="text-2xl font-bold text-slate-900">{tests.length}</p>
-            </div>
-          </div>
-        </section>
-        <section className={`${onlineTestCardClass} p-5`}>
-          <div className="flex items-center gap-3">
-            <div className="rounded-xl bg-emerald-100 p-3 text-emerald-700">
-              <PlayCircle className="h-5 w-5" />
-            </div>
-            <div>
-              <p className="text-sm text-slate-500">{isStudent ? 'Your Attempts' : 'Tracked Attempts'}</p>
-              <p className="text-2xl font-bold text-slate-900">{attempts.length}</p>
-            </div>
-          </div>
-        </section>
-        <section className={`${onlineTestCardClass} p-5`}>
-          <div className="flex items-center gap-3">
-            <div className="rounded-xl bg-amber-100 p-3 text-amber-700">
-              <BarChart3 className="h-5 w-5" />
-            </div>
-            <div>
-              <p className="text-sm text-slate-500">{canViewAnalytics ? 'Average Score' : 'Results Available'}</p>
-              <p className="text-2xl font-bold text-slate-900">
-                {canViewAnalytics ? `${analytics?.average_percentage || 0}%` : results.length}
-              </p>
-            </div>
-          </div>
-        </section>
-      </div>
-
-      {canViewAnalytics && analytics ? (
-        <section className={`${onlineTestCardClass} mb-6 p-5`}>
-          <div className="mb-4 flex items-center justify-between gap-3">
-            <div>
-              <h2 className="text-lg font-semibold text-slate-900">School Analytics</h2>
-              <p className="text-sm text-slate-600">Role-based admin view from the online test analytics endpoint.</p>
-            </div>
-          </div>
-          <div className="grid gap-4 md:grid-cols-3 xl:grid-cols-6">
+      {canViewStudentDashboard && studentAnalytics && !loading ? (
+        <section className={`${cardClass} p-6`}>
+          <h2 className="text-lg font-semibold text-slate-900">Your progress</h2>
+          <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             {[
-              ['Total Tests', analytics.total_tests],
-              ['Total Attempts', analytics.total_attempts],
-              ['Completed', analytics.completed_attempts],
-              ['Evaluated', analytics.evaluated_results],
-              ['High Score', analytics.highest_score],
-              ['Low Score', analytics.lowest_score],
-            ].map(([label, value]) => (
-              <div key={String(label)} className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
-                <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">{label}</p>
-                <p className="mt-2 text-xl font-bold text-slate-900">{value}</p>
-              </div>
-            ))}
-          </div>
-          {analytics.question_wise_analysis?.length ? (
-            <div className="mt-4 grid gap-4 xl:grid-cols-3">
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-                <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">Question Wise Analysis</p>
-                <div className="mt-3 space-y-2 text-sm text-slate-700">
-                  {analytics.question_wise_analysis.slice(0, 4).map((item, index) => (
-                    <div key={String((item as Record<string, unknown>).question_id || index)}>
-                      <p className="font-medium text-slate-900">{String((item as Record<string, unknown>).prompt_text || 'Question')}</p>
-                      <p>{String((item as Record<string, unknown>).correct_rate || 0)}% correct</p>
-                    </div>
-                  ))}
-                </div>
-              </div>
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-                <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">Difficulty Wise Analysis</p>
-                <div className="mt-3 space-y-2 text-sm text-slate-700">
-                  {analytics.difficulty_wise_analysis.slice(0, 4).map((item, index) => (
-                    <div key={String((item as Record<string, unknown>).difficulty_level || index)} className="flex items-center justify-between gap-3">
-                      <span className="capitalize">{String((item as Record<string, unknown>).difficulty_level || 'medium')}</span>
-                      <span className="font-semibold">{String((item as Record<string, unknown>).correct_rate || 0)}%</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-                <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">Student Ranking</p>
-                <div className="mt-3 space-y-2 text-sm text-slate-700">
-                  {analytics.student_ranking.slice(0, 4).map((item, index) => (
-                    <div key={String((item as Record<string, unknown>).student_id || index)} className="flex items-center justify-between gap-3">
-                      <span>{String((item as Record<string, unknown>).student_name || 'Student')}</span>
-                      <span className="font-semibold">{String((item as Record<string, unknown>).percentage || 0)}%</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
-          ) : null}
-        </section>
-      ) : null}
-
-      {canViewStudentDashboard && studentAnalytics ? (
-        <section className={`${onlineTestCardClass} mb-6 p-5`}>
-          <div className="mb-4 flex items-center justify-between gap-3">
-            <div>
-              <h2 className="text-lg font-semibold text-slate-900">Student Dashboard</h2>
-              <p className="text-sm text-slate-600">Performance insights for your online tests.</p>
-            </div>
-          </div>
-          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-            {[
-              ['Overall %', `${studentAnalytics.overall_percentage}%`],
+              ['Overall', `${studentAnalytics.overall_percentage}%`],
               ['Accuracy', `${studentAnalytics.accuracy}%`],
-              ['Percentile', `${studentAnalytics.percentile}%`],
-              ['Speed', `${studentAnalytics.speed}s / answer`],
+              ['Percentile', `${studentAnalytics.percentile}`],
+              ['Time per answer', `${studentAnalytics.speed}s`],
             ].map(([label, value]) => (
-              <div key={String(label)} className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
-                <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">{label}</p>
-                <p className="mt-2 text-lg font-bold text-slate-900">{value}</p>
+              <div key={label} className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3">
+                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{label}</p>
+                <p className="mt-1 text-lg font-bold text-slate-900">{value}</p>
               </div>
             ))}
           </div>
-          <div className="mt-4 grid gap-4 lg:grid-cols-3">
-            <div className="rounded-xl border border-rose-200 bg-rose-50 p-4">
-              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-rose-700">Weak Topics</p>
-              <p className="mt-2 text-sm text-slate-700">{studentAnalytics.weak_topics.join(', ') || 'No weak topics detected'}</p>
+          <div className="mt-4 grid gap-3 lg:grid-cols-3">
+            <div className="rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm text-slate-700">
+              <p className="text-xs font-semibold uppercase tracking-wide text-rose-700">Topics to practise</p>
+              <p className="mt-2">{studentAnalytics.weak_topics.join(', ') || 'None found yet'}</p>
             </div>
-            <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4">
-              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-emerald-700">Strong Topics</p>
-              <p className="mt-2 text-sm text-slate-700">{studentAnalytics.strong_topics.join(', ') || 'Build more attempt history to surface strengths'}</p>
+            <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-slate-700">
+              <p className="text-xs font-semibold uppercase tracking-wide text-emerald-700">Strong topics</p>
+              <p className="mt-2">{studentAnalytics.strong_topics.join(', ') || 'Take more tests to see your strong topics'}</p>
             </div>
-            <div className="rounded-xl border border-amber-200 bg-amber-50 p-4">
-              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-amber-700">Suggestions</p>
-              <ul className="mt-2 space-y-1 text-sm text-slate-700">
-                {studentAnalytics.suggestions.map((item) => (
-                  <li key={item}>{item}</li>
-                ))}
+            <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-slate-700">
+              <p className="text-xs font-semibold uppercase tracking-wide text-amber-700">Suggestions</p>
+              <ul className="mt-2 list-disc space-y-1 pl-4">
+                {studentAnalytics.suggestions.length ? studentAnalytics.suggestions.map((item) => <li key={item}>{item}</li>) : <li>No suggestions yet</li>}
               </ul>
             </div>
           </div>
         </section>
       ) : null}
 
-      {canViewTeacherDashboard && tests.length ? (
-        <section className={`${onlineTestCardClass} mb-6 p-5`}>
+      {canViewAnalytics && analytics && !loading && (analytics.student_ranking?.length || analytics.question_wise_analysis?.length) ? (
+        <section className={`${cardClass} p-6`}>
+          <h2 className="text-lg font-semibold text-slate-900">School summary</h2>
+          <p className="text-sm text-slate-500">All online tests you can see.</p>
+          <div className="mt-4 grid gap-3 lg:grid-cols-3">
+            <MiniList
+              title="Top students"
+              empty="No results yet"
+              rows={((analytics.student_ranking || []) as Row[]).slice(0, 5).map((item, index) => ({
+                key: String(item.student_id || index),
+                label: `${String(item.rank || index + 1)}. ${String(item.student_name || 'Student')}`,
+                value: `${String(item.percentage || 0)}%`,
+              }))}
+            />
+            <MiniList
+              title="By difficulty"
+              empty="No answers yet"
+              rows={((analytics.difficulty_wise_analysis || []) as Row[]).map((item, index) => ({
+                key: String(item.difficulty_level || index),
+                label: String(item.difficulty_level || 'medium'),
+                value: `${String(item.correct_rate || 0)}% correct`,
+              }))}
+            />
+            <MiniList
+              title="Totals"
+              empty=""
+              rows={[
+                { key: 'a', label: 'Attempts started', value: String(analytics.total_attempts) },
+                { key: 'b', label: 'Submitted', value: String(analytics.completed_attempts) },
+                { key: 'c', label: 'Highest score', value: String(analytics.highest_score) },
+                { key: 'd', label: 'Lowest score', value: String(analytics.lowest_score) },
+              ]}
+            />
+          </div>
+        </section>
+      ) : null}
+
+      {canViewTeacherDashboard && tests.length && !loading ? (
+        <section className={`${cardClass} p-6`}>
           <div className="mb-4 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
             <div>
-              <h2 className="text-lg font-semibold text-slate-900">Teacher Dashboard</h2>
-              <p className="text-sm text-slate-600">Test-level analytics, topper list, and difficulty signals.</p>
+              <h2 className="text-lg font-semibold text-slate-900">Test analysis</h2>
+              <p className="text-sm text-slate-500">Toppers, students who need help and the hardest questions of one test.</p>
             </div>
-            <select
-              value={selectedAnalyticsTestId}
-              onChange={(e) => setSelectedAnalyticsTestId(e.target.value)}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-700"
-            >
+            <select value={selectedAnalyticsTestId} onChange={(event) => setSelectedAnalyticsTestId(event.target.value)} className={`${inputClass} lg:w-72`}>
               {tests.map((test) => (
                 <option key={test.id} value={test.id}>
                   {test.title}
@@ -424,289 +394,228 @@ export default function OnlineTests() {
               ))}
             </select>
           </div>
-
           {teacherAnalytics ? (
             <>
-              <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
                 {[
-                  ['Avg %', `${teacherAnalytics.average_percentage}%`],
-                  ['Participants', teacherAnalytics.participant_count],
+                  ['Average', `${teacherAnalytics.average_percentage}%`],
+                  ['Students', teacherAnalytics.participant_count],
                   ['Completion', `${teacherAnalytics.completion_rate}%`],
-                  ['Avg Score', teacherAnalytics.average_score],
+                  ['Average score', teacherAnalytics.average_score],
                 ].map(([label, value]) => (
-                  <div key={String(label)} className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
-                    <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">{label}</p>
-                    <p className="mt-2 text-lg font-bold text-slate-900">{value}</p>
+                  <div key={String(label)} className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{label}</p>
+                    <p className="mt-1 text-lg font-bold text-slate-900">{value}</p>
                   </div>
                 ))}
               </div>
-              <div className="mt-4 grid gap-4 xl:grid-cols-3">
-                <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-                  <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">Topper List</p>
-                  <div className="mt-3 space-y-2 text-sm text-slate-700">
-                    {teacherAnalytics.topper_list.map((item) => (
-                      <div key={item.student_id} className="flex items-center justify-between gap-3">
-                        <span>{item.student_name}</span>
-                        <span className="font-semibold">{item.percentage}%</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-                <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-                  <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">Weak Students</p>
-                  <div className="mt-3 space-y-2 text-sm text-slate-700">
-                    {teacherAnalytics.weak_students.map((item) => (
-                      <div key={item.student_id} className="flex items-center justify-between gap-3">
-                        <span>{item.student_name}</span>
-                        <span className="font-semibold">{item.percentage}%</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-                <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-                  <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">Hard Questions</p>
-                  <div className="mt-3 space-y-2 text-sm text-slate-700">
-                    {teacherAnalytics.question_difficulty_analysis.slice(0, 4).map((item) => (
-                      <div key={item.question_id}>
-                        <p className="font-medium text-slate-900">{item.prompt_text}</p>
-                        <p>{item.correct_rate}% correct</p>
-                      </div>
-                    ))}
-                  </div>
-                </div>
+              <div className="mt-4 grid gap-3 xl:grid-cols-3">
+                <MiniList
+                  title="Toppers"
+                  empty="No results yet"
+                  rows={teacherAnalytics.topper_list.map((item) => ({ key: item.student_id, label: item.student_name, value: `${item.percentage}%` }))}
+                />
+                <MiniList
+                  title="Need help"
+                  empty="No results yet"
+                  rows={teacherAnalytics.weak_students.map((item) => ({ key: item.student_id, label: item.student_name, value: `${item.percentage}%` }))}
+                />
+                <MiniList
+                  title="Hardest questions"
+                  empty="No answers yet"
+                  rows={teacherAnalytics.question_difficulty_analysis.slice(0, 5).map((item) => ({
+                    key: item.question_id,
+                    label: item.prompt_text,
+                    value: `${item.correct_rate}% correct`,
+                  }))}
+                />
               </div>
               {batchAnalytics ? (
-                <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-4">
-                  <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">Batch Comparison</p>
-                  <div className="mt-3 grid gap-3 md:grid-cols-3">
-                    <div>
-                      <p className="text-sm text-slate-500">Batch</p>
-                      <p className="text-base font-semibold text-slate-900">{batchAnalytics.batch_name}</p>
-                    </div>
-                    <div>
-                      <p className="text-sm text-slate-500">Overall %</p>
-                      <p className="text-base font-semibold text-slate-900">{batchAnalytics.overall_percentage}%</p>
-                    </div>
-                    <div>
-                      <p className="text-sm text-slate-500">Weak Topics</p>
-                      <p className="text-base font-semibold text-slate-900">{batchAnalytics.weak_topics.join(', ') || 'None'}</p>
-                    </div>
-                  </div>
-                </div>
+                <p className="mt-4 text-sm text-slate-600">
+                  Batch <span className="font-semibold text-slate-900">{batchAnalytics.batch_name}</span>: {batchAnalytics.overall_percentage}% overall
+                  {batchAnalytics.weak_topics.length ? ` · topics to revise: ${batchAnalytics.weak_topics.join(', ')}` : ''}
+                </p>
               ) : null}
             </>
           ) : (
-            <p className="text-sm text-slate-600">Teacher analytics load ho rahe hain...</p>
+            <p className="text-sm text-slate-500">Loading test analysis…</p>
           )}
         </section>
       ) : null}
 
-      {canViewSchoolDashboard && schoolAnalytics ? (
-        <section className={`${onlineTestCardClass} mb-6 p-5`}>
-          <div className="mb-4">
-            <h2 className="text-lg font-semibold text-slate-900">School Dashboard</h2>
-            <p className="text-sm text-slate-600">Class-wise, teacher-wise, subject-wise, and monthly progress analytics.</p>
-          </div>
-          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-            {[
-              ['Active Students', schoolAnalytics.active_students],
-              ['Active Tests', schoolAnalytics.active_tests],
-              ['Average Score', schoolAnalytics.average_score],
-              ['Average %', `${schoolAnalytics.average_percentage}%`],
-            ].map(([label, value]) => (
-              <div key={String(label)} className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
-                <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">{label}</p>
-                <p className="mt-2 text-lg font-bold text-slate-900">{value}</p>
-              </div>
-            ))}
-          </div>
-          <div className="mt-4 grid gap-4 xl:grid-cols-3">
-            <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">Class-wise Performance</p>
-              <div className="mt-3 space-y-2 text-sm text-slate-700">
-                {schoolAnalytics.class_wise_performance.slice(0, 5).map((item) => (
-                  <div key={item.name} className="flex items-center justify-between gap-3">
-                    <span>{item.name}</span>
-                    <span className="font-semibold">{item.average_percentage}%</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-            <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">Teacher-wise Performance</p>
-              <div className="mt-3 space-y-2 text-sm text-slate-700">
-                {schoolAnalytics.teacher_wise_performance.slice(0, 5).map((item) => (
-                  <div key={item.name} className="flex items-center justify-between gap-3">
-                    <span>{item.name}</span>
-                    <span className="font-semibold">{item.average_percentage}%</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-            <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">Monthly Progress</p>
-              <div className="mt-3 space-y-2 text-sm text-slate-700">
-                {schoolAnalytics.monthly_progress.slice(-5).map((item) => (
-                  <div key={item.period} className="flex items-center justify-between gap-3">
-                    <span>{item.period}</span>
-                    <span className="font-semibold">{item.average_percentage}%</span>
-                  </div>
-                ))}
-              </div>
-            </div>
+      {canViewSchoolDashboard && schoolAnalytics && !loading ? (
+        <section className={`${cardClass} p-6`}>
+          <h2 className="text-lg font-semibold text-slate-900">Performance by class and teacher</h2>
+          <div className="mt-4 grid gap-3 xl:grid-cols-3">
+            <MiniList
+              title="By class"
+              empty="No results yet"
+              rows={schoolAnalytics.class_wise_performance.slice(0, 6).map((item) => ({ key: item.name, label: item.name, value: `${item.average_percentage}%` }))}
+            />
+            <MiniList
+              title="By teacher"
+              empty="No results yet"
+              rows={schoolAnalytics.teacher_wise_performance.slice(0, 6).map((item) => ({ key: item.name, label: item.name, value: `${item.average_percentage}%` }))}
+            />
+            <MiniList
+              title="Month by month"
+              empty="No results yet"
+              rows={schoolAnalytics.monthly_progress.slice(-6).map((item) => ({ key: item.period, label: item.period, value: `${item.average_percentage}%` }))}
+            />
           </div>
         </section>
       ) : null}
 
-      {!tests.length ? (
-        <section className={`${onlineTestCardClass} p-8 text-center`}>
-          <h2 className="text-lg font-semibold text-slate-900">
-            {isStudent ? 'No assigned tests right now' : 'No online tests created yet'}
-          </h2>
-          <p className="mt-2 text-sm text-slate-600">
-            {isStudent
-              ? 'Jab teacher aapke batch ke liye test publish karega tab yahan dikh jayega.'
-              : 'First test create karke question bank aur student attempts flow start karo.'}
-          </p>
-          {canManage ? (
-            <div className="mt-4 flex flex-wrap justify-center gap-3">
-              <button
-                type="button"
-                onClick={() => navigate('/online-tests/create')}
-                className="inline-flex items-center gap-2 rounded-lg bg-[#1e3a8a] px-4 py-2 text-sm font-semibold text-white hover:bg-[#1b3277]"
-              >
-                <Plus className="h-4 w-4" />
-                Create First Test
-              </button>
-              <button
-                type="button"
-                onClick={() => navigate('/question-bank')}
-                className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
-              >
-                <ClipboardList className="h-4 w-4" />
-                Open Question Bank Tools
-              </button>
+      <section className={`${cardClass} p-6`}>
+        <div className="mb-5 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <h2 className="text-lg font-semibold text-slate-900">{isStudent ? 'Your tests' : 'All tests'}</h2>
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <div className="relative sm:w-72">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search by title or code" className={`${inputClass} pl-9`} />
             </div>
-          ) : null}
-        </section>
-      ) : (
-        <div className="grid gap-5 xl:grid-cols-2">
-          {tests.map((test) => {
-            const activeAttempt = activeAttemptByTest.get(test.id);
-            const latestResult = latestResultByTest.get(test.id);
-
-            return (
-              <article key={test.id} className={`${onlineTestCardClass} p-5`}>
-                <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="text-lg font-semibold text-slate-900">{test.title}</h2>
-                      <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold capitalize text-slate-600">
-                        {test.status.replace('_', ' ')}
-                      </span>
-                    </div>
-                    <p className="mt-2 text-sm text-slate-600">{test.description || 'No description added.'}</p>
-                  </div>
-
-                  <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-right">
-                    <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">Duration</p>
-                    <p className="text-lg font-bold text-slate-900">{test.duration_minutes} min</p>
-                  </div>
-                </div>
-
-                <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-                  {[
-                    ['Questions', test.sections.reduce((sum, section) => sum + (section.question_count || 0), 0)],
-                    ['Marks', test.total_marks],
-                    ['Attempts', test.max_attempts],
-                    ['Immediate Result', test.show_result_immediately ? 'Yes' : 'No'],
-                  ].map(([label, value]) => (
-                    <div key={String(label)} className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
-                      <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">{label}</p>
-                      <p className="mt-2 text-base font-semibold text-slate-900">{value}</p>
-                    </div>
-                  ))}
-                </div>
-
-                <div className="mt-4 flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                  <span>Starts: {test.starts_at ? new Date(test.starts_at).toLocaleString() : 'Any time'}</span>
-                  <span className="hidden md:inline">|</span>
-                  <span>Ends: {test.ends_at ? new Date(test.ends_at).toLocaleString() : 'No deadline'}</span>
-                </div>
-
-                <div className="mt-5 flex flex-wrap gap-3">
-                  {canManage ? (
-                    <>
-                      <Link
-                        to={`/online-tests/edit/${test.id}`}
-                        className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
-                      >
-                        <PenSquare className="h-4 w-4" />
-                        Edit
-                      </Link>
-                      <button
-                        type="button"
-                        onClick={() => void handleLifecycleAction(test.status === 'published' ? 'unpublish' : 'publish', test.id)}
-                        className="inline-flex items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-4 py-2 text-sm font-semibold text-blue-700 hover:bg-blue-100"
-                      >
-                        <PlayCircle className="h-4 w-4" />
-                        {test.status === 'published' ? 'Unpublish' : 'Publish'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleLifecycleAction('duplicate', test.id)}
-                        className="inline-flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-2 text-sm font-semibold text-amber-700 hover:bg-amber-100"
-                      >
-                        <ClipboardList className="h-4 w-4" />
-                        Duplicate
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleDelete(test.id)}
-                        disabled={deletingId === test.id}
-                        className="inline-flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-4 py-2 text-sm font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-70"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                        {deletingId === test.id ? 'Deleting...' : 'Delete'}
-                      </button>
-                    </>
-                  ) : null}
-
-                  {isStudent ? (
-                    activeAttempt ? (
-                      <Link
-                        to={`/online-tests/take/${test.id}`}
-                        className="inline-flex items-center gap-2 rounded-lg bg-[#1e3a8a] px-4 py-2 text-sm font-semibold text-white hover:bg-[#1b3277]"
-                      >
-                        <PlayCircle className="h-4 w-4" />
-                        Resume Attempt
-                      </Link>
-                    ) : (
-                      <Link
-                        to={`/online-tests/take/${test.id}`}
-                        className="inline-flex items-center gap-2 rounded-lg bg-[#1e3a8a] px-4 py-2 text-sm font-semibold text-white hover:bg-[#1b3277]"
-                      >
-                        <PlayCircle className="h-4 w-4" />
-                        Start Test
-                      </Link>
-                    )
-                  ) : null}
-
-                  {latestResult ? (
-                    <Link
-                      to={`/online-tests/results/${latestResult.id}`}
-                      className="inline-flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2 text-sm font-semibold text-emerald-700 hover:bg-emerald-100"
-                    >
-                      <BarChart3 className="h-4 w-4" />
-                      View Results
-                    </Link>
-                  ) : null}
-                </div>
-              </article>
-            );
-          })}
+            {!isStudent ? (
+              <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} className={`${inputClass} sm:w-44`}>
+                <option value="">All statuses</option>
+                <option value="draft">Draft</option>
+                <option value="published">Published</option>
+                <option value="in_progress">Live</option>
+                <option value="closed">Closed</option>
+              </select>
+            ) : null}
+          </div>
         </div>
-      )}
-    </div>
+
+        {loading ? (
+          <div className="grid gap-4 xl:grid-cols-2">
+            <SkeletonCards count={4} className="h-52" />
+          </div>
+        ) : !filteredTests.length ? (
+          <EmptyState
+            icon={Laptop}
+            title={tests.length ? 'No test matches the filters' : isStudent ? 'No tests for you right now' : 'No online tests yet'}
+            text={
+              tests.length
+                ? 'Clear the search or status filter to see every test.'
+                : isStudent
+                  ? 'Tests published for your batch will appear here.'
+                  : 'Create the first test, add questions from the Question Bank and publish it.'
+            }
+            action={
+              canManage && !tests.length ? (
+                <button type="button" onClick={() => navigate('/online-tests/create')} className={primaryButton}>
+                  <Plus size={16} /> Create test
+                </button>
+              ) : undefined
+            }
+          />
+        ) : (
+          <div className="grid gap-4 xl:grid-cols-2">
+            {filteredTests.map((test) => {
+              const status = examStatus(test.status);
+              const questionCount = test.sections.reduce((sum, section) => sum + (section.question_count || 0), 0);
+              const attemptInfo = attemptsByTest.get(test.id) || { used: 0, active: null };
+              const latestResult = latestResultByTest.get(test.id);
+              const windowState = testWindowState(test);
+              const attemptsLeft = Math.max((test.max_attempts || 1) - attemptInfo.used, 0);
+              const isPublished = ['published', 'in_progress'].includes(test.status);
+              const busy = busyId === test.id;
+
+              return (
+                <article key={test.id} className="flex flex-col rounded-[1.5rem] border border-slate-200 bg-white p-5 shadow-sm transition hover:border-indigo-200 hover:shadow-md">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="text-base font-semibold text-slate-900">{test.title}</h3>
+                        <Pill tone={status.tone}>{status.label}</Pill>
+                        {test.test_code ? <Pill tone="violet">{test.test_code}</Pill> : null}
+                      </div>
+                      <p className="mt-1 line-clamp-2 text-sm text-slate-500">{test.description || 'No description added.'}</p>
+                    </div>
+                    <div className="shrink-0 rounded-2xl bg-gradient-to-br from-indigo-500 to-sky-500 px-3 py-2 text-center text-white">
+                      <Timer size={16} className="mx-auto opacity-80" />
+                      <p className="text-sm font-bold">{test.duration_minutes} min</p>
+                    </div>
+                  </div>
+
+                  <div className="mt-4 grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">
+                    {[
+                      ['Questions', questionCount],
+                      ['Marks', test.total_marks],
+                      ['Attempts', isStudent ? `${attemptInfo.used} / ${test.max_attempts}` : test.max_attempts],
+                      [isStudent ? 'Result' : 'Submitted', isStudent ? (latestResult ? `${latestResult.percentage ?? 0}%` : '—') : resultCountByTest.get(test.id) || 0],
+                    ].map(([label, value]) => (
+                      <div key={String(label)} className="rounded-xl bg-slate-50 px-3 py-2">
+                        <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{label}</p>
+                        <p className="font-semibold text-slate-900">{value}</p>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                    <CalendarClock size={14} />
+                    <span>{formatDateTime(test.starts_at, 'Any time')}</span>
+                    <span>→</span>
+                    <span>{formatDateTime(test.ends_at, 'No end time')}</span>
+                    {test.shuffle_questions ? <Pill tone="sky">Shuffled</Pill> : null}
+                    {isStudent && windowState === 'upcoming' ? <Pill tone="indigo">Not started yet</Pill> : null}
+                    {isStudent && (windowState === 'ended' || windowState === 'closed') ? <Pill tone="amber">Ended</Pill> : null}
+                  </div>
+
+                  <div className="mt-4 flex flex-wrap gap-2 border-t border-slate-100 pt-4">
+                    {canManage ? (
+                      <>
+                        <Link to={`/online-tests/edit/${test.id}`} className={smallButton}>
+                          <PenSquare size={14} /> Edit
+                        </Link>
+                        <Link to={`/online-tests/${test.id}/build`} className={smallButton}>
+                          <ClipboardList size={14} /> Questions
+                        </Link>
+                        <button type="button" disabled={busy} onClick={() => void handleLifecycleAction(isPublished ? 'unpublish' : 'publish', test)} className={smallButton}>
+                          {isPublished ? <EyeOff size={14} /> : <Eye size={14} />} {isPublished ? 'Unpublish' : 'Publish'}
+                        </button>
+                        <button type="button" disabled={busy} onClick={() => void handleLifecycleAction('duplicate', test)} className={smallButton}>
+                          <Copy size={14} /> Duplicate
+                        </button>
+                        {latestResult ? (
+                          <Link to={`/online-tests/results/${latestResult.id}`} className={smallButton}>
+                            <Users size={14} /> Results
+                          </Link>
+                        ) : null}
+                        <button type="button" disabled={busy} onClick={() => void handleDelete(test)} className={`${dangerButton} px-3 py-2 text-xs`}>
+                          <Trash2 size={14} /> {busy ? 'Working…' : 'Delete'}
+                        </button>
+                      </>
+                    ) : null}
+
+                    {isStudent ? (
+                      attemptInfo.active ? (
+                        <Link to={`/online-tests/take/${test.id}`} className={primaryButton}>
+                          <PlayCircle size={16} /> Resume test
+                        </Link>
+                      ) : attemptsLeft > 0 && windowState === 'open' ? (
+                        <Link to={`/online-tests/take/${test.id}`} className={primaryButton}>
+                          <PlayCircle size={16} /> {attemptInfo.used ? 'Start new attempt' : 'Start test'}
+                        </Link>
+                      ) : (
+                        <Link to={`/online-tests/take/${test.id}`} className={smallButton}>
+                          <Eye size={14} /> Details
+                        </Link>
+                      )
+                    ) : null}
+
+                    {isStudent && latestResult ? (
+                      <Link to={`/online-tests/results/${latestResult.id}`} className={smallButton}>
+                        <BarChart3 size={14} /> View result
+                      </Link>
+                    ) : null}
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </section>
+    </PageShell>
   );
 }

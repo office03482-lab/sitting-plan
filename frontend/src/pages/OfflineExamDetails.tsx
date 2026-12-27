@@ -14,9 +14,12 @@ import {
   offlineExamCardClass,
   EXAM_TYPE_OPTIONS, PAPER_FORMAT_OPTIONS,
 } from '@pages/offlineExamsShared';
+import { examStatus, Hero, heroButton, Pill } from '@/components/exams/ExamUi';
 
 type BannerState = { type: 'success' | 'error' | 'warning' | 'info'; message: string } | null;
 type TabKey = 'overview' | 'questions' | 'hall-tickets' | 'seating' | 'attendance' | 'evaluation' | 'results' | 'reports';
+// The question paper holds the answer key; marks entry and reports are for staff.
+const STAFF_ONLY_TABS: TabKey[] = ['questions', 'evaluation', 'reports'];
 type BankQuestion = {
   id: string;
   question_code?: string;
@@ -90,9 +93,10 @@ export default function OfflineExamDetails() {
   }, [canRunRequests, examId]);
 
   useEffect(() => {
-    if (!examId) return;
+    if (!examId || !canRunRequests) return;
     void loadTabData(activeTab);
-  }, [activeTab, examId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab, examId, canRunRequests]);
 
   useEffect(() => {
     if (!showQuestionBankPicker) return;
@@ -106,7 +110,7 @@ export default function OfflineExamDetails() {
       const response = await apiService.getOfflineExam(examId);
       setExam(response.data);
     } catch (requestError) {
-      setError(getRequestErrorMessage(requestError, 'Exam data load nahi ho payi.'));
+      setError(getRequestErrorMessage(requestError, 'The exam could not be loaded.'));
     } finally {
       setLoading(false);
     }
@@ -129,8 +133,12 @@ export default function OfflineExamDetails() {
         const res = await apiService.listOfflineExamAttendance(examId);
         setAttendance(res.data || []);
       } else if (tab === 'evaluation') {
-        const res = await apiService.listOfflineExamEvaluations(examId);
+        const [res, ticketsRes] = await Promise.all([
+          apiService.listOfflineExamEvaluations(examId),
+          apiService.listOfflineExamHallTickets(examId),
+        ]);
         setEvaluations(res.data || []);
+        setHallTickets(ticketsRes.data || []);
       } else if (tab === 'results') {
         const res = await apiService.listOfflineExamResults(examId);
         setResults(res.data || []);
@@ -139,7 +147,7 @@ export default function OfflineExamDetails() {
         setAnalytics(res.data);
       }
     } catch (requestError) {
-      setError(getRequestErrorMessage(requestError, 'Tab data load nahi ho payi.'));
+      setError(getRequestErrorMessage(requestError, 'This tab could not be loaded.'));
     } finally {
       setRefreshing(false);
     }
@@ -153,7 +161,7 @@ export default function OfflineExamDetails() {
       setBanner({ type: 'success', message: 'Hall tickets generated successfully!' });
       await loadTabData('hall-tickets');
     } catch (requestError) {
-      setBanner({ type: 'error', message: getRequestErrorMessage(requestError, 'Hall tickets generate nahi ho paye.') });
+      setBanner({ type: 'error', message: getRequestErrorMessage(requestError, 'Hall tickets could not be generated.') });
     } finally {
       setRefreshing(false);
     }
@@ -167,7 +175,7 @@ export default function OfflineExamDetails() {
       setBanner({ type: 'success', message: 'Seating plan generated successfully!' });
       await loadTabData('seating');
     } catch (requestError) {
-      setBanner({ type: 'error', message: getRequestErrorMessage(requestError, 'Seating plan generate nahi ho payi.') });
+      setBanner({ type: 'error', message: getRequestErrorMessage(requestError, 'The seating plan could not be generated.') });
     } finally {
       setRefreshing(false);
     }
@@ -178,18 +186,30 @@ export default function OfflineExamDetails() {
     try {
       setRefreshing(true);
       await apiService.publishOfflineExamResults(examId);
-      setBanner({ type: 'success', message: 'Results published successfully!' });
+      const published = await apiService.listOfflineExamResults(examId);
+      setBanner({ type: 'success', message: `Results of ${(published.data || []).length} students published. Students can now see their own result.` });
       await loadTabData('results');
     } catch (requestError) {
-      setBanner({ type: 'error', message: getRequestErrorMessage(requestError, 'Results publish nahi ho paye.') });
+      setBanner({ type: 'error', message: getRequestErrorMessage(requestError, 'Results could not be published.') });
     } finally {
       setRefreshing(false);
     }
   };
 
+  const handlePublishExam = async () => {
+    if (!examId) return;
+    try {
+      await apiService.publishOfflineExam(examId);
+      setBanner({ type: 'success', message: 'Exam published.' });
+      await loadExamData();
+    } catch (requestError) {
+      setBanner({ type: 'error', message: getRequestErrorMessage(requestError, 'The exam could not be published.') });
+    }
+  };
+
   const handleDelete = async () => {
     if (!examId) return;
-    const confirmed = window.confirm('Delete this offline exam?');
+    const confirmed = window.confirm('Delete this offline exam? Its question paper, hall tickets and marks will no longer be shown.');
     if (!confirmed) return;
     try {
       await apiService.deleteOfflineExam(examId);
@@ -202,18 +222,15 @@ export default function OfflineExamDetails() {
   const loadQuestionBankOptions = async () => {
     try {
       setQuestionBankLoading(true);
-      const params: Record<string, unknown> = { limit: 200 };
-      if (exam.exam_type) {
+      // Only the exam type narrows the list; filtering by the first subject alone hid every other subject.
+      const params: Record<string, unknown> = { limit: 5000 };
+      if (exam?.exam_type) {
         params.exam_type_slug = String(exam.exam_type).toLowerCase();
-      }
-      const firstSubject = examSubjects[0];
-      if (firstSubject) {
-        params.subject = firstSubject;
       }
       const response = await apiService.listQBQuestions(params);
       setQuestionBankItems((response.data || []) as BankQuestion[]);
     } catch (requestError) {
-      setBanner({ type: 'error', message: getRequestErrorMessage(requestError, 'Question bank load nahi ho paya.') });
+      setBanner({ type: 'error', message: getRequestErrorMessage(requestError, 'The Question Bank could not be loaded.') });
     } finally {
       setQuestionBankLoading(false);
     }
@@ -290,14 +307,14 @@ export default function OfflineExamDetails() {
       setSelectedBankQuestionIds([]);
       await loadTabData('questions');
     } catch (requestError) {
-      setBanner({ type: 'error', message: getRequestErrorMessage(requestError, 'Question bank import nahi ho paya.') });
+      setBanner({ type: 'error', message: getRequestErrorMessage(requestError, 'The questions could not be added.') });
     } finally {
       setQuestionBankImporting(false);
     }
   };
 
   if (loading) {
-    return <LoadingSpinner message="Exam details load ho rahi hain..." />;
+    return <LoadingSpinner message="Loading exam…" />;
   }
 
   if (!exam) {
@@ -315,77 +332,61 @@ export default function OfflineExamDetails() {
       : [];
 
   return (
-    <div className="p-4 md:p-6">
-      <div className="mb-6">
-        <button
-          type="button"
-          onClick={() => navigate('/offline-exams')}
-          className="mb-4 inline-flex items-center gap-2 text-sm font-semibold text-slate-600 hover:text-slate-900"
-        >
-          <ArrowLeft className="h-4 w-4" />
-          Back to Offline Exams
-        </button>
-        <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-2xl font-bold text-slate-900">{exam.title}</h1>
-              <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold capitalize text-slate-600">
-                {exam.status.replace('_', ' ')}
-              </span>
-              <span className="rounded-full bg-amber-100 px-2.5 py-1 text-xs font-semibold capitalize text-amber-700">
-                {EXAM_TYPE_OPTIONS.find((o) => o.value === exam.exam_type)?.label || exam.exam_type}
-              </span>
-            </div>
-            <p className="mt-1 text-sm text-slate-600">{exam.description || 'No description.'}</p>
-          </div>
-          <div className="flex flex-wrap gap-3">
+    <div className="min-h-full bg-gradient-to-b from-indigo-50/60 via-slate-50 to-sky-50/40 p-4 md:p-6">
+      <div className="mx-auto max-w-7xl space-y-5">
+      <Hero
+        kicker={`Offline Exam · ${EXAM_TYPE_OPTIONS.find((o) => o.value === exam.exam_type)?.label || exam.exam_type}`}
+        title={exam.title}
+        description={exam.description || 'Question paper, hall tickets, seating, attendance, marks and results of this exam.'}
+        actions={
+          <>
+            <button type="button" onClick={() => navigate('/offline-exams')} className={heroButton}>
+              <ArrowLeft className="h-4 w-4" /> All exams
+            </button>
             {canManage && (
-              <button
-                type="button"
-                onClick={() => navigate(`/offline-exams/edit/${examId}`)}
-                className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
-              >
-                <FileText className="h-4 w-4" />
-                Edit
+              <button type="button" onClick={() => navigate(`/offline-exams/edit/${examId}`)} className={heroButton}>
+                <FileText className="h-4 w-4" /> Edit
+              </button>
+            )}
+            {canManage && (
+              <button type="button" onClick={() => navigate(`/offline-exams/evaluate/${examId}`)} className={heroButton}>
+                <ClipboardCheck className="h-4 w-4" /> Enter marks
               </button>
             )}
             {canManage && exam.status !== 'published' && (
-              <button
-                type="button"
-                onClick={async () => { await apiService.publishOfflineExam(examId!); await loadExamData(); }}
-                className="inline-flex items-center gap-2 rounded-lg bg-[#c07a10] px-4 py-2 text-sm font-semibold text-white hover:bg-[#a6650b]"
-              >
-                <PlayCircle className="h-4 w-4" />
-                Publish
+              <button type="button" onClick={() => void handlePublishExam()} className={heroButton}>
+                <PlayCircle className="h-4 w-4" /> Publish
               </button>
             )}
             {canManage && (
-              <button
-                type="button"
-                onClick={() => void handleDelete()}
-                className="inline-flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-4 py-2 text-sm font-semibold text-rose-700 hover:bg-rose-100"
-              >
-                <Trash2 className="h-4 w-4" />
-                Delete
+              <button type="button" onClick={() => void handleDelete()} className="inline-flex items-center justify-center gap-2 rounded-xl bg-rose-500/90 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-rose-500">
+                <Trash2 className="h-4 w-4" /> Delete
               </button>
             )}
-          </div>
+          </>
+        }
+      >
+        <div className="flex flex-wrap gap-2">
+          <Pill tone={examStatus(exam.status).tone}>{examStatus(exam.status).label}</Pill>
+          <span className="rounded-full bg-white/15 px-3 py-1 text-xs font-semibold text-white">{exam.duration_minutes} min</span>
+          <span className="rounded-full bg-white/15 px-3 py-1 text-xs font-semibold text-white">{exam.total_marks} marks</span>
+          {exam.exam_date ? <span className="rounded-full bg-white/15 px-3 py-1 text-xs font-semibold text-white">{exam.exam_date}{exam.exam_start_time ? ` · ${String(exam.exam_start_time).slice(0, 5)}` : ''}</span> : null}
         </div>
-      </div>
+      </Hero>
 
       {banner ? <Alert type={banner.type} message={banner.message} onClose={() => setBanner(null)} /> : null}
       {error ? <Alert type="error" message={error} onClose={() => setError('')} /> : null}
 
-      <div className="mb-6 flex gap-1 overflow-x-auto border-b border-slate-200">
-        {TABS.map((tab) => (
+      <div className="flex gap-1 overflow-x-auto rounded-2xl border border-slate-200/70 bg-white p-1.5 shadow-sm">
+        {TABS.filter((tab) => canManage || !STAFF_ONLY_TABS.includes(tab.key)).map((tab) => (
           <button
             key={tab.key}
             type="button"
             onClick={() => setActiveTab(tab.key)}
-            className={`flex items-center gap-2 whitespace-nowrap border-b-2 px-4 py-3 text-sm font-semibold transition ${
+            className={`flex items-center gap-2 whitespace-nowrap rounded-xl px-4 py-2.5 text-sm font-semibold transition ${
               activeTab === tab.key
-                ? 'border-[#d58a17] text-[#d58a17]'
-                : 'border-transparent text-slate-500 hover:text-slate-700'
+                ? 'bg-indigo-600 text-white shadow-sm'
+                : 'text-slate-500 hover:bg-indigo-50 hover:text-indigo-700'
             }`}
           >
             <tab.icon className="h-4 w-4" />
@@ -519,7 +520,7 @@ export default function OfflineExamDetails() {
 
             <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
               {questionBankLoading ? (
-                <LoadingSpinner message="Question bank load ho raha hai..." />
+                <LoadingSpinner message="Loading Question Bank…" />
               ) : filteredQuestionBankItems.length === 0 ? (
                 <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50 py-12 text-center">
                   <p className="text-sm font-medium text-slate-600">No bank questions found</p>
@@ -688,9 +689,9 @@ export default function OfflineExamDetails() {
                 <tbody>
                   {seating.map((seat) => (
                     <tr key={seat.id} className="border-b border-slate-100">
-                      <td className="px-4 py-3 font-medium text-slate-900">{seat.room_id}</td>
+                      <td className="px-4 py-3 font-medium text-slate-900">{seat.room?.name || 'Room'}</td>
                       <td className="px-4 py-3 text-slate-700">{seat.seat_number}</td>
-                      <td className="px-4 py-3 text-slate-700">{seat.student_id}</td>
+                      <td className="px-4 py-3 text-slate-700">{seat.student?.full_name || 'Unknown student'}</td>
                       <td className="px-4 py-3 text-slate-700">{seat.set_label || 'A'}</td>
                     </tr>
                   ))}
@@ -742,37 +743,46 @@ export default function OfflineExamDetails() {
       {activeTab === 'evaluation' && (
         <section className={`${offlineExamCardClass} p-5`}>
           <div className="mb-4 flex items-center justify-between">
-            <h2 className="text-lg font-semibold text-slate-900">Evaluation ({evaluations.length} entries)</h2>
+            <h2 className="text-lg font-semibold text-slate-900">Marks entry ({evaluations.length} marks entered)</h2>
             {canManage && (
               <Link
                 to={`/offline-exams/evaluate/${examId}`}
                 className="inline-flex items-center gap-2 rounded-lg bg-[#c07a10] px-3 py-2 text-sm font-semibold text-white hover:bg-[#a6650b]"
               >
                 <Settings className="h-4 w-4" />
-                Enter Marks
+                Enter marks
               </Link>
             )}
           </div>
           {evaluations.length === 0 ? (
-            <p className="text-sm text-slate-600">No evaluations done yet. Click "Enter Marks" to start scoring.</p>
+            <p className="text-sm text-slate-600">No marks entered yet. Click "Enter marks" to start.</p>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b border-slate-200">
                     <th className="px-4 py-3 text-left font-semibold text-slate-700">Student</th>
-                    <th className="px-4 py-3 text-left font-semibold text-slate-700">Question</th>
-                    <th className="px-4 py-3 text-left font-semibold text-slate-700">Marks</th>
-                    <th className="px-4 py-3 text-left font-semibold text-slate-700">Method</th>
+                    <th className="px-4 py-3 text-left font-semibold text-slate-700">Questions marked</th>
+                    <th className="px-4 py-3 text-left font-semibold text-slate-700">Marks so far</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {evaluations.slice(0, 20).map((ev) => (
-                    <tr key={ev.id} className="border-b border-slate-100">
-                      <td className="px-4 py-3 font-medium text-slate-900">{ev.student_id}</td>
-                      <td className="px-4 py-3 text-slate-700">{ev.question_id}</td>
-                      <td className="px-4 py-3 text-slate-700">{ev.marks_awarded}/{ev.max_marks}</td>
-                      <td className="px-4 py-3 text-slate-700">{ev.evaluation_method}</td>
+                  {Object.values(
+                    evaluations.reduce<Record<string, { student_id: string; count: number; marks: number; max: number }>>((acc, ev) => {
+                      const entry = acc[ev.student_id] || { student_id: ev.student_id, count: 0, marks: 0, max: 0 };
+                      entry.count += 1;
+                      entry.marks += Number(ev.marks_awarded || 0);
+                      entry.max += Number(ev.max_marks || 0);
+                      acc[ev.student_id] = entry;
+                      return acc;
+                    }, {}),
+                  ).map((row) => (
+                    <tr key={row.student_id} className="border-b border-slate-100">
+                      <td className="px-4 py-3 font-medium text-slate-900">
+                        {hallTickets.find((ticket) => ticket.student_id === row.student_id)?.student?.full_name || 'Unknown student'}
+                      </td>
+                      <td className="px-4 py-3 text-slate-700">{row.count}</td>
+                      <td className="px-4 py-3 text-slate-700">{Math.round(row.marks * 100) / 100} / {row.max}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -794,12 +804,12 @@ export default function OfflineExamDetails() {
                 className="inline-flex items-center gap-2 rounded-lg bg-[#c07a10] px-3 py-2 text-sm font-semibold text-white hover:bg-[#a6650b] disabled:opacity-50"
               >
                 <PlayCircle className="h-4 w-4" />
-                Publish Results
+                Publish results
               </button>
             )}
           </div>
           {results.length === 0 ? (
-            <p className="text-sm text-slate-600">No results available yet. Complete evaluation first.</p>
+            <p className="text-sm text-slate-600">{canManage ? 'No results yet. Results appear as soon as marks are entered.' : 'Your result is not published yet.'}</p>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
@@ -809,7 +819,8 @@ export default function OfflineExamDetails() {
                     <th className="px-4 py-3 text-left font-semibold text-slate-700">Student</th>
                     <th className="px-4 py-3 text-left font-semibold text-slate-700">Score</th>
                     <th className="px-4 py-3 text-left font-semibold text-slate-700">Percentage</th>
-                    <th className="px-4 py-3 text-left font-semibold text-slate-700">Status</th>
+                    <th className="px-4 py-3 text-left font-semibold text-slate-700">Result</th>
+                    <th className="px-4 py-3 text-left font-semibold text-slate-700">Published</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -818,14 +829,17 @@ export default function OfflineExamDetails() {
                       <td className="px-4 py-3 font-medium text-slate-900">#{result.rank_in_school || idx + 1}</td>
                       <td className="px-4 py-3 font-medium text-slate-900">{result.student?.full_name || result.student_id}</td>
                       <td className="px-4 py-3 text-slate-700">{result.score_obtained}/{result.max_score}</td>
-                      <td className="px-4 py-3 text-slate-700">{result.percentage !== null ? `${result.percentage}%` : '-'}</td>
+                      <td className="px-4 py-3 text-slate-700">{result.percentage !== null && result.percentage !== undefined ? `${result.percentage}%` : '-'}</td>
                       <td className="px-4 py-3">
-                        <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
-                          result.passed ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'
-                        }`}>
-                          {result.passed ? 'Passed' : 'Failed'}
-                        </span>
+                        {result.passed === null || result.passed === undefined ? (
+                          <span className="text-xs text-slate-400">No pass mark</span>
+                        ) : (
+                          <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${result.passed ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'}`}>
+                            {result.passed ? 'Passed' : 'Not passed'}
+                          </span>
+                        )}
                       </td>
+                      <td className="px-4 py-3 text-xs text-slate-500">{result.published_at ? 'Yes' : 'Not yet'}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -859,6 +873,7 @@ export default function OfflineExamDetails() {
           )}
         </section>
       )}
+      </div>
     </div>
   );
 }

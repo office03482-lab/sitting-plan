@@ -28,6 +28,7 @@ import {
   questionDraftToPayload,
   type QuestionDraft,
 } from '@pages/onlineTestsShared';
+import { isDraftAnswer, toggleDraftAnswer } from '@/utils/examinations';
 
 import TaxonomySelect from './questionBank/TaxonomySelect';
 import FormulaPanel from './questionBank/FormulaPanel';
@@ -141,7 +142,7 @@ export default function QuestionBuilder() {
       const questions = questionResponse.data || [];
       setQuestionDrafts(questions.length ? questions.map((q) => mapQuestionToDraft(q)) : [createEmptyQuestionDraft(1)]);
     } catch (error) {
-      setPageError(getRequestErrorMessage(error, 'Question builder load nahi ho paya.'));
+      setPageError(getRequestErrorMessage(error, 'The questions could not be loaded.'));
     } finally {
       setLoading(false);
     }
@@ -166,7 +167,7 @@ export default function QuestionBuilder() {
           const ak = q.answer_key as Record<string, unknown> | undefined;
           if (typeof ak?.correct_option_id === 'string') return ak.correct_option_id;
           if (Array.isArray(ak?.correct_option_ids)) {
-            return ak.correct_option_ids.filter((item): item is string => typeof item === 'string').join(',');
+            return ak.correct_option_ids.filter((item): item is string => typeof item === 'string').join('\n');
           }
           return '';
         })(),
@@ -188,7 +189,7 @@ export default function QuestionBuilder() {
       if (Array.isArray(meta.tags)) setSelectedTags(meta.tags as string[]);
       if (q.status) setQuestionStatus(q.status as string);
     } catch (error) {
-      setPageError(getRequestErrorMessage(error, 'Bank question load nahi ho paya.'));
+      setPageError(getRequestErrorMessage(error, 'This question could not be loaded.'));
     } finally {
       setLoading(false);
     }
@@ -302,7 +303,8 @@ export default function QuestionBuilder() {
               const [label, imageUrl] = line.split('|').map((s) => s.trim());
               return { id: `option_${i + 1}`, label, value: label, ...(imageUrl ? { image_url: imageUrl } : {}) };
             }),
-            answer_key: { correct_option_id: question.answer_lines.trim() },
+            // Same answer handling as test questions: one line per correct option, matched to option ids.
+            answer_key: questionDraftToPayload(question, '').answer_key,
             explanation: question.explanation || undefined,
             marks: Number(question.marks || 1),
             negative_marks: Number(question.negative_marks || 0),
@@ -692,7 +694,7 @@ export default function QuestionBuilder() {
               <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
                 <div className="mb-3 flex items-center justify-between">
                   <h3 className="text-[12px] font-bold text-slate-900">Answer Options</h3>
-                  <span className="text-[10px] text-slate-400">Mark correct with green circle</span>
+                    <span className="text-[10px] text-slate-400">Click the circle of the correct option{currentDraft?.question_type === 'multiple_choice' ? 's' : ''}</span>
                 </div>
                 <div className="grid grid-cols-2 gap-3">
                   {(currentDraft?.option_lines.split('\n').filter(Boolean).length > 0
@@ -701,14 +703,16 @@ export default function QuestionBuilder() {
                   ).map((line, optIdx) => {
                     const text = line.split('|')[0]?.trim() || '';
                     const imageUrl = line.split('|')[1]?.trim() || '';
-                    const isCorrect = (currentDraft?.answer_lines || '').toLowerCase().includes(text.toLowerCase()) && text.length > 0;
+                    // Whole-answer match: "1" is not marked correct just because the answer is "10".
+                    const isCorrect = isDraftAnswer(currentDraft?.answer_lines || '', text, optIdx);
                     return (
                       <div key={optIdx} className={`relative rounded-xl border p-3 transition ${isCorrect ? 'border-emerald-400 bg-emerald-50/50' : 'border-slate-200 bg-slate-50 hover:border-blue-300'}`}>
                         <div className="mb-2 flex items-center gap-2">
                           <button type="button" onClick={() => {
                             const lines = (currentDraft?.option_lines || '').split('\n').filter(Boolean);
                             const optText = lines[optIdx]?.split('|')[0]?.trim() || '';
-                            updateCurrentField('answer_lines', optText);
+                            // Multiple-answer questions keep every ticked option; the old click replaced the answer.
+                            updateCurrentField('answer_lines', toggleDraftAnswer(currentDraft?.answer_lines || '', optText, currentDraft?.question_type === 'multiple_choice'));
                           }}
                             className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 text-[10px] font-bold transition ${isCorrect ? 'border-emerald-500 bg-emerald-500 text-white' : 'border-slate-300 bg-white text-slate-500 hover:border-emerald-400'}`}>
                             {isCorrect ? '✓' : String.fromCharCode(65 + optIdx)}
@@ -754,7 +758,7 @@ export default function QuestionBuilder() {
               <h3 className="mb-2 text-[12px] font-bold text-slate-900">Correct Answer</h3>
               <textarea value={currentDraft?.answer_lines || ''} onChange={(e) => updateCurrentField('answer_lines', e.target.value)} rows={2}
                 className="w-full rounded-lg border border-slate-200 bg-slate-50 p-3 text-[11px] text-slate-900 outline-none focus:border-blue-500 focus:bg-white focus:ring-1 focus:ring-blue-100"
-                placeholder={hasChoiceType ? 'Enter correct option text or id' : 'Enter answer'} />
+                placeholder={hasChoiceType ? 'Correct option text, letter (A, B…) or id — one per line' : 'Enter the answer'} />
             </section>
 
             {/* Explanation */}
@@ -812,10 +816,10 @@ export default function QuestionBuilder() {
                     <div className="space-y-1.5">
                       {currentDraft.option_lines.split('\n').filter(Boolean).map((line, i) => {
                         const text = line.split('|')[0]?.trim() || '';
-                        const isCorrect = (currentDraft.answer_lines || '').toLowerCase().includes(text.toLowerCase()) && text.length > 0;
+                        const isCorrect = isDraftAnswer(currentDraft.answer_lines || '', text, i);
                         return (
                           <div key={i} className={`flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-[11px] ${isCorrect ? 'border-emerald-300 bg-emerald-50 text-emerald-800 font-semibold' : 'border-slate-200 bg-slate-50 text-slate-700'}`}>
-                            <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border text-[9px] font-bold ${isCorrect ? 'border-emerald-500 bg-emerald-500 text-white' : 'border-slate-300'}">
+                            <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border text-[9px] font-bold ${isCorrect ? 'border-emerald-500 bg-emerald-500 text-white' : 'border-slate-300'}`}>
                               {isCorrect ? '✓' : String.fromCharCode(65 + i)}
                             </span>
                             {text}

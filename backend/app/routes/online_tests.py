@@ -28,10 +28,13 @@ from app.services.scope_engine import PermissionScopeContext, build_scope_contex
 from app.services.supabase_admin import get_supabase_admin_client
 from app.services.supabase_lms import _list_parent_linked_students
 from app.services.supabase_online_tests import (
+    _fetch_all_rows,
     _get_attempt_row,
     _get_result_row,
     _get_student_by_profile_id,
     _get_test_row,
+    _student_rows_by_ids,
+    build_student_ranking,
     close_test,
     create_question_bank_item,
     create_question,
@@ -372,17 +375,7 @@ def _load_student_lookup(school_id: str, student_ids: list[str]) -> dict[str, di
     cleaned_ids = sorted({_normalize_scope_value(student_id) for student_id in student_ids if _normalize_scope_value(student_id)})
     if not cleaned_ids:
         return {}
-    rows = list(
-        get_supabase_admin_client()
-        .table("students")
-        .select("id,full_name,batch_id")
-        .eq("school_id", school_id)
-        .in_("id", cleaned_ids)
-        .execute()
-        .data
-        or []
-    )
-    return {_normalize_scope_value(row.get("id")): dict(row) for row in rows}
+    return dict(_student_rows_by_ids(school_id, cleaned_ids))
 
 
 def _build_results_analytics_payload(
@@ -404,19 +397,22 @@ def _build_results_analytics_payload(
     student_ranking: list[dict[str, object]] = []
 
     if test_id:
-        question_rows = list_questions(school_id, test_id=test_id, skip=0, limit=500)
+        question_rows = list_questions(school_id, test_id=test_id, skip=0, limit=5000)
         question_map = {_normalize_scope_value(row.get("id")): row for row in question_rows}
-        responses_query = (
-            get_supabase_admin_client()
-            .table("online_test_test_responses")
-            .select("question_id,is_correct,marks_awarded,student_id")
-            .eq("school_id", school_id)
-            .eq("test_id", test_id)
-            .is_("deleted_at", "null")
-        )
-        if visible_ids:
-            responses_query = responses_query.in_("student_id", visible_ids)
-        response_rows = [dict(row) for row in list(responses_query.execute().data or [])]
+        def build_responses_query():
+            query = (
+                get_supabase_admin_client()
+                .table("online_test_test_responses")
+                .select("question_id,is_correct,marks_awarded,student_id")
+                .eq("school_id", school_id)
+                .eq("test_id", test_id)
+                .is_("deleted_at", "null")
+            )
+            if visible_ids:
+                query = query.in_("student_id", visible_ids)
+            return query.order("id", desc=False)
+
+        response_rows = _fetch_all_rows(build_responses_query)
         question_stats: dict[str, dict[str, object]] = {}
         difficulty_stats: dict[str, dict[str, object]] = {}
         for response in response_rows:
@@ -459,24 +455,7 @@ def _build_results_analytics_payload(
             stats["correct_rate"] = round((int(stats["correct"]) / attempts) * 100, 2)
             difficulty_wise_analysis.append(stats)
 
-    ranked_results = sorted(
-        result_rows,
-        key=lambda row: (float(row.get("percentage") or 0), float(row.get("score_obtained") or 0)),
-        reverse=True,
-    )
-    for index, row in enumerate(ranked_results[:20], start=1):
-        student = student_lookup.get(_normalize_scope_value(row.get("student_id")), {})
-        student_ranking.append(
-            {
-                "rank": index,
-                "student_id": _normalize_scope_value(row.get("student_id")),
-                "student_name": _normalize_scope_value(student.get("full_name")) or f"Student {_normalize_scope_value(row.get('student_id'))[:8]}",
-                "batch_id": _normalize_scope_value(student.get("batch_id")) or None,
-                "percentage": round(float(row.get("percentage") or 0), 2),
-                "score_obtained": round(float(row.get("score_obtained") or 0), 2),
-                "max_score": round(float(row.get("max_score") or 0), 2),
-            }
-        )
+    student_ranking = build_student_ranking(result_rows, student_lookup)
 
     return {
         "scope": scope_label,
@@ -498,7 +477,7 @@ def _build_results_analytics_payload(
 
 
 @router.get("/tests", response_model=list[OnlineTestResponse])
-async def api_list_tests(
+def api_list_tests(
     skip: int = Query(default=0, ge=0),
     limit: int = Query(default=50, ge=1, le=200),
     tenant: TenantContext = Depends(get_tenant_context),
@@ -518,6 +497,7 @@ async def api_list_tests(
             school_id,
             include_inactive=False,
             student_batch_id=str(student.get("batch_id") or "").strip() or None,
+            student_view=True,
             skip=skip,
             limit=limit,
         )
@@ -533,7 +513,7 @@ async def api_list_tests(
 
 
 @router.post("/tests", response_model=OnlineTestResponse)
-async def api_create_test(
+def api_create_test(
     payload: OnlineTestCreate,
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
@@ -562,7 +542,7 @@ async def api_create_test(
 
 
 @router.get("/tests/{test_id}", response_model=OnlineTestResponse)
-async def api_get_test(
+def api_get_test(
     test_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
     user: User = Depends(require_view_user),
@@ -581,7 +561,7 @@ async def api_get_test(
 
 
 @router.put("/tests/{test_id}", response_model=OnlineTestResponse)
-async def api_update_test(
+def api_update_test(
     test_id: str,
     payload: OnlineTestUpdate,
     tenant: TenantContext = Depends(get_tenant_context),
@@ -594,7 +574,7 @@ async def api_update_test(
 
 
 @router.delete("/tests/{test_id}")
-async def api_delete_test(
+def api_delete_test(
     test_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
@@ -606,7 +586,7 @@ async def api_delete_test(
 
 
 @router.get("/tests/{test_id}/questions", response_model=list[OnlineTestQuestionResponse])
-async def api_list_test_questions(
+def api_list_test_questions(
     test_id: str,
     skip: int = Query(default=0, ge=0),
     limit: int = Query(default=100, ge=1, le=300),
@@ -634,7 +614,7 @@ async def api_list_test_questions(
 
 
 @router.post("/tests/{test_id}/questions", response_model=OnlineTestQuestionResponse)
-async def api_create_test_question(
+def api_create_test_question(
     test_id: str,
     payload: OnlineTestQuestionCreate,
     tenant: TenantContext = Depends(get_tenant_context),
@@ -661,7 +641,7 @@ async def api_create_test_question(
 
 
 @router.get("/question-bank", response_model=list[OnlineTestQuestionBankResponse])
-async def api_list_question_bank(
+def api_list_question_bank(
     subject: str | None = Query(default=None),
     chapter: str | None = Query(default=None),
     topic: str | None = Query(default=None),
@@ -695,7 +675,7 @@ async def api_list_question_bank(
 
 
 @router.post("/question-bank", response_model=OnlineTestQuestionBankResponse)
-async def api_create_question_bank(
+def api_create_question_bank(
     payload: OnlineTestQuestionBankCreate,
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
@@ -750,7 +730,7 @@ async def api_import_question_bank(
 
 
 @router.put("/questions/{question_id}", response_model=OnlineTestQuestionResponse)
-async def api_update_question(
+def api_update_question(
     question_id: str,
     payload: OnlineTestQuestionUpdate,
     tenant: TenantContext = Depends(get_tenant_context),
@@ -765,7 +745,7 @@ async def api_update_question(
 
 
 @router.delete("/questions/{question_id}")
-async def api_delete_question(
+def api_delete_question(
     question_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
@@ -779,7 +759,7 @@ async def api_delete_question(
 
 
 @router.post("/tests/{test_id}/publish", response_model=OnlineTestResponse)
-async def api_publish_test(
+def api_publish_test(
     test_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
@@ -791,7 +771,7 @@ async def api_publish_test(
 
 
 @router.post("/tests/{test_id}/close", response_model=OnlineTestResponse)
-async def api_close_test(
+def api_close_test(
     test_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
@@ -803,7 +783,7 @@ async def api_close_test(
 
 
 @router.post("/tests/{test_id}/duplicate", response_model=OnlineTestResponse)
-async def api_duplicate_test(
+def api_duplicate_test(
     test_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
@@ -827,7 +807,7 @@ async def api_duplicate_test(
 
 
 @router.post("/tests/{test_id}/unpublish", response_model=OnlineTestResponse)
-async def api_unpublish_test(
+def api_unpublish_test(
     test_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
@@ -839,7 +819,7 @@ async def api_unpublish_test(
 
 
 @router.post("/tests/{test_id}/start", response_model=OnlineTestAttemptResponse)
-async def api_start_attempt(
+def api_start_attempt(
     test_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
@@ -854,7 +834,7 @@ async def api_start_attempt(
 
 
 @router.post("/attempts", response_model=OnlineTestAttemptResponse)
-async def api_create_attempt(
+def api_create_attempt(
     payload: OnlineTestAttemptCreate,
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
@@ -876,11 +856,11 @@ async def api_create_attempt(
 
 
 @router.get("/attempts", response_model=list[OnlineTestAttemptResponse])
-async def api_list_attempts(
+def api_list_attempts(
     test_id: str | None = Query(default=None),
     student_id: str | None = Query(default=None),
     skip: int = Query(default=0, ge=0),
-    limit: int = Query(default=100, ge=1, le=200),
+    limit: int = Query(default=100, ge=1, le=5000),
     tenant: TenantContext = Depends(get_tenant_context),
     user: User = Depends(require_view_user),
     scope_context: PermissionScopeContext = Depends(require_online_tests_view_scope),
@@ -908,7 +888,7 @@ async def api_list_attempts(
 
 
 @router.get("/attempts/{attempt_id}", response_model=OnlineTestAttemptResponse)
-async def api_get_attempt(
+def api_get_attempt(
     attempt_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
     user: User = Depends(require_view_user),
@@ -933,7 +913,7 @@ async def api_get_attempt(
 
 
 @router.post("/attempts/{attempt_id}/save", response_model=OnlineTestAttemptResponse)
-async def api_save_attempt(
+def api_save_attempt(
     attempt_id: str,
     payload: OnlineTestAttemptResponseUpsert,
     tenant: TenantContext = Depends(get_tenant_context),
@@ -952,7 +932,7 @@ async def api_save_attempt(
 
 
 @router.post("/attempts/{attempt_id}/submit", response_model=OnlineTestResultResponse)
-async def api_submit_attempt(
+def api_submit_attempt(
     attempt_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
@@ -968,7 +948,7 @@ async def api_submit_attempt(
 
 
 @router.get("/results/analytics", response_model=OnlineTestAnalyticsResponse)
-async def api_results_analytics(
+def api_results_analytics(
     test_id: str | None = Query(default=None),
     target_school_id_override: str | None = Query(default=None, alias="target_school_id"),
     global_view: bool = Query(default=False),
@@ -1015,8 +995,8 @@ async def api_results_analytics(
         if test_id:
             get_test_for_student(school_id, test_id, profile_id)
         test_rows = [get_test_for_student(school_id, test_id, profile_id)] if test_id else []
-        attempt_rows = list_attempts(school_id, student_id=student_id, test_id=test_id, skip=0, limit=500)
-        result_rows = list_results(school_id, test_id=test_id, student_id=student_id, skip=0, limit=500)
+        attempt_rows = list_attempts(school_id, student_id=student_id, test_id=test_id, skip=0, limit=5000)
+        result_rows = list_results(school_id, test_id=test_id, student_id=student_id, skip=0, limit=5000)
         if not test_rows:
             visible_test_ids = sorted(
                 {
@@ -1047,8 +1027,8 @@ async def api_results_analytics(
         attempt_rows: list[dict] = []
         result_rows: list[dict] = []
         for student_id in visible_student_ids:
-            attempt_rows.extend(list_attempts(school_id, student_id=student_id, test_id=test_id, skip=0, limit=500))
-            result_rows.extend(list_results(school_id, test_id=test_id, student_id=student_id, skip=0, limit=500))
+            attempt_rows.extend(list_attempts(school_id, student_id=student_id, test_id=test_id, skip=0, limit=5000))
+            result_rows.extend(list_results(school_id, test_id=test_id, student_id=student_id, skip=0, limit=5000))
         test_rows = []
         if test_id:
             test_rows = [get_test(school_id, test_id)]
@@ -1079,15 +1059,15 @@ async def api_results_analytics(
         return result
     scoped_tests = [
         test
-        for test in list_tests(target_school_id, include_inactive=True, skip=0, limit=500)
+        for test in list_tests(target_school_id, include_inactive=True, skip=0, limit=5000)
         if _test_in_scope(_get_test_row(target_school_id, _normalize_scope_value(test.get("id"))), scope_context)
     ]
     scoped_test_ids = sorted({_normalize_scope_value(test.get("id")) for test in scoped_tests if _normalize_scope_value(test.get("id"))})
     attempt_rows: list[dict] = []
     result_rows: list[dict] = []
     for scoped_test_id in scoped_test_ids:
-        attempt_rows.extend(list_attempts(target_school_id, test_id=scoped_test_id, skip=0, limit=500))
-        result_rows.extend(list_results(target_school_id, test_id=scoped_test_id, skip=0, limit=500))
+        attempt_rows.extend(list_attempts(target_school_id, test_id=scoped_test_id, skip=0, limit=5000))
+        result_rows.extend(list_results(target_school_id, test_id=scoped_test_id, skip=0, limit=5000))
     result = _build_results_analytics_payload(
         target_school_id,
         test_rows=scoped_tests,
@@ -1101,7 +1081,7 @@ async def api_results_analytics(
 
 
 @router.get("/results/{result_id}", response_model=OnlineTestResultResponse)
-async def api_get_result(
+def api_get_result(
     result_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
     user: User = Depends(require_view_user),
@@ -1126,11 +1106,11 @@ async def api_get_result(
 
 
 @router.get("/results", response_model=list[OnlineTestResultResponse], include_in_schema=False)
-async def api_list_results(
+def api_list_results(
     test_id: str | None = Query(default=None),
     student_id: str | None = Query(default=None),
     skip: int = Query(default=0, ge=0),
-    limit: int = Query(default=100, ge=1, le=200),
+    limit: int = Query(default=100, ge=1, le=5000),
     tenant: TenantContext = Depends(get_tenant_context),
     user: User = Depends(require_view_user),
     scope_context: PermissionScopeContext = Depends(require_online_tests_view_scope),

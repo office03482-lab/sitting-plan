@@ -63,6 +63,57 @@ def _normalize_json_object(value: Any) -> dict[str, Any]:
     return dict(value) if isinstance(value, dict) else {}
 
 
+_PAGE_SIZE = 1000
+_ID_CHUNK = 150
+
+
+def _fetch_all_rows(build_query) -> list[dict[str, Any]]:
+    """Every row of a query. Supabase returns at most 1000 rows per request, so read page by page."""
+    rows: list[dict[str, Any]] = []
+    start = 0
+    while True:
+        page = list(build_query().range(start, start + _PAGE_SIZE - 1).execute().data or [])
+        rows.extend(dict(row) for row in page)
+        if len(page) < _PAGE_SIZE:
+            return rows
+        start += _PAGE_SIZE
+
+
+def _fetch_range(build_query, skip: int, limit: int) -> list[dict[str, Any]]:
+    """Rows skip..skip+limit-1, read in pages of at most 1000 rows."""
+    rows: list[dict[str, Any]] = []
+    start = max(skip, 0)
+    remaining = max(limit, 1)
+    while remaining > 0:
+        size = min(remaining, _PAGE_SIZE)
+        page = list(build_query().range(start, start + size - 1).execute().data or [])
+        rows.extend(dict(row) for row in page)
+        if len(page) < size:
+            break
+        start += size
+        remaining -= size
+    return rows
+
+
+def _chunks(values: list[str], size: int = _ID_CHUNK) -> list[list[str]]:
+    return [values[index : index + size] for index in range(0, len(values), size)]
+
+
+def _parse_datetime(value: Any) -> datetime | None:
+    if value in (None, ""):
+        return None
+    if isinstance(value, datetime):
+        parsed = value
+    else:
+        try:
+            parsed = datetime.fromisoformat(str(value).strip().replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed
+
+
 def _log_audit_entry(
     *,
     school_id: str | None,
@@ -444,36 +495,38 @@ def _recount_section_questions(school_id: str, section_id: str) -> None:
 
 
 def _question_rows_for_test(school_id: str, test_id: str) -> list[dict[str, Any]]:
-    rows = list(
-        _table("test_questions")
+    return _fetch_all_rows(
+        lambda: _table("test_questions")
         .select("*")
         .eq("school_id", school_id)
         .eq("test_id", test_id)
         .is_("deleted_at", "null")
         .order("section_id", desc=False)
         .order("display_order", desc=False)
-        .execute()
-        .data
-        or []
+        .order("id", desc=False)
     )
-    return [dict(row) for row in rows]
 
 
 def _student_rows_by_ids(school_id: str, student_ids: list[str]) -> dict[str, dict[str, Any]]:
-    cleaned_ids = [_normalize(student_id) for student_id in student_ids if _normalize(student_id)]
+    cleaned_ids = sorted({_normalize(student_id) for student_id in student_ids if _normalize(student_id)})
     if not cleaned_ids:
         return {}
-    rows = list(
-        _client()
-        .table("students")
-        .select("id, batch_id, full_name")
-        .eq("school_id", school_id)
-        .in_("id", cleaned_ids)
-        .execute()
-        .data
-        or []
-    )
-    return {_normalize(row.get("id")): dict(row) for row in rows}
+    student_map: dict[str, dict[str, Any]] = {}
+    # Small chunks keep the request URL short when a test has hundreds of students.
+    for chunk in _chunks(cleaned_ids):
+        rows = list(
+            _client()
+            .table("students")
+            .select("id, batch_id, full_name")
+            .eq("school_id", school_id)
+            .in_("id", chunk)
+            .execute()
+            .data
+            or []
+        )
+        for row in rows:
+            student_map[_normalize(row.get("id"))] = dict(row)
+    return student_map
 
 
 def _attempt_responses_rows(school_id: str, attempt_id: str) -> list[dict[str, Any]]:
@@ -521,63 +574,120 @@ def _extract_expected_answers(answer_key: dict[str, Any]) -> list[str]:
     return [item for item in candidates if item]
 
 
+_CHOICE_QUESTION_TYPES = {"single_choice", "multiple_choice", "mcq", "true_false"}
+_NUMERIC_QUESTION_TYPES = {"numeric", "numerical", "integer"}
+_SUBJECTIVE_QUESTION_TYPES = {"short_answer", "long_answer"}
+
+
+def _resolve_option_answer(value: str, option_items: list[Any]) -> str:
+    """Map an answer written as an option id, its text, or a letter (A, B, ...) to the option id.
+
+    Answer keys in real data use all three forms ("option_2", "2 amperes", "B"), and so do
+    options ({id: "A", label: "A", value: <text>} or {id: "option_1", label: <text>}).
+    """
+    candidate = _normalize(value).lower()
+    if not candidate:
+        return ""
+    options = [item for item in option_items if isinstance(item, dict)]
+    for item in options:
+        if _normalize(item.get("id")).lower() == candidate:
+            return candidate
+    for field in ("label", "value", "text"):
+        for item in options:
+            if _normalize(item.get(field)).lower() == candidate:
+                return _normalize(item.get("id")).lower() or candidate
+    stripped = candidate.strip("().")
+    if len(stripped) == 1 and "a" <= stripped <= "z":
+        index = ord(stripped) - ord("a")
+        if index < len(options):
+            return _normalize(options[index].get("id")).lower() or candidate
+    return candidate
+
+
+def _to_number(value: str) -> float | None:
+    try:
+        return float(_normalize(value).replace(",", ""))
+    except ValueError:
+        return None
+
+
+def _has_answer(response_payload: dict[str, Any]) -> bool:
+    return bool(_extract_candidate_answers(_normalize_json_object(response_payload)))
+
+
 def _score_response(question: dict[str, Any], response_payload: dict[str, Any]) -> tuple[bool | None, float]:
+    """(is_correct, marks). is_correct is None for unanswered and for subjective questions."""
     question_type = _normalize(question.get("question_type"))
     marks = float(question.get("marks") or 0)
-    negative_marks = float(question.get("negative_marks") or 0)
-    if question_type in {"short_answer", "long_answer"}:
+    negative_marks = abs(float(question.get("negative_marks") or 0))
+    given_raw = _extract_candidate_answers(_normalize_json_object(response_payload))
+    if not given_raw:
         return None, 0.0
-    given = sorted(set(_extract_candidate_answers(response_payload)))
-    expected = sorted(set(_extract_expected_answers(_normalize_json_object(question.get("answer_key")))))
-    if not given:
-        return False, 0.0
-    is_correct = given == expected and bool(expected)
-    return is_correct, marks if is_correct else max(0.0, -negative_marks)
+    if question_type in _SUBJECTIVE_QUESTION_TYPES:
+        return None, 0.0
+    expected_raw = _extract_expected_answers(_normalize_json_object(question.get("answer_key")))
+    if not expected_raw:
+        return None, 0.0
+    if question_type in _NUMERIC_QUESTION_TYPES:
+        given_numbers = [number for number in (_to_number(item) for item in given_raw) if number is not None]
+        expected_numbers = [number for number in (_to_number(item) for item in expected_raw) if number is not None]
+        if given_numbers and expected_numbers:
+            is_correct = any(abs(given_numbers[0] - expected) < 1e-9 for expected in expected_numbers)
+        else:
+            is_correct = given_raw[0] in expected_raw
+    elif question_type in _CHOICE_QUESTION_TYPES or question.get("option_items"):
+        option_items = list(question.get("option_items") or [])
+        given = sorted({_resolve_option_answer(item, option_items) for item in given_raw} - {""})
+        expected = sorted({_resolve_option_answer(item, option_items) for item in expected_raw} - {""})
+        is_correct = bool(expected) and given == expected
+    else:
+        is_correct = sorted(set(given_raw)) == sorted(set(expected_raw))
+    return is_correct, marks if is_correct else -negative_marks
 
 
 def _recalculate_result_ranks(school_id: str, test_id: str) -> None:
-    result_rows = [
-        dict(row)
-        for row in list(
-            _table("test_results")
-            .select("id, student_id, score_obtained, percentage, published_at, created_at")
-            .eq("school_id", school_id)
-            .eq("test_id", test_id)
-            .is_("deleted_at", "null")
-            .execute()
-            .data
-            or []
-        )
-    ]
+    result_rows = _fetch_all_rows(
+        lambda: _table("test_results")
+        .select("id, student_id, score_obtained, percentage, rank_in_batch, rank_in_school")
+        .eq("school_id", school_id)
+        .eq("test_id", test_id)
+        .is_("deleted_at", "null")
+        .order("id", desc=False)
+    )
     if not result_rows:
         return
 
     student_map = _student_rows_by_ids(school_id, [_normalize(row.get("student_id")) for row in result_rows])
 
-    def _sort_key(row: dict[str, Any]) -> tuple[float, float, str, str]:
-        return (
-            float(row.get("score_obtained") or 0),
-            float(row.get("percentage") or 0),
-            _normalize(row.get("published_at") or row.get("created_at")),
-            _normalize(row.get("id")),
-        )
+    def _score(row: dict[str, Any]) -> float:
+        return round(float(row.get("score_obtained") or 0), 4)
 
-    ranked_school = sorted(result_rows, key=_sort_key, reverse=True)
-    for school_rank, row in enumerate(ranked_school, start=1):
-        _table("test_results").update({"rank_in_school": school_rank}).eq("school_id", school_id).eq(
-            "id", _normalize(row.get("id"))
-        ).execute()
-
-    batch_groups: dict[str, list[dict[str, Any]]] = {}
+    # A student with several attempts is ranked once, by the best attempt.
+    best_by_student: dict[str, float] = {}
     for row in result_rows:
-        batch_id = _normalize(student_map.get(_normalize(row.get("student_id")), {}).get("batch_id")) or "unassigned"
-        batch_groups.setdefault(batch_id, []).append(row)
+        student_id = _normalize(row.get("student_id"))
+        best_by_student[student_id] = max(best_by_student.get(student_id, float("-inf")), _score(row))
 
-    for batch_rows in batch_groups.values():
-        for batch_rank, row in enumerate(sorted(batch_rows, key=_sort_key, reverse=True), start=1):
-            _table("test_results").update({"rank_in_batch": batch_rank}).eq("school_id", school_id).eq(
-                "id", _normalize(row.get("id"))
-            ).execute()
+    def _rank_for(score: float, student_best: dict[str, float]) -> int:
+        return 1 + sum(1 for value in student_best.values() if value > score)
+
+    batch_best: dict[str, dict[str, float]] = {}
+    for student_id, best in best_by_student.items():
+        batch_id = _normalize(student_map.get(student_id, {}).get("batch_id")) or "unassigned"
+        batch_best.setdefault(batch_id, {})[student_id] = best
+
+    for row in result_rows:
+        student_id = _normalize(row.get("student_id"))
+        batch_id = _normalize(student_map.get(student_id, {}).get("batch_id")) or "unassigned"
+        school_rank = _rank_for(_score(row), best_by_student)
+        batch_rank = _rank_for(_score(row), batch_best.get(batch_id, {}))
+        changes: dict[str, int] = {}
+        if row.get("rank_in_school") != school_rank:
+            changes["rank_in_school"] = school_rank
+        if row.get("rank_in_batch") != batch_rank:
+            changes["rank_in_batch"] = batch_rank
+        if changes:
+            _table("test_results").update(changes).eq("school_id", school_id).eq("id", _normalize(row.get("id"))).execute()
 
 
 def _build_duplicate_test_code(school_id: str, base_code: str | None) -> str | None:
@@ -606,8 +716,34 @@ def _assert_student_can_access_test(student: dict[str, Any], test: dict[str, Any
         raise HTTPException(status_code=403, detail="This test is not available for student access")
     test_batch_id = _normalize(test.get("batch_id"))
     student_batch_id = _normalize(student.get("batch_id"))
-    if test_batch_id and student_batch_id and test_batch_id != student_batch_id:
+    # A student without a batch may open only tests meant for every batch.
+    if test_batch_id and test_batch_id != student_batch_id:
         raise HTTPException(status_code=403, detail="This test is not assigned to the student's batch")
+
+
+def _assert_test_open_for_new_attempt(test: dict[str, Any]) -> None:
+    status = _normalize(test.get("status"))
+    if status in {"closed", "completed", "archived"}:
+        raise HTTPException(status_code=400, detail="This test is closed")
+    now = datetime.now(timezone.utc)
+    starts_at = _parse_datetime(test.get("starts_at"))
+    ends_at = _parse_datetime(test.get("ends_at"))
+    if starts_at and now < starts_at:
+        raise HTTPException(status_code=400, detail="This test has not started yet")
+    if ends_at and now > ends_at:
+        raise HTTPException(status_code=400, detail="This test has ended")
+
+
+# Answers saved a little after the timer ends (slow network, auto-submit) are still accepted.
+_ATTEMPT_GRACE_SECONDS = 120
+
+
+def _attempt_deadline(attempt: dict[str, Any], test: dict[str, Any]) -> datetime | None:
+    started_at = _parse_datetime(attempt.get("started_at"))
+    duration = int(test.get("duration_minutes") or 0)
+    if not started_at or duration <= 0:
+        return None
+    return started_at + timedelta(minutes=duration)
 
 
 def _normalize_option_items(raw_options: list[dict[str, Any]] | list[str]) -> list[dict[str, Any]]:
@@ -668,15 +804,9 @@ def _question_bank_import_row_to_payload(row: dict[str, Any]) -> dict[str, Any]:
         image_url = option_image_map.get(_normalize(option.get("id")))
         if image_url:
             option["image_url"] = image_url
-    matched = next(
-        (
-            item["id"]
-            for item in option_items
-            if _normalize(item.get("label")).lower() == correct_answer.lower()
-            or _normalize(item.get("id")).lower() == correct_answer.lower()
-        ),
-        None,
-    )
+    # "B", "Option text" or "option_2" all point at the same option id.
+    resolved = _resolve_option_answer(correct_answer, option_items)
+    matched = next((item["id"] for item in option_items if _normalize(item.get("id")).lower() == resolved), None)
     if option_items:
         answer_key = {"correct_option_id": matched or correct_answer}
         question_type = "single_choice"
@@ -781,23 +911,26 @@ def list_tests(
     *,
     include_inactive: bool = False,
     student_batch_id: str | None = None,
+    student_view: bool = False,
     skip: int = 0,
     limit: int = 100,
 ) -> list[dict[str, Any]]:
-    query = _table("tests").select("*").eq("school_id", school_id).is_("deleted_at", "null")
-    if not include_inactive:
-        query = query.eq("is_active", True)
-    if student_batch_id:
-        query = query.or_(f"batch_id.eq.{student_batch_id},batch_id.is.null")
-        query = query.in_("status", ["published", "in_progress", "completed", "closed"])
-    rows = list(
-        query
-        .order("created_at", desc=True)
-        .range(max(skip, 0), max(skip, 0) + max(limit, 1) - 1)
-        .execute()
-        .data
-        or []
-    )
+    student_view = student_view or bool(student_batch_id)
+
+    def build_query():
+        query = _table("tests").select("*").eq("school_id", school_id).is_("deleted_at", "null")
+        if not include_inactive:
+            query = query.eq("is_active", True)
+        if student_view:
+            # Students see only released tests, for their batch or for every batch.
+            if student_batch_id:
+                query = query.or_(f"batch_id.eq.{student_batch_id},batch_id.is.null")
+            else:
+                query = query.is_("batch_id", "null")
+            query = query.in_("status", ["published", "in_progress", "completed", "closed"])
+        return query.order("created_at", desc=True).order("id", desc=False)
+
+    rows = _fetch_range(build_query, skip, limit)
     sections_map = _load_sections_map(school_id, [_normalize(row.get("id")) for row in rows])
     return [_serialize_test(dict(row), sections_map.get(_normalize(row.get("id")), [])) for row in rows]
 
@@ -1120,23 +1253,20 @@ def list_questions(
     limit: int = 100,
 ) -> list[dict[str, Any]]:
     _get_test_row(school_id, test_id)
-    query = (
-        _table("test_questions")
-        .select("*")
-        .eq("school_id", school_id)
-        .eq("test_id", test_id)
-        .is_("deleted_at", "null")
-    )
-    if section_id:
-        query = query.eq("section_id", section_id)
-    rows = list(
-        query
-        .order("display_order", desc=False)
-        .range(max(skip, 0), max(skip, 0) + max(limit, 1) - 1)
-        .execute()
-        .data
-        or []
-    )
+
+    def build_query():
+        query = (
+            _table("test_questions")
+            .select("*")
+            .eq("school_id", school_id)
+            .eq("test_id", test_id)
+            .is_("deleted_at", "null")
+        )
+        if section_id:
+            query = query.eq("section_id", section_id)
+        return query.order("display_order", desc=False).order("id", desc=False)
+
+    rows = _fetch_range(build_query, skip, limit)
     return [_serialize_question(dict(row)) for row in rows]
 
 
@@ -1302,19 +1432,15 @@ def list_attempts(
     skip: int = 0,
     limit: int = 100,
 ) -> list[dict[str, Any]]:
-    query = _table("test_attempts").select("*").eq("school_id", school_id).is_("deleted_at", "null")
-    if student_id:
-        query = query.eq("student_id", student_id)
-    if test_id:
-        query = query.eq("test_id", test_id)
-    rows = list(
-        query
-        .order("created_at", desc=True)
-        .range(max(skip, 0), max(skip, 0) + max(limit, 1) - 1)
-        .execute()
-        .data
-        or []
-    )
+    def build_query():
+        query = _table("test_attempts").select("*").eq("school_id", school_id).is_("deleted_at", "null")
+        if student_id:
+            query = query.eq("student_id", student_id)
+        if test_id:
+            query = query.eq("test_id", test_id)
+        return query.order("created_at", desc=True).order("id", desc=False)
+
+    rows = _fetch_range(build_query, skip, limit)
     return [_serialize_attempt(dict(row)) for row in rows]
 
 
@@ -1367,6 +1493,7 @@ def create_attempt(school_id: str, profile_id: str, payload: dict[str, Any]) -> 
         )
         return get_attempt(school_id, _normalize(existing_in_progress[0].get("id")))
 
+    _assert_test_open_for_new_attempt(test)
     existing_attempts = list(
         _table("test_attempts")
         .select("id")
@@ -1431,6 +1558,9 @@ def save_attempt(school_id: str, attempt_id: str, profile_id: str, payload: dict
         raise HTTPException(status_code=403, detail="Students can update only their own attempts")
     if _normalize(attempt.get("status")) != "in_progress":
         raise HTTPException(status_code=400, detail="Only in-progress attempts can receive responses")
+    deadline = _attempt_deadline(attempt, _get_test_row(school_id, _normalize(attempt.get("test_id"))))
+    if deadline and datetime.now(timezone.utc) > deadline + timedelta(seconds=_ATTEMPT_GRACE_SECONDS):
+        raise HTTPException(status_code=400, detail="Time is over for this attempt. Please submit it.")
     question_id = _normalize(payload.get("question_id"))
     if not question_id:
         raise HTTPException(status_code=400, detail="question_id is required")
@@ -1480,7 +1610,8 @@ def save_attempt(school_id: str, attempt_id: str, profile_id: str, payload: dict
     else:
         _table("test_responses").insert(save_payload).execute()
     active_responses = _attempt_responses_rows(school_id, attempt_id)
-    _table("test_attempts").update({"answered_questions_snapshot": len(active_responses)}).eq(
+    answered_count = sum(1 for row in active_responses if _has_answer(row.get("response_payload")))
+    _table("test_attempts").update({"answered_questions_snapshot": answered_count}).eq(
         "school_id", school_id
     ).eq("id", attempt_id).execute()
     _log_audit_entry(
@@ -1524,8 +1655,11 @@ def submit_attempt(school_id: str, attempt_id: str, profile_id: str, session_key
         question = question_map.get(_normalize(response_row.get("question_id")))
         if not question:
             continue
-        answered_questions += 1
-        is_correct, marks_awarded = _score_response(question, _normalize_json_object(response_row.get("response_payload")))
+        response_payload = _normalize_json_object(response_row.get("response_payload"))
+        # A cleared answer or a question only marked for review is not attempted.
+        if _has_answer(response_payload):
+            answered_questions += 1
+        is_correct, marks_awarded = _score_response(question, response_payload)
         if is_correct is True:
             correct_answers += 1
         elif is_correct is False:
@@ -1545,11 +1679,9 @@ def submit_attempt(school_id: str, attempt_id: str, profile_id: str, session_key
     pass_marks = float(test.get("pass_marks")) if test.get("pass_marks") is not None else None
     passed = score_obtained >= pass_marks if pass_marks is not None else None
     auto_submitted_at = None
-    started_at = attempt.get("started_at")
-    if started_at and test.get("duration_minutes"):
-        started_at_dt = datetime.fromisoformat(str(started_at).replace("Z", "+00:00"))
-        if datetime.now(timezone.utc) >= started_at_dt + timedelta(minutes=int(test.get("duration_minutes") or 0)):
-            auto_submitted_at = submitted_at
+    deadline = _attempt_deadline(attempt, test)
+    if deadline and datetime.now(timezone.utc) >= deadline:
+        auto_submitted_at = submitted_at
     _table("test_attempts").update(
         {
             "status": "submitted",
@@ -1635,37 +1767,80 @@ def list_results(
     skip: int = 0,
     limit: int = 100,
 ) -> list[dict[str, Any]]:
-    query = _table("test_results").select("*").eq("school_id", school_id).is_("deleted_at", "null")
-    if test_id:
-        query = query.eq("test_id", test_id)
-    if student_id:
-        query = query.eq("student_id", student_id)
-    rows = list(
-        query
-        .order("created_at", desc=True)
-        .range(max(skip, 0), max(skip, 0) + max(limit, 1) - 1)
-        .execute()
-        .data
-        or []
-    )
-    return [_serialize_result(dict(row)) for row in rows]
+    def build_query():
+        query = _table("test_results").select("*").eq("school_id", school_id).is_("deleted_at", "null")
+        if test_id:
+            query = query.eq("test_id", test_id)
+        if student_id:
+            query = query.eq("student_id", student_id)
+        return query.order("created_at", desc=True).order("id", desc=False)
+
+    rows = _fetch_range(build_query, skip, limit)
+    student_map = _student_rows_by_ids(school_id, [_normalize(row.get("student_id")) for row in rows])
+    results = []
+    for row in rows:
+        serialized = _serialize_result(dict(row))
+        serialized["student_name"] = _normalize(student_map.get(serialized["student_id"], {}).get("full_name")) or None
+        results.append(serialized)
+    return results
+
+
+def build_student_ranking(
+    result_rows: list[dict[str, Any]],
+    student_map: dict[str, dict[str, Any]],
+    top: int = 20,
+) -> list[dict[str, Any]]:
+    """Top students by their best attempt. Equal scores share a rank (1, 1, 3)."""
+    best: dict[str, dict[str, Any]] = {}
+
+    def _key(row: dict[str, Any]) -> tuple[float, float]:
+        return (round(float(row.get("percentage") or 0), 4), round(float(row.get("score_obtained") or 0), 4))
+
+    for row in result_rows:
+        student_id = _normalize(row.get("student_id"))
+        if not student_id:
+            continue
+        if student_id not in best or _key(row) > _key(best[student_id]):
+            best[student_id] = row
+    ordered = sorted(best.values(), key=_key, reverse=True)
+    ranking: list[dict[str, Any]] = []
+    previous_key: tuple[float, float] | None = None
+    rank = 0
+    for position, row in enumerate(ordered[:top], start=1):
+        if _key(row) != previous_key:
+            rank = position
+            previous_key = _key(row)
+        student_id = _normalize(row.get("student_id"))
+        student = student_map.get(student_id, {})
+        ranking.append(
+            {
+                "rank": rank,
+                "student_id": student_id,
+                "student_name": _normalize(student.get("full_name")) or f"Student {student_id[:8]}",
+                "batch_id": _normalize(student.get("batch_id")) or None,
+                "percentage": round(float(row.get("percentage") or 0), 2),
+                "score_obtained": round(float(row.get("score_obtained") or 0), 2),
+                "max_score": round(float(row.get("max_score") or 0), 2),
+            }
+        )
+    return ranking
 
 
 def get_results_analytics(school_id: str | None, *, test_id: str | None = None, global_scope: bool = False) -> dict[str, Any]:
-    tests_query = _table("tests").select("*").is_("deleted_at", "null")
-    attempts_query = _table("test_attempts").select("*").is_("deleted_at", "null")
-    results_query = _table("test_results").select("*").is_("deleted_at", "null")
-    if school_id:
-        tests_query = tests_query.eq("school_id", school_id)
-        attempts_query = attempts_query.eq("school_id", school_id)
-        results_query = results_query.eq("school_id", school_id)
-    if test_id:
-        tests_query = tests_query.eq("id", test_id)
-        attempts_query = attempts_query.eq("test_id", test_id)
-        results_query = results_query.eq("test_id", test_id)
-    test_rows = list(tests_query.execute().data or [])
-    attempt_rows = list(attempts_query.execute().data or [])
-    result_rows = [dict(row) for row in list(results_query.execute().data or [])]
+    def scoped(table: str, columns: str, test_column: str):
+        def build_query():
+            query = _table(table).select(columns).is_("deleted_at", "null")
+            if school_id:
+                query = query.eq("school_id", school_id)
+            if test_id:
+                query = query.eq(test_column, test_id)
+            return query.order("id", desc=False)
+
+        return _fetch_all_rows(build_query)
+
+    test_rows = scoped("tests", "id", "id")
+    attempt_rows = scoped("test_attempts", "id, status", "test_id")
+    result_rows = scoped("test_results", "id, student_id, score_obtained, max_score, percentage, published_at", "test_id")
     percentages = [float(row.get("percentage") or 0) for row in result_rows]
     scores = [float(row.get("score_obtained") or 0) for row in result_rows]
     question_wise_analysis: list[dict[str, Any]] = []
@@ -1675,19 +1850,14 @@ def get_results_analytics(school_id: str | None, *, test_id: str | None = None, 
     if school_id and test_id:
         question_rows = _question_rows_for_test(school_id, test_id)
         question_map = {_normalize(item.get("id")): item for item in question_rows}
-        response_rows = [
-            dict(row)
-            for row in list(
-                _table("test_responses")
-                .select("question_id,is_correct,marks_awarded")
-                .eq("school_id", school_id)
-                .eq("test_id", test_id)
-                .is_("deleted_at", "null")
-                .execute()
-                .data
-                or []
-            )
-        ]
+        response_rows = _fetch_all_rows(
+            lambda: _table("test_responses")
+            .select("question_id,is_correct,marks_awarded")
+            .eq("school_id", school_id)
+            .eq("test_id", test_id)
+            .is_("deleted_at", "null")
+            .order("id", desc=False)
+        )
         question_stats: dict[str, dict[str, Any]] = {}
         difficulty_stats: dict[str, dict[str, Any]] = {}
         for response in response_rows:
@@ -1730,22 +1900,8 @@ def get_results_analytics(school_id: str | None, *, test_id: str | None = None, 
             stats["correct_rate"] = round((int(stats["correct"]) / attempts) * 100, 2)
             difficulty_wise_analysis.append(stats)
 
-        ranked_results = sorted(result_rows, key=lambda row: (float(row.get("percentage") or 0), float(row.get("score_obtained") or 0)), reverse=True)
-        student_ids = [_normalize(row.get("student_id")) for row in ranked_results]
-        student_map = _student_rows_by_ids(school_id, student_ids)
-        for index, row in enumerate(ranked_results[:20], start=1):
-            student = student_map.get(_normalize(row.get("student_id")), {})
-            student_ranking.append(
-                {
-                    "rank": index,
-                    "student_id": _normalize(row.get("student_id")),
-                    "student_name": _normalize(student.get("full_name")) or f"Student {_normalize(row.get('student_id'))[:8]}",
-                    "batch_id": _normalize(student.get("batch_id")) or None,
-                    "percentage": round(float(row.get("percentage") or 0), 2),
-                    "score_obtained": round(float(row.get("score_obtained") or 0), 2),
-                    "max_score": round(float(row.get("max_score") or 0), 2),
-                }
-            )
+        student_map = _student_rows_by_ids(school_id, [_normalize(row.get("student_id")) for row in result_rows])
+        student_ranking = build_student_ranking(result_rows, student_map)
     return {
         "scope": "global" if global_scope else "school",
         "school_id": school_id,

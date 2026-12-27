@@ -67,7 +67,7 @@ export default function OfflineExamCreate() {
         setForm(mapOfflineExamToForm(examRes.data));
       }
     } catch (requestError) {
-      setError(getRequestErrorMessage(requestError, 'Form data load nahi ho paya.'));
+      setError(getRequestErrorMessage(requestError, 'The form could not be loaded.'));
     } finally {
       setLoading(false);
     }
@@ -102,7 +102,7 @@ export default function OfflineExamCreate() {
         }
       }, 800);
     } catch (requestError) {
-      setError(getRequestErrorMessage(requestError, 'Exam create nahi ho payi.'));
+      setError(getRequestErrorMessage(requestError, 'The exam could not be saved.'));
     } finally {
       setSubmitting(false);
     }
@@ -114,7 +114,7 @@ export default function OfflineExamCreate() {
   };
 
   if (loading) {
-    return <LoadingSpinner message="Form data load ho raha hai..." />;
+    return <LoadingSpinner message="Loading…" />;
   }
 
   return (
@@ -131,8 +131,8 @@ export default function OfflineExamCreate() {
         <h1 className="text-2xl font-bold text-slate-900">{isEditMode ? 'Edit Offline Exam' : 'Create Offline Exam'}</h1>
         <p className="mt-1 text-sm text-slate-600">
           {isEditMode
-            ? 'Existing exam details update karo without changing the offline exam workflow.'
-            : 'Exam details configure karo, question paper banao, seating plan set karo.'}
+            ? 'Change the details of this exam.'
+            : 'Set the exam details; add the question paper, hall tickets and seating next.'}
         </p>
       </div>
 

@@ -128,7 +128,7 @@ export default function OfflineExamQuestionBuilder() {
       const questions = questionResponse.data || [];
       setQuestionDrafts(questions.length ? questions.map((q) => mapOfflineQuestionToDraft(q)) : [createEmptyOfflineExamQuestionDraft(1)]);
     } catch (error) {
-      setPageError(getRequestErrorMessage(error, 'Exam data load nahi ho payi.'));
+      setPageError(getRequestErrorMessage(error, 'The exam could not be loaded.'));
     } finally {
       setLoading(false);
     }

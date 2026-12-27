@@ -129,36 +129,57 @@ def create_source(school_id: str, name: str, source_type: str = "self") -> dict[
 
 # ─── Questions (Enhanced QB) ─────────────────────────────────
 
-def list_questions(school_id: str, filters: dict[str, Any] | None = None, skip: int = 0, limit: int = 50) -> list[dict[str, Any]]:
-    q = _client().table("qb_questions").select("*", count="exact").eq("school_id", school_id).eq("is_active", True)
+_PAGE_SIZE = 1000
+
+
+def _question_query(school_id: str, filters: dict[str, Any] | None):
+    q = _client().table("qb_questions").select("*").eq("school_id", school_id).eq("is_active", True)
     if filters:
-        if filters.get("exam_type_slug"):
-            q = q.eq("exam_type_slug", filters["exam_type_slug"])
-        if filters.get("subject"):
-            q = q.eq("subject", filters["subject"])
-        if filters.get("chapter"):
-            q = q.eq("chapter", filters["chapter"])
-        if filters.get("topic"):
-            q = q.eq("topic", filters["topic"])
-        if filters.get("difficulty_level"):
-            q = q.eq("difficulty_level", filters["difficulty_level"])
-        if filters.get("question_type"):
-            q = q.eq("question_type", filters["question_type"])
-        if filters.get("status"):
-            q = q.eq("status", filters["status"])
+        for key in ("exam_type_slug", "subject", "chapter", "topic", "difficulty_level", "question_type", "status"):
+            if filters.get(key):
+                q = q.eq(key, filters[key])
+    return q.order("created_at", desc=True).order("id", desc=False)
+
+
+def _read_range(school_id: str, filters: dict[str, Any] | None, start: int, count: int) -> list[dict[str, Any]]:
+    """Rows start..start+count-1; Supabase returns at most 1000 rows per request."""
+    rows: list[dict[str, Any]] = []
+    position = max(start, 0)
+    remaining = max(count, 0)
+    while remaining > 0:
+        size = min(remaining, _PAGE_SIZE)
+        page = [dict(row) for row in list(_question_query(school_id, filters).range(position, position + size - 1).execute().data or [])]
+        rows.extend(page)
+        if len(page) < size:
+            break
+        position += size
+        remaining -= size
+    return rows
+
+
+def _all_questions(school_id: str, filters: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    return _read_range(school_id, filters, 0, 10**9)
+
+
+def list_questions(school_id: str, filters: dict[str, Any] | None = None, skip: int = 0, limit: int = 50) -> list[dict[str, Any]]:
     search_value = (filters or {}).get("search")
     if search_value:
-        resp = q.order("created_at", desc=True).limit(max(skip + limit, 500)).execute()
-        rows = [dict(row) for row in list(resp.data or [])]
-        matched = [row for row in rows if _matches_search(row, search_value)]
+        # Search runs over every question, not only the newest few hundred.
+        matched = [row for row in _all_questions(school_id, filters) if _matches_search(row, search_value)]
         return matched[skip : skip + limit]
-    resp = q.order("created_at", desc=True).range(skip, skip + limit - 1).execute()
-    return resp.data or []
+    return _read_range(school_id, filters, skip, limit)
 
 
 def get_question(question_id: str, school_id: str) -> dict[str, Any] | None:
-    resp = _client().table("qb_questions").select("*").eq("id", question_id).eq("school_id", school_id).single().execute()
-    return resp.data if resp.data else None
+    # .single() raises when no row matches, which turned a missing question into a server error.
+    try:
+        rows = list(
+            _client().table("qb_questions").select("*").eq("id", question_id).eq("school_id", school_id)
+            .eq("is_active", True).limit(1).execute().data or []
+        )
+    except PostgrestAPIError:
+        return None
+    return dict(rows[0]) if rows else None
 
 
 def find_duplicate_question(
@@ -171,7 +192,7 @@ def find_duplicate_question(
     if not normalized_candidate:
         return None
 
-    rows = list_questions(school_id, None, 0, 500)
+    rows = _all_questions(school_id)
     for row in rows:
         row_id = str(row.get("id") or "").strip()
         if exclude_question_id and row_id == exclude_question_id:
@@ -223,9 +244,16 @@ def list_versions(question_id: str, school_id: str, limit: int = 20) -> list[dic
     return resp.data or []
 
 
-def get_version(version_id: str) -> dict[str, Any] | None:
-    resp = _client().table("qb_question_versions").select("*").eq("id", version_id).single().execute()
-    return resp.data if resp.data else None
+def get_version(version_id: str, question_id: str, school_id: str) -> dict[str, Any] | None:
+    """A saved version of this question in this school only."""
+    try:
+        rows = list(
+            _client().table("qb_question_versions").select("*").eq("id", version_id)
+            .eq("question_id", question_id).eq("school_id", school_id).limit(1).execute().data or []
+        )
+    except PostgrestAPIError:
+        return None
+    return dict(rows[0]) if rows else None
 
 
 # ─── Edit History (Audit Log) ────────────────────────────────
@@ -249,3 +277,84 @@ def log_history(question_id: str, school_id: str, action: str, field_changed: st
 def list_history(question_id: str, school_id: str, limit: int = 50) -> list[dict[str, Any]]:
     resp = _client().table("qb_question_history").select("*").eq("question_id", question_id).eq("school_id", school_id).order("created_at", desc=True).limit(limit).execute()
     return resp.data or []
+
+
+# ─── Excel Import ────────────────────────────────────────────
+
+def import_questions_workbook(school_id: str, file_bytes: bytes) -> dict[str, Any]:
+    """Add questions from an .xlsx sheet to this Question Bank (the list the Question Bank page shows).
+
+    Columns: Question, Option A-D, Correct Answer, Difficulty, Subject, Chapter, Topic,
+    Explanation, Marks, Negative Marks. Every row is checked before anything is saved;
+    a question already in the bank (same text) is skipped, not added twice.
+    """
+    from io import BytesIO
+
+    from fastapi import HTTPException
+    from openpyxl import load_workbook
+
+    from app.services.supabase_online_tests import _question_bank_import_row_to_payload
+
+    try:
+        workbook = load_workbook(filename=BytesIO(file_bytes), read_only=True, data_only=True)
+    except Exception as exc:  # noqa: BLE001 - any unreadable file is the same error for the user
+        raise HTTPException(status_code=400, detail="The file could not be read. Upload an .xlsx file.") from exc
+    sheet = workbook.active
+    header_row = next(sheet.iter_rows(min_row=1, max_row=1, values_only=True), None)
+    if not header_row:
+        raise HTTPException(status_code=400, detail="The sheet is empty")
+    headers = [str(value or "").strip() for value in header_row]
+    missing = sorted({"Question", "Correct Answer"} - set(headers))
+    if missing:
+        raise HTTPException(status_code=400, detail=f"Missing required columns: {', '.join(missing)}")
+
+    payloads: list[dict[str, Any]] = []
+    for row_index, values in enumerate(sheet.iter_rows(min_row=2, values_only=True), start=2):
+        if not any(value not in (None, "") for value in values):
+            continue
+        row = {headers[index]: values[index] for index in range(min(len(headers), len(values)))}
+        try:
+            payloads.append(_question_bank_import_row_to_payload(row))
+        except HTTPException as exc:
+            raise HTTPException(status_code=400, detail=f"Row {row_index}: {exc.detail}") from exc
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=f"Row {row_index}: Marks and Negative Marks must be numbers") from exc
+    if not payloads:
+        raise HTTPException(status_code=400, detail="No questions found in the sheet")
+
+    existing = {_normalized_text(row.get("prompt_text")) for row in _all_questions(school_id)}
+    rows_to_insert: list[dict[str, Any]] = []
+    skipped = 0
+    for payload in payloads:
+        key = _normalized_text(payload.get("prompt_text"))
+        if not key or key in existing:
+            skipped += 1
+            continue
+        existing.add(key)
+        metadata = dict(payload.get("metadata") or {})
+        rows_to_insert.append(
+            {
+                "school_id": school_id,
+                "exam_type_slug": "custom",
+                "subject": payload.get("subject"),
+                "chapter": payload.get("chapter"),
+                "topic": payload.get("topic"),
+                "question_type": payload.get("question_type"),
+                "difficulty_level": payload.get("difficulty_level"),
+                "prompt_text": payload.get("prompt_text"),
+                "option_items": payload.get("option_items") or [],
+                "answer_key": payload.get("answer_key") or {},
+                "explanation": payload.get("explanation"),
+                "marks": payload.get("marks"),
+                "negative_marks": payload.get("negative_marks"),
+                "question_image_url": metadata.get("question_image_url"),
+                "status": "draft",
+                "metadata": metadata,
+            }
+        )
+    created = 0
+    for start in range(0, len(rows_to_insert), 200):
+        batch = rows_to_insert[start : start + 200]
+        _client().table("qb_questions").insert(batch).execute()
+        created += len(batch)
+    return {"created_count": created, "skipped_count": skipped}
