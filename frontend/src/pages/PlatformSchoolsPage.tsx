@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { apiService, getRequestErrorMessage } from '@services/api';
 import { usePlatformAdminSchoolStore } from '@store/platformAdminSchool';
-import { DEFAULT_HOME_ROUTE } from '@/contexts/AuthProvider';
+import { SCHOOL_WORKSPACE_LANDING_ROUTE } from '@/contexts/AuthProvider';
 import type { PlatformSchoolSummary } from '@types';
 
 export default function PlatformSchoolsPage() {
@@ -18,7 +18,7 @@ export default function PlatformSchoolsPage() {
     // supported entry point that switches a platform admin from the Platform
     // Workspace into a School Workspace.
     setActiveSchool(school.id, school.name);
-    navigate(DEFAULT_HOME_ROUTE);
+    navigate(SCHOOL_WORKSPACE_LANDING_ROUTE);
   };
 
   const loadSchools = async () => {

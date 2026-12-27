@@ -38,7 +38,7 @@ import { usePlatformAdminSchoolStore } from '@store/platformAdminSchool';
 import { useAppStore } from '@store/app';
 import PlatformAdminSchoolSelector from '@components/PlatformAdminSchoolSelector';
 import PlatformAdminSchoolScopeBanner from '@components/PlatformAdminSchoolScopeBanner';
-import { DEFAULT_HOME_ROUTE, useAuth } from '@/contexts/AuthProvider';
+import { DEFAULT_HOME_ROUTE, isSchoolAdminUser, useAuth } from '@/contexts/AuthProvider';
 import { apiService } from '@services/api';
 import type { UserRole } from '@types';
 import bhavyaAxisLogo from '@/assets/bhavya-axis-logo-removebg-preview.png';
@@ -62,6 +62,7 @@ type MenuSection = {
   roles?: UserRole[];
   path?: string;
   children?: MenuChild[];
+  schoolAdminOnly?: boolean;
 };
 
 /* ── premium design tokens ─────────────────────────────────────────────── */
@@ -247,6 +248,7 @@ export default function Layout({ children }: LayoutProps) {
       name: 'Dashboard',
       icon: LayoutDashboard,
       path: DEFAULT_HOME_ROUTE,
+      schoolAdminOnly: true,
     },
     {
       key: 'academic',
@@ -466,6 +468,7 @@ export default function Layout({ children }: LayoutProps) {
     return rawSections
       .map((section) => {
         if (section.key === 'student-portal' && user?.role !== 'student') return null;
+        if (section.schoolAdminOnly && !isSchoolAdminUser(user)) return null;
         const isSecurityForPlatform = section.key === 'security' && isPlatformAdmin;
         const children =
           isSecurityForPlatform

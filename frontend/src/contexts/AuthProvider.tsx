@@ -268,6 +268,15 @@ export function canPreviewStudentPortal(user?: User | null): boolean {
   return (user.permissions || []).includes('admin_office.students');
 }
 
+/** The school dashboard (/overview) belongs to the school admin only. */
+export function isSchoolAdminUser(user?: User | null): boolean {
+  if (!user || user.role_key === 'platform_admin') return false;
+  return user.role_key === 'school_admin' || user.role === 'admin';
+}
+
+/** Where the main admin lands after opening a school from the platform pages. */
+export const SCHOOL_WORKSPACE_LANDING_ROUTE = '/students/directory';
+
 export function getDefaultRouteForUser(user?: User | null, portalIntent?: PortalIntent): string {
   console.debug('[auth-debug] getDefaultRouteForUser', { userId: user?.id, role: user?.role, role_key: user?.role_key, portalIntent });
   if (!user) return '/login';

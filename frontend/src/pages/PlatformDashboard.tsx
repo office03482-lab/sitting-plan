@@ -1,3 +1,4 @@
+import { SCHOOL_WORKSPACE_LANDING_ROUTE } from '@/contexts/AuthProvider';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Activity, Building2, CalendarCheck, CheckCircle2, Clock3, GraduationCap, ShieldCheck, Users, Wallet, XCircle } from 'lucide-react';
@@ -44,7 +45,7 @@ export default function PlatformDashboard() {
 
   const openCentre = (schoolId: string, schoolName: string) => {
     setActiveSchool(schoolId, schoolName);
-    navigate('/overview');
+    navigate(SCHOOL_WORKSPACE_LANDING_ROUTE);
   };
 
   useEffect(() => {

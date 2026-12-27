@@ -11,7 +11,7 @@ import PlatformAdminRoute from '@components/PlatformAdminRoute';
 import { ParentRoute } from '@components/ParentRoute';
 import { ProtectedRoute } from '@components/ProtectedRoute';
 import { StudentRoute } from '@components/StudentRoute';
-import { DEFAULT_HOME_ROUTE, useAuth } from '@/contexts/AuthProvider';
+import { DEFAULT_HOME_ROUTE, PLATFORM_HOME_ROUTE, isSchoolAdminUser, useAuth } from '@/contexts/AuthProvider';
 import RegistrationError from '@components/RegistrationError';
 
 const AccessControl = lazy(() => import('@pages/AccessControl'));
@@ -120,12 +120,25 @@ function AppShell() {
     return <Navigate to="/force-password-change" replace />;
   }
 
+  // The school dashboard belongs to the school admin. The main admin has the
+  // Platform Dashboard; other staff go to their own first page.
+  const otherHome = getDefaultRoute(user);
+  const schoolDashboardElement = isSchoolAdminUser(user) ? (
+    <Dashboard />
+  ) : user.role_key === 'platform_admin' ? (
+    <Navigate to={PLATFORM_HOME_ROUTE} replace />
+  ) : otherHome && otherHome !== '/' && otherHome !== DEFAULT_HOME_ROUTE ? (
+    <Navigate to={otherHome} replace />
+  ) : (
+    <Dashboard />
+  );
+
   return (
     <Layout>
       <Suspense fallback={<RouteFallback />}>
         <Routes>
           <Route path="/" element={<Navigate to={getDefaultRoute(user)} replace />} />
-        <Route path={DEFAULT_HOME_ROUTE} element={<Dashboard />} />
+        <Route path={DEFAULT_HOME_ROUTE} element={schoolDashboardElement} />
         <Route
           path="/admin-office"
           element={
