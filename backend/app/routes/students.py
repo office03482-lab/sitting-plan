@@ -59,6 +59,7 @@ from app.services.supabase_students import (
     upsert_student as upsert_student_supabase,
 )
 from app.services.bulk_action_requests import create_bulk_action_request, is_platform_admin_user
+from app.services import student_files
 from app.services.scope_engine import PermissionScopeContext, build_scope_context, ensure_school_wide_scope
 import re
 
@@ -142,6 +143,9 @@ def build_student_import_metadata(student_data: dict[str, Any], batch_name: str)
     }
 
     metadata_field_map = {
+        "first_name": "first_name",
+        "middle_name": "middle_name",
+        "last_name": "last_name",
         "sr_no": "sr_no",
         "program": "program",
         "course": "course",
@@ -567,7 +571,7 @@ def _sync_supabase_student_hostel(
 
 
 @router.get("/template/download", responses={200: {"content": {"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {}}}})
-async def download_student_template(
+def download_student_template(
     scope_context: PermissionScopeContext = Depends(require_student_directory_scope),
 ):
     """
@@ -801,8 +805,10 @@ async def import_students(
             if normalized_roll_number in existing_roll_numbers:
                 skipped_count += 1
                 errors.append({
+                    "row": student_data.get("row"),
                     "roll_no": roll_number,
-                    "error": "Student already exists",
+                    "student_name": student_data.get("candidate_name"),
+                    "error": "A student with this roll number is already in the app",
                 })
                 continue
 
@@ -814,9 +820,11 @@ async def import_students(
             ):
                 skipped_count += 1
                 errors.append({
+                    "row": student_data.get("row"),
                     "roll_no": roll_number,
                     "admission_no": admission_no,
-                    "error": "Admission ID already exists",
+                    "student_name": student_data.get("candidate_name"),
+                    "error": "A student with this Admission ID is already in the app",
                 })
                 continue
 
@@ -865,8 +873,9 @@ async def import_students(
                 pending_admission_numbers.add(normalized_admission_no)
                 existing_admission_numbers.add(normalized_admission_no)
 
-        if pending_students:
-            for student_row in pending_students:
+        def _insert_one_by_one(rows: list[dict[str, Any]]) -> None:
+            nonlocal imported_count, skipped_count
+            for student_row in rows:
                 try:
                     insert_rows(supabase, "students", [student_row])
                     imported_count += 1
@@ -879,6 +888,16 @@ async def import_students(
                         "batch": student_row.get("metadata", {}).get("managed_batch"),
                         "error": f"Failed to import student into Supabase: {format_bulk_import_exception(exc)}",
                     })
+
+        IMPORT_CHUNK = 100
+        for start in range(0, len(pending_students), IMPORT_CHUNK):
+            chunk = pending_students[start:start + IMPORT_CHUNK]
+            try:
+                insert_rows(supabase, "students", chunk)
+                imported_count += len(chunk)
+            except Exception:
+                # One bad row fails the whole group: retry this group row by row to find it.
+                _insert_one_by_one(chunk)
     except HTTPException:
         raise
     except Exception as exc:
@@ -897,7 +916,7 @@ async def import_students(
 
 
 @router.post("", response_model=StudentResponse)
-async def create_student(
+def create_student(
     student: StudentCreate,
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
@@ -990,7 +1009,7 @@ async def create_student(
 
 
 @router.get("", response_model=List[StudentResponse])
-async def list_students(
+def list_students(
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
     scope_context: PermissionScopeContext = Depends(require_student_directory_scope),
@@ -1022,7 +1041,7 @@ async def list_students(
 
 
 @router.get("/count")
-async def get_students_count(
+def get_students_count(
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
     scope_context: PermissionScopeContext = Depends(require_student_directory_scope),
@@ -1045,7 +1064,7 @@ async def get_students_count(
     return total
 
 @router.get("/hostel-requests", response_model=List[StudentHostelRequestResponse])
-async def list_hostel_requests(
+def list_hostel_requests(
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
     scope_context: PermissionScopeContext = Depends(require_student_directory_scope),
@@ -1082,7 +1101,7 @@ async def list_hostel_requests(
 
 
 @router.post("/{student_id}/hostel-request", response_model=StudentHostelRequestResponse)
-async def create_or_update_hostel_request(
+def create_or_update_hostel_request(
     student_id: str,
     payload: StudentHostelRequestCreate,
     tenant: TenantContext = Depends(get_tenant_context),
@@ -1157,7 +1176,7 @@ async def create_or_update_hostel_request(
 
 
 @router.post("/hostel-requests/{request_id}/approve", response_model=StudentHostelRequestResponse)
-async def approve_hostel_request(
+def approve_hostel_request(
     request_id: str,
     payload: StudentHostelRequestDecision,
     tenant: TenantContext = Depends(get_tenant_context),
@@ -1250,7 +1269,7 @@ async def approve_hostel_request(
 
 
 @router.post("/hostel-requests/{request_id}/move", response_model=StudentHostelRequestResponse)
-async def move_hostel_allocation(
+def move_hostel_allocation(
     request_id: str,
     payload: StudentHostelRequestDecision,
     tenant: TenantContext = Depends(get_tenant_context),
@@ -1341,7 +1360,7 @@ async def move_hostel_allocation(
 
 
 @router.post("/hostel-requests/{request_id}/reject", response_model=StudentHostelRequestResponse)
-async def reject_hostel_request(
+def reject_hostel_request(
     request_id: str,
     payload: StudentHostelRequestDecision,
     tenant: TenantContext = Depends(get_tenant_context),
@@ -1398,7 +1417,7 @@ async def reject_hostel_request(
     return serialize_hostel_request(request)
 
 @router.post("/hostel-requests/{request_id}/vacate", response_model=StudentHostelRequestResponse)
-async def vacate_hostel_allocation(
+def vacate_hostel_allocation(
     request_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
@@ -1464,7 +1483,7 @@ async def vacate_hostel_allocation(
 
 
 @router.post("/transfer", response_model=StudentBatchTransferResponse)
-async def transfer_students_to_batch(
+def transfer_students_to_batch(
     transfer_data: StudentBatchTransferRequest,
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
@@ -1547,7 +1566,7 @@ async def transfer_students_to_batch(
 
 
 @router.get("/{student_id}", response_model=StudentResponse)
-async def get_student(
+def get_student(
     student_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
@@ -1579,8 +1598,28 @@ async def get_student(
     return serialized_student
 
 
+@router.post("/photo-links")
+def get_student_photo_links(
+    body: dict[str, Any],
+    tenant: TenantContext = Depends(get_tenant_context),
+    scope_context: PermissionScopeContext = Depends(require_student_directory_scope),
+):
+    """Photo links (valid one hour) for the students shown in the directory."""
+    school_id = tenant.school_id
+    requested = [str(item) for item in (body.get("student_ids") or []) if str(item).strip()]
+    if not scope_context.is_school_wide:
+        allowed = {
+            str(row.get("id"))
+            for row in _filter_students_for_scope(
+                [get_student_supabase(school_id, student_id) for student_id in requested[:200]], scope_context
+            )
+        }
+        requested = [student_id for student_id in requested if student_id in allowed]
+    return {"links": student_files.photo_links(school_id, requested)}
+
+
 @router.post("/bulk-delete")
-async def bulk_delete_students(
+def bulk_delete_students(
     payload: StudentBulkDeleteRequest,
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
@@ -1626,7 +1665,7 @@ async def bulk_delete_students(
 
 
 @router.put("/{student_id}", response_model=StudentResponse)
-async def update_student(
+def update_student(
     student_id: str,
     update_data: StudentUpdate,
     tenant: TenantContext = Depends(get_tenant_context),
@@ -1752,8 +1791,53 @@ async def update_student(
     return serialize_student(student)
 
 
+@router.get("/{student_id}/files")
+def get_student_files(
+    student_id: str,
+    tenant: TenantContext = Depends(get_tenant_context),
+    scope_context: PermissionScopeContext = Depends(require_student_directory_scope),
+):
+    """The student's photo and documents, with short-lived links."""
+    school_id = tenant.school_id
+    _enforce_student_scope(scope_context, get_student_supabase(school_id, student_id), "You can only view students in your scope")
+    return student_files.list_student_files(school_id, student_id)
+
+
+@router.post("/{student_id}/files")
+async def upload_student_file(
+    student_id: str,
+    kind: str = Query(..., pattern="^(photo|document)$"),
+    file: UploadFile = File(...),
+    tenant: TenantContext = Depends(get_tenant_context),
+    actor: dict = Depends(get_authenticated_actor_context),
+    scope_context: PermissionScopeContext = Depends(require_student_directory_scope),
+):
+    """Save the student's photo (replaces the old one) or add a document."""
+    school_id = tenant.school_id
+    _enforce_student_scope(scope_context, get_student_supabase(school_id, student_id), "You can only update students in your scope")
+    result = await student_files.upload_student_file(school_id, student_id, kind, file)
+    logger.info(f"Action completed - User ID: {actor.get('user_id')}, School ID: {school_id}, Saved student {kind} for {student_id}")
+    return result
+
+
+@router.delete("/{student_id}/files/{file_id}")
+def delete_student_file(
+    student_id: str,
+    file_id: str,
+    tenant: TenantContext = Depends(get_tenant_context),
+    actor: dict = Depends(get_authenticated_actor_context),
+    scope_context: PermissionScopeContext = Depends(require_student_directory_scope),
+):
+    """Remove the photo (file_id "photo") or one document."""
+    school_id = tenant.school_id
+    _enforce_student_scope(scope_context, get_student_supabase(school_id, student_id), "You can only update students in your scope")
+    student_files.delete_student_file(school_id, student_id, file_id)
+    logger.info(f"Action completed - User ID: {actor.get('user_id')}, School ID: {school_id}, Removed student file {file_id} for {student_id}")
+    return {"message": "File removed"}
+
+
 @router.delete("/{student_id}")
-async def delete_student(
+def delete_student(
     student_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
@@ -1766,13 +1850,15 @@ async def delete_student(
     student = get_student_supabase(school_id, student_id)
     if not scope_context.is_school_wide:
         _enforce_student_scope(scope_context, student, "You can only delete students in your assigned scope")
+    stored_row = student_files._student_row(school_id, student_id)
     delete_student_supabase(school_id, student_id)
+    student_files.remove_all_student_files(stored_row)
     logger.info(f"Action completed - User ID: {actor.get('user_id')}, School ID: {school_id}, Deleted student {student_id}")
     return {"message": "Student deleted"}
 
 
 @router.delete("")
-async def delete_all_students(
+def delete_all_students(
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
     user: User = Depends(get_authenticated_user),

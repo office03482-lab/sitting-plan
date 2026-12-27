@@ -3,7 +3,8 @@ import { apiService } from '@services/api';
 import { useRefDataStore } from '@store/referenceData';
 import { useEffectiveSchoolId } from '@hooks/useEffectiveSchoolId';
 import type { Batch, Student } from '@types';
-import { Plus, Pencil, Trash2, AlertCircle, Search, Filter, X, ArrowUp, ArrowDown, ListOrdered } from 'lucide-react';
+import { contactNumber } from '@utils/studentContact';
+import { Plus, Pencil, Trash2, AlertCircle, Search, X, ArrowUp, ArrowDown, ListOrdered, Layers, School, Users, CheckCircle2 } from 'lucide-react';
 
 const detectStreamFromBatchName = (batchName: string): string => {
   const normalized = batchName
@@ -268,6 +269,8 @@ const BatchManagement: React.FC = () => {
   });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   const [showAddModal, setShowAddModal] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
@@ -294,6 +297,8 @@ const BatchManagement: React.FC = () => {
 
   const effectiveSchoolId = useEffectiveSchoolId();
   const isClassView = selectedCategory === 'class';
+  const itemWord = isClassView ? 'class' : 'batch';
+  const itemWordPlural = isClassView ? 'classes' : 'batches';
   const primaryTotal = isClassView ? categoryTotals.class : categoryTotals.batch;
   const primaryStudentTotal = isClassView ? categoryTotals.classStudents : categoryTotals.batchStudents;
   const secondaryTotal = isClassView ? categoryTotals.batch : categoryTotals.class;
@@ -303,13 +308,24 @@ const BatchManagement: React.FC = () => {
     loadBatches();
   }, [selectedCategory]);
 
-  const loadBatches = async () => {
+  const showNotice = (text: string) => {
+    setNotice(text);
+    window.setTimeout(() => setNotice((current) => (current === text ? null : current)), 3500);
+  };
+
+  /** After a change: drop the cached lists (other pages use them too) and read fresh ones. */
+  const refreshAfterChange = async () => {
+    useRefDataStore.getState().invalidateBatches(effectiveSchoolId);
+    await loadBatches(true);
+  };
+
+  const loadBatches = async (force = false) => {
     try {
       setLoading(true);
       const { getBatches, getStudents } = useRefDataStore.getState();
       const [selectedItems, otherItems, rawStudents] = await Promise.all([
-        getBatches(effectiveSchoolId, selectedCategory),
-        getBatches(effectiveSchoolId, selectedCategory === 'batch' ? 'class' : 'batch'),
+        getBatches(effectiveSchoolId, selectedCategory, force),
+        getBatches(effectiveSchoolId, selectedCategory === 'batch' ? 'class' : 'batch', force),
         getStudents(effectiveSchoolId),
       ]);
       const students = Array.isArray(rawStudents)
@@ -344,7 +360,7 @@ const BatchManagement: React.FC = () => {
       );
       setError(null);
     } catch (err: any) {
-      setError(err.response?.data?.detail || 'Failed to load batches');
+      setError(err.response?.data?.detail || 'Could not load the list. Please refresh.');
     } finally {
       setLoading(false);
     }
@@ -432,16 +448,20 @@ const BatchManagement: React.FC = () => {
     try {
       const payload = buildResolvedBatchPayload(formDataRef.current);
       if (!payload.name) {
-        setError('Batch name cannot be empty');
+        setError(`Please enter the ${itemWord} name.`);
         return;
       }
-
+      setSaving(true);
       await apiService.createBatch(payload, effectiveSchoolId);
       resetForm();
       setShowAddModal(false);
-      loadBatches();
+      setError(null);
+      showNotice(`${payload.name} added.`);
+      await refreshAfterChange();
     } catch (err: any) {
-      setError(err.response?.data?.detail || 'Failed to create batch');
+      setError(err.response?.data?.detail || `The ${itemWord} could not be added.`);
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -452,17 +472,21 @@ const BatchManagement: React.FC = () => {
     try {
       const payload = buildResolvedBatchPayload(formDataRef.current);
       if (!payload.name) {
-        setError('Batch name cannot be empty');
+        setError(`Please enter the ${itemWord} name.`);
         return;
       }
-
+      setSaving(true);
       await apiService.updateBatch(selectedBatch.id, payload, effectiveSchoolId);
       resetForm();
       setShowEditModal(false);
       setSelectedBatch(null);
-      loadBatches();
+      setError(null);
+      showNotice(`${payload.name} saved.`);
+      await refreshAfterChange();
     } catch (err: any) {
-      setError(err.response?.data?.detail || 'Failed to update batch');
+      setError(err.response?.data?.detail || `The ${itemWord} could not be saved.`);
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -470,13 +494,17 @@ const BatchManagement: React.FC = () => {
     if (!selectedBatch) return;
 
     try {
+      setSaving(true);
       await apiService.deleteBatch(selectedBatch.id, effectiveSchoolId);
       setShowDeleteModal(false);
       setDeleteError(null);
+      showNotice(`${selectedBatch.name} deleted.`);
       setSelectedBatch(null);
-      loadBatches();
+      await refreshAfterChange();
     } catch (err: any) {
-      setDeleteError(err.response?.data?.detail || 'Failed to delete batch');
+      setDeleteError(err.response?.data?.detail || `The ${itemWord} could not be deleted.`);
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -521,7 +549,7 @@ const BatchManagement: React.FC = () => {
       setBatchStudents(students);
     } catch (err: any) {
       setBatchStudents([]);
-      setStudentsError(err.response?.data?.detail || 'Failed to load students for this batch');
+      setStudentsError(err.response?.data?.detail || 'Could not load the students.');
     } finally {
       setStudentsLoading(false);
     }
@@ -545,20 +573,22 @@ const BatchManagement: React.FC = () => {
 
   const handleDeleteAllBatches = async () => {
     const confirmed = window.confirm(
-      selectedCategory === 'class'
-        ? 'Delete all classes? Ye tabhi hoga jab kisi class mein student assigned na ho.'
-        : 'Delete all batches? Ye tabhi hoga jab kisi batch mein student assigned na ho.'
+      `Delete all ${batches.length} ${itemWordPlural}? This works only when no ${itemWord} has students. It cannot be undone.`
     );
     if (!confirmed) return;
 
     try {
+      setSaving(true);
       await apiService.deleteAllBatches(effectiveSchoolId, selectedCategory);
       setDeleteError(null);
       setSelectedBatch(null);
-      await loadBatches();
+      setError(null);
+      showNotice(`All ${itemWordPlural} deleted.`);
+      await refreshAfterChange();
     } catch (err: any) {
-      setDeleteError(err.response?.data?.detail || 'Failed to delete all batches');
-      setError(err.response?.data?.detail || 'Failed to delete all batches');
+      setError(err.response?.data?.detail || `The ${itemWordPlural} could not be deleted.`);
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -599,23 +629,26 @@ const BatchManagement: React.FC = () => {
         batch_id: batch.id,
         display_order: index + 1,
       }));
-      const response = await apiService.reorderBatches(payload, effectiveSchoolId, selectedCategory);
-      setBatches(Array.isArray(response.data) ? response.data : []);
+      await apiService.reorderBatches(payload, effectiveSchoolId, selectedCategory);
+      // The server answers with every batch and class; show this tab's list in the new order.
+      setBatches(nextBatches.map((batch, index) => ({ ...batch, display_order: index + 1 })));
+      useRefDataStore.getState().invalidateBatches(effectiveSchoolId);
       setError(null);
     } catch (err: any) {
-      setError(err.response?.data?.detail || 'Batch sequence save nahi ho payi');
-      await loadBatches();
+      setError(err.response?.data?.detail || 'The new order could not be saved.');
+      await loadBatches(true);
     } finally {
       setReorderLoading(false);
     }
   };
 
+  /** Move a row past its visible neighbour (rows hidden by filters are not jumped over). */
   const handleMoveBatch = async (batchId: string | number, direction: 'up' | 'down') => {
+    const visibleIndex = filteredBatches.findIndex((batch) => batch.id === batchId);
+    const neighbour = filteredBatches[direction === 'up' ? visibleIndex - 1 : visibleIndex + 1];
+    if (visibleIndex === -1 || !neighbour) return;
     const currentIndex = batches.findIndex((batch) => batch.id === batchId);
-    if (currentIndex === -1) return;
-    const targetIndex = direction === 'up' ? currentIndex - 1 : currentIndex + 1;
-    if (targetIndex < 0 || targetIndex >= batches.length) return;
-
+    const targetIndex = batches.findIndex((batch) => batch.id === neighbour.id);
     const nextBatches = [...batches];
     [nextBatches[currentIndex], nextBatches[targetIndex]] = [nextBatches[targetIndex], nextBatches[currentIndex]];
     await persistBatchOrder(nextBatches);
@@ -642,595 +675,493 @@ const BatchManagement: React.FC = () => {
     await persistBatchOrder(nextBatches);
   };
 
-  return (
-    <div className="bg-gradient-to-br from-slate-900 to-slate-800 p-4 md:p-6">
-      <div className="mx-auto max-w-6xl">
-        {/* Header */}
-        <div className="mb-6">
-          <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-            <div>
-              <h1 className="mb-2 text-3xl font-bold text-white md:text-4xl">{selectedCategory === 'class' ? 'Class Management' : 'Batch Management'}</h1>
-              <p className="text-slate-300">{selectedCategory === 'class' ? 'Create and manage school classes' : 'Create and manage exam batches'}</p>
+  const filtersOn =
+    Boolean(searchTerm.trim()) ||
+    selectedBatchFilter !== 'all' ||
+    selectedCourseFilter !== 'all' ||
+    selectedProgramFilter !== 'all' ||
+    selectedBatchTypeFilter !== 'all' ||
+    statusFilter !== 'all';
+  const resetFilters = () => {
+    setSearchTerm('');
+    setSelectedBatchFilter('all');
+    setSelectedCourseFilter('all');
+    setSelectedProgramFilter('all');
+    setSelectedBatchTypeFilter('all');
+    setStatusFilter('all');
+  };
+  const activeCount = batches.filter((batch) => batch.is_active).length;
+  const theme = isClassView
+    ? { hero: 'from-emerald-600 via-teal-600 to-cyan-600', accent: 'emerald', button: 'bg-emerald-600 hover:bg-emerald-500', ring: 'focus:border-emerald-400 focus:ring-emerald-100' }
+    : { hero: 'from-indigo-700 via-blue-700 to-sky-600', accent: 'indigo', button: 'bg-indigo-600 hover:bg-indigo-500', ring: 'focus:border-indigo-400 focus:ring-indigo-100' };
+  const inputClass = `w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none transition focus:ring-4 ${theme.ring}`;
+  const labelClass = 'mb-1.5 block text-xs font-semibold text-slate-600';
+
+  const renderForm = (mode: 'add' | 'edit') => (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4">
+      <div className="w-full max-w-2xl overflow-hidden rounded-3xl bg-white shadow-2xl">
+        <div className={`bg-gradient-to-r ${theme.hero} px-6 py-5 text-white`}>
+          <h2 className="text-xl font-bold">
+            {mode === 'add' ? `Add ${isClassView ? 'Class' : 'Batch'}` : `Edit ${isClassView ? 'Class' : 'Batch'}`}
+          </h2>
+          <p className="mt-0.5 text-sm text-white/85">
+            {isClassView
+              ? 'Classes are school classes like 6th, 7th, 8th.'
+              : 'Pick course, program and type; the batch name and details fill in by themselves. You can still edit them.'}
+          </p>
+        </div>
+        <form onSubmit={mode === 'add' ? handleAddBatch : handleUpdateBatch} className="space-y-4 p-6">
+          {error ? (
+            <div className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2.5 text-sm text-rose-700">
+              <AlertCircle size={16} className="mt-0.5 shrink-0" />
+              {error}
             </div>
-            <div className="flex w-full flex-col gap-3 sm:w-auto sm:min-w-[540px] sm:flex-row sm:items-center sm:justify-end">
-              <div className="relative flex-1 sm:min-w-[260px]">
-                <Search size={18} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                <input
-                  type="text"
-                  value={searchTerm}
-                  onChange={(e) => setSearchTerm(e.target.value)}
-                  placeholder={selectedCategory === 'class' ? 'Search class name' : 'Search batch, course, program, type'}
-                  className="h-11 w-full rounded-xl border border-slate-600 bg-slate-900/80 py-2 pl-10 pr-4 text-sm text-white placeholder:text-slate-400 focus:border-blue-500 focus:outline-none"
-                />
+          ) : null}
+          {!isClassView ? (
+            <div className="grid gap-3 sm:grid-cols-3">
+              <div>
+                <label className={labelClass}>Course</label>
+                <select value={formData.course} onChange={(e) => handleStructuredMetaChange({ course: e.target.value as BatchCourse })} className={inputClass}>
+                  <option value="">Select course</option>
+                  <option value="NEET">NEET</option>
+                  <option value="JEE-MAIN">JEE-MAIN</option>
+                  <option value="ADVANCE">ADVANCE</option>
+                  <option value="S.S.B">S.S.B</option>
+                  <option value="General">General</option>
+                </select>
               </div>
-              <button
-                type="button"
-                onClick={handleDeleteAllBatches}
-                disabled={loading || batches.length === 0}
-                className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl border border-red-500/50 bg-red-600/90 px-4 py-3 text-sm font-medium text-white transition-colors hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                <Trash2 size={18} />
-                Delete All
-              </button>
+              <div>
+                <label className={labelClass}>Program</label>
+                <select value={formData.program} onChange={(e) => handleStructuredMetaChange({ program: e.target.value as BatchProgram })} className={inputClass}>
+                  <option value="">Select program</option>
+                  <option value="Medical">Medical</option>
+                  <option value="Non Medical">Non Medical</option>
+                </select>
+              </div>
+              <div>
+                <label className={labelClass}>Batch type</label>
+                <select value={formData.batchType} onChange={(e) => handleStructuredMetaChange({ batchType: e.target.value as BatchTypeValue })} className={inputClass}>
+                  <option value="">Select type</option>
+                  <option value="Dropper">Dropper</option>
+                  <option value="11th">11th</option>
+                  <option value="12th">12th</option>
+                  <option value="Regular">Regular</option>
+                </select>
+              </div>
+            </div>
+          ) : null}
+          <div>
+            <label className={labelClass}>
+              {isClassView ? 'Class name' : 'Batch name'} <span className="text-rose-500">*</span>
+            </label>
+            <input
+              type="text"
+              value={formData.name}
+              onChange={(e) => handleBatchNameChange(e.target.value)}
+              placeholder={isClassView ? 'e.g. 6th, 7th, 8th, 9th, 10th' : 'e.g. Dropper Medical NEET, 11th Non Medical ADVANCE'}
+              className={inputClass}
+              autoFocus
+            />
+            {!isClassView && !streamManuallyChanged && detectStreamFromBatchName(formData.name) ? (
+              <p className="mt-1.5 text-xs font-medium text-emerald-700">Stream found from the name: {detectStreamFromBatchName(formData.name)}</p>
+            ) : null}
+          </div>
+          {!isClassView ? (
+            <div>
+              <label className={labelClass}>Program / course details</label>
+              <input
+                type="text"
+                value={formData.syllabus}
+                onChange={(e) => handleStreamChange(e.target.value)}
+                placeholder="e.g. Medical | NEET | Dropper"
+                className={inputClass}
+              />
+            </div>
+          ) : null}
+          <label className="inline-flex cursor-pointer items-center gap-2 text-sm font-medium text-slate-700">
+            <input
+              type="checkbox"
+              checked={formData.is_active}
+              onChange={(e) => setFormState((current) => ({ ...current, is_active: e.target.checked }))}
+              className="h-4 w-4 rounded border-slate-300"
+            />
+            Active (shown in student forms and filters)
+          </label>
+          <div className="flex justify-end gap-3 border-t border-slate-100 pt-4">
+            <button
+              type="button"
+              onClick={() => {
+                if (mode === 'add') setShowAddModal(false);
+                else {
+                  setShowEditModal(false);
+                  setSelectedBatch(null);
+                }
+                setError(null);
+                resetForm();
+              }}
+              className="rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              Cancel
+            </button>
+            <button type="submit" disabled={saving} className={`rounded-xl px-5 py-2.5 text-sm font-bold text-white disabled:opacity-60 ${theme.button}`}>
+              {saving ? 'Saving…' : mode === 'add' ? `Add ${isClassView ? 'Class' : 'Batch'}` : 'Save Changes'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className={`min-h-full bg-gradient-to-b ${isClassView ? 'from-emerald-50/70' : 'from-indigo-50/70'} via-slate-50 to-sky-50/40 p-4 md:p-6`}>
+      <div className="mx-auto max-w-7xl space-y-5">
+        <section className={`overflow-hidden rounded-[1.75rem] bg-gradient-to-r ${theme.hero} p-6 text-white shadow-lg md:p-8`}>
+          <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
+            <div>
+              <p className="text-sm font-semibold uppercase tracking-[0.28em] text-white/80">Student Management</p>
+              <h1 className="mt-2 text-3xl font-bold">{isClassView ? 'Class Management' : 'Batch Management'}</h1>
+              <p className="mt-2 max-w-2xl text-sm text-white/85">
+                {isClassView
+                  ? 'School classes (6th, 7th, 8th …). Click a class to see its students.'
+                  : 'Coaching batches students are admitted to. Click a batch to see its students.'}
+              </p>
+            </div>
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+              <div className="inline-flex rounded-xl bg-white/15 p-1 ring-1 ring-white/25">
+                <button
+                  type="button"
+                  onClick={() => setSelectedCategory('batch')}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-sm font-semibold transition ${!isClassView ? 'bg-white text-indigo-700 shadow-sm' : 'text-white hover:bg-white/10'}`}
+                >
+                  <Layers size={16} />
+                  Batches
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedCategory('class')}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-sm font-semibold transition ${isClassView ? 'bg-white text-emerald-700 shadow-sm' : 'text-white hover:bg-white/10'}`}
+                >
+                  <School size={16} />
+                  Classes
+                </button>
+              </div>
               <button
                 onClick={() => {
                   resetForm();
                   setError(null);
                   setShowAddModal(true);
                 }}
-                className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 py-3 text-sm font-semibold text-white transition-colors hover:bg-blue-700"
+                className={`inline-flex items-center justify-center gap-2 rounded-xl bg-white px-5 py-2.5 text-sm font-bold shadow-sm hover:bg-white/90 ${isClassView ? 'text-emerald-700' : 'text-indigo-700'}`}
               >
                 <Plus size={18} />
-                {selectedCategory === 'class' ? 'Add Class' : 'Add Batch'}
+                {isClassView ? 'Add Class' : 'Add Batch'}
               </button>
             </div>
           </div>
-          <div className="mt-5 rounded-2xl border border-slate-700 bg-slate-800/70 p-4">
-            <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
-              <div className="inline-flex rounded-xl border border-slate-700 bg-slate-900/70 p-1">
-                <button
-                  type="button"
-                  onClick={() => setSelectedCategory('batch')}
-                  className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${selectedCategory === 'batch' ? 'bg-blue-600 text-white' : 'text-slate-300 hover:bg-slate-700'}`}
-                >
-                  Batches
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSelectedCategory('class')}
-                  className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${selectedCategory === 'class' ? 'bg-emerald-600 text-white' : 'text-slate-300 hover:bg-slate-700'}`}
-                >
-                  Classes
-                </button>
-              </div>
-              <div className="flex flex-wrap gap-3 xl:justify-end">
-                <div className="min-w-[210px] rounded-xl border border-slate-700 bg-slate-900/60 px-4 py-3">
-                  <p className="text-[11px] font-medium uppercase tracking-[0.18em] text-slate-400">
-                    {isClassView ? 'Total Classes' : 'Total Batches'}
-                  </p>
-                  <div className="mt-1 flex items-baseline justify-between gap-3">
-                    <p className="text-2xl font-bold text-white">{primaryTotal}</p>
-                    <p className="text-xs text-slate-400">{primaryStudentTotal} students</p>
-                  </div>
-                </div>
-                <div className="min-w-[210px] rounded-xl border border-slate-700 bg-slate-900/60 px-4 py-3">
-                  <p className="text-[11px] font-medium uppercase tracking-[0.18em] text-slate-400">
-                    Available In {isClassView ? 'Batch Management' : 'Class Management'}
-                  </p>
-                  <div className="mt-1 flex items-baseline justify-between gap-3">
-                    <p className="text-2xl font-bold text-white">{secondaryTotal}</p>
-                    <p className="text-xs text-slate-400">{secondaryLabel}</p>
-                  </div>
-                </div>
-              </div>
+        </section>
+
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {[
+            { label: isClassView ? 'Classes' : 'Batches', value: primaryTotal, hint: `${activeCount} active`, icon: isClassView ? School : Layers, tone: isClassView ? 'from-emerald-500 to-teal-600' : 'from-indigo-500 to-indigo-700' },
+            { label: 'Students in them', value: primaryStudentTotal, hint: isClassView ? 'by class name' : 'by batch', icon: Users, tone: 'from-sky-500 to-cyan-600' },
+            { label: 'Inactive', value: batches.length - activeCount, hint: 'hidden from forms', icon: AlertCircle, tone: 'from-amber-500 to-orange-600' },
+            { label: secondaryLabel, value: secondaryTotal, hint: `in ${isClassView ? 'Batch' : 'Class'} Management`, icon: isClassView ? Layers : School, tone: 'from-violet-500 to-purple-600' },
+          ].map((card) => (
+            <div key={card.label} className={`relative overflow-hidden rounded-2xl bg-gradient-to-br ${card.tone} p-5 text-white shadow-md`}>
+              <card.icon className="absolute -right-3 -top-3 h-20 w-20 opacity-15" />
+              <p className="text-sm font-medium text-white/85">{card.label}</p>
+              <p className="mt-2 text-3xl font-bold">{card.value}</p>
+              <p className="mt-1 text-xs text-white/75">{card.hint}</p>
             </div>
-          </div>
+          ))}
         </div>
 
-        {/* Error Alert */}
-        {error && (
-          <div className="mb-6 p-4 bg-red-500/10 border border-red-500/50 rounded-lg flex items-start gap-3">
-            <AlertCircle size={20} className="text-red-500 flex-shrink-0 mt-0.5" />
-            <div>
-              <p className="text-red-200 font-semibold">Error</p>
-              <p className="text-red-300 text-sm">{error}</p>
-            </div>
+        {notice ? (
+          <div className="flex items-center gap-2 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
+            <CheckCircle2 size={18} />
+            {notice}
           </div>
-        )}
+        ) : null}
+        {error && !showAddModal && !showEditModal ? (
+          <div className="flex items-start justify-between gap-3 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+            <span className="flex items-start gap-2">
+              <AlertCircle size={18} className="mt-0.5 shrink-0" />
+              {error}
+            </span>
+            <button type="button" onClick={() => setError(null)} className="text-rose-500 hover:text-rose-700" aria-label="Dismiss">
+              <X size={16} />
+            </button>
+          </div>
+        ) : null}
 
-        {/* Controls */}
-        <div className="mb-6">
-          <div className="rounded-2xl border border-slate-700 bg-slate-800/70 p-4">
-            <p className="mb-3 text-xs font-medium uppercase tracking-[0.18em] text-slate-400">Filters</p>
-            <div className={`grid gap-2 ${selectedCategory === 'class' ? 'md:grid-cols-3 xl:grid-cols-[minmax(165px,1.15fr)_minmax(145px,0.95fr)_minmax(125px,0.85fr)_138px_158px]' : 'md:grid-cols-3 xl:grid-cols-[minmax(165px,1.25fr)_minmax(128px,0.85fr)_minmax(138px,0.95fr)_minmax(138px,0.95fr)_minmax(138px,0.95fr)_138px_158px]'} xl:items-center`}>
-              <div className="relative">
-                <Filter size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                <select
-                  value={selectedBatchFilter}
-                  onChange={(e) => setSelectedBatchFilter(e.target.value)}
-                  className="h-9 w-full rounded-lg border border-slate-600 bg-slate-900/80 py-1.5 pl-9 pr-2 text-sm text-white focus:border-blue-500 focus:outline-none"
-                >
-                  <option value="all">{selectedCategory === 'class' ? 'All Classes' : 'All Batch Names'}</option>
-                  {batchFilterOptions.map((batchName) => (
-                    <option key={batchName} value={batchName}>
-                      {batchName}
-                    </option>
+        <section className="rounded-[1.75rem] border border-slate-200/70 bg-white p-4 shadow-sm md:p-5">
+          <div className={`grid gap-3 ${isClassView ? 'md:grid-cols-[1.6fr_1fr_1fr]' : 'md:grid-cols-3 xl:grid-cols-[1.6fr_1fr_1fr_1fr_1fr]'}`}>
+            <label className="relative block">
+              <Search size={16} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                placeholder={isClassView ? 'Search class name' : 'Search batch, course, program, type'}
+                className={`${inputClass} pl-10`}
+              />
+            </label>
+            {!isClassView ? (
+              <>
+                <select value={selectedCourseFilter} onChange={(e) => setSelectedCourseFilter(e.target.value)} className={inputClass} aria-label="Course">
+                  <option value="all">All courses</option>
+                  {courseFilterOptions.map((course) => (
+                    <option key={course} value={course}>{course}</option>
                   ))}
                 </select>
-              </div>
-              {selectedCategory === 'batch' ? (
-                <>
-                  <select
-                    value={selectedCourseFilter}
-                    onChange={(e) => setSelectedCourseFilter(e.target.value)}
-                    className="h-9 w-full rounded-lg border border-slate-600 bg-slate-900/80 px-2.5 py-1.5 text-sm text-white focus:border-blue-500 focus:outline-none"
-                  >
-                    <option value="all">All Courses</option>
-                    {courseFilterOptions.map((course) => (
-                      <option key={course} value={course}>
-                        {course}
-                      </option>
-                    ))}
-                  </select>
-                  <select
-                    value={selectedProgramFilter}
-                    onChange={(e) => setSelectedProgramFilter(e.target.value)}
-                    className="h-9 w-full rounded-lg border border-slate-600 bg-slate-900/80 px-2.5 py-1.5 text-sm text-white focus:border-blue-500 focus:outline-none"
-                  >
-                    <option value="all">All Programs</option>
-                    {programFilterOptions.map((program) => (
-                      <option key={program} value={program}>
-                        {program}
-                      </option>
-                    ))}
-                  </select>
-                  <select
-                    value={selectedBatchTypeFilter}
-                    onChange={(e) => setSelectedBatchTypeFilter(e.target.value)}
-                    className="h-9 w-full rounded-lg border border-slate-600 bg-slate-900/80 px-2.5 py-1.5 text-sm text-white focus:border-blue-500 focus:outline-none"
-                  >
-                    <option value="all">All Batch Types</option>
-                    {batchTypeFilterOptions.map((batchType) => (
-                      <option key={batchType} value={batchType}>
-                        {batchType}
-                      </option>
-                    ))}
-                  </select>
-                </>
-              ) : null}
-              <select
-                value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value as 'all' | 'active' | 'inactive')}
-                className="h-9 w-full rounded-lg border border-slate-600 bg-slate-900/80 px-2.5 py-1.5 text-sm text-white focus:border-blue-500 focus:outline-none"
-              >
-                <option value="all">All Status</option>
-                <option value="active">Active Only</option>
-                <option value="inactive">Inactive Only</option>
+                <select value={selectedProgramFilter} onChange={(e) => setSelectedProgramFilter(e.target.value)} className={inputClass} aria-label="Program">
+                  <option value="all">All programs</option>
+                  {programFilterOptions.map((program) => (
+                    <option key={program} value={program}>{program}</option>
+                  ))}
+                </select>
+                <select value={selectedBatchTypeFilter} onChange={(e) => setSelectedBatchTypeFilter(e.target.value)} className={inputClass} aria-label="Batch type">
+                  <option value="all">All batch types</option>
+                  {batchTypeFilterOptions.map((batchType) => (
+                    <option key={batchType} value={batchType}>{batchType}</option>
+                  ))}
+                </select>
+              </>
+            ) : (
+              <select value={selectedBatchFilter} onChange={(e) => setSelectedBatchFilter(e.target.value)} className={inputClass} aria-label="Class">
+                <option value="all">All classes</option>
+                {batchFilterOptions.map((name) => (
+                  <option key={name} value={name}>{name}</option>
+                ))}
               </select>
-              <button
-                type="button"
-                onClick={() => {
-                  setSearchTerm('');
-                  setSelectedBatchFilter('all');
-                  setSelectedCourseFilter('all');
-                  setSelectedProgramFilter('all');
-                  setSelectedBatchTypeFilter('all');
-                  setStatusFilter('all');
-                }}
-                className="flex h-9 items-center justify-center gap-2 rounded-xl border border-slate-600 bg-transparent px-2.5 py-1.5 text-sm font-medium text-slate-200 transition-colors hover:bg-slate-700/70"
-              >
-                <X size={18} />
-                Reset Filters
-              </button>
+            )}
+            <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as 'all' | 'active' | 'inactive')} className={inputClass} aria-label="Status">
+              <option value="all">Active and inactive</option>
+              <option value="active">Active only</option>
+              <option value="inactive">Inactive only</option>
+            </select>
+          </div>
+
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-3 text-sm text-slate-500">
+            <div className="flex items-center gap-3">
+              <span>{loading ? 'Loading…' : `Showing ${filteredBatches.length} of ${batches.length}`}</span>
+              {filtersOn ? (
+                <button type="button" onClick={resetFilters} className="inline-flex items-center gap-1 font-semibold text-indigo-700 hover:text-indigo-900">
+                  <X size={15} />
+                  Clear filters
+                </button>
+              ) : null}
+            </div>
+            <div className="flex flex-wrap gap-2">
               <button
                 type="button"
                 onClick={handleAutoSequence}
                 disabled={reorderLoading || batches.length <= 1}
-                className="flex h-9 items-center justify-center gap-2 rounded-xl border border-slate-600 bg-slate-900/80 px-2.5 py-1.5 text-sm font-medium text-white transition-colors hover:border-slate-500 hover:bg-slate-700/80 disabled:cursor-not-allowed disabled:opacity-60"
+                className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                title={isClassView ? 'Sort classes by class number and section' : 'Sort batches by type, course and name'}
               >
-                <ListOrdered size={18} />
-                {reorderLoading ? 'Saving Sequence...' : 'Auto Sequence'}
+                <ListOrdered size={16} />
+                {reorderLoading ? 'Saving order…' : 'Auto sort'}
+              </button>
+              <button
+                type="button"
+                onClick={handleDeleteAllBatches}
+                disabled={loading || saving || batches.length === 0}
+                className="inline-flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-sm font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+              >
+                <Trash2 size={16} />
+                Delete all
               </button>
             </div>
           </div>
-        </div>
 
-        {/* Batches Table */}
-        {loading ? (
-          <div className="text-center py-12">
-            <p className="text-slate-300">Loading batches...</p>
+          <div className="mt-4">
+            {loading && !batches.length ? (
+              <div className="space-y-2" aria-label="Loading">
+                {Array.from({ length: 5 }).map((_, index) => (
+                  <div key={index} className="h-14 animate-pulse rounded-xl bg-slate-100" />
+                ))}
+              </div>
+            ) : filteredBatches.length === 0 ? (
+              <div className={`rounded-3xl border border-dashed px-6 py-12 text-center ${isClassView ? 'border-emerald-200 bg-emerald-50/40' : 'border-indigo-200 bg-indigo-50/40'}`}>
+                {isClassView ? <School className="mx-auto h-10 w-10 text-emerald-300" /> : <Layers className="mx-auto h-10 w-10 text-indigo-300" />}
+                <p className="mt-3 font-semibold text-slate-800">
+                  {batches.length === 0 ? `No ${itemWordPlural} yet.` : `No ${itemWord} matches these filters.`}
+                </p>
+                <p className="mt-1 text-sm text-slate-500">
+                  {batches.length === 0 ? `Use "Add ${isClassView ? 'Class' : 'Batch'}" to create the first one.` : 'Change the search or clear the filters.'}
+                </p>
+              </div>
+            ) : (
+              <div className="overflow-hidden rounded-2xl border border-slate-200">
+                <div className="max-h-[68vh] overflow-auto">
+                  <table className="w-full min-w-[900px] text-left text-sm">
+                    <thead className={`sticky top-0 z-10 bg-gradient-to-r ${isClassView ? 'from-emerald-50 to-teal-50 text-emerald-900/70' : 'from-indigo-50 to-sky-50 text-indigo-900/70'} text-xs font-bold uppercase tracking-wider`}>
+                      <tr>
+                        <th className="px-4 py-3">#</th>
+                        <th className="px-4 py-3">{isClassView ? 'Class' : 'Batch'}</th>
+                        {!isClassView ? (
+                          <>
+                            <th className="px-4 py-3">Course</th>
+                            <th className="px-4 py-3">Program</th>
+                            <th className="px-4 py-3">Type</th>
+                          </>
+                        ) : null}
+                        <th className="px-4 py-3">Students</th>
+                        <th className="px-4 py-3">Status</th>
+                        <th className="px-4 py-3">Created</th>
+                        <th className="px-4 py-3">Order</th>
+                        <th className="px-4 py-3 text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 bg-white">
+                      {filteredBatches.map((batch, visibleIndex) => {
+                        const meta = parseBatchMeta(batch);
+                        const count = Number(batch.student_count || 0);
+                        return (
+                          <tr key={batch.id} className={visibleIndex % 2 ? 'bg-slate-50/50 hover:bg-indigo-50/40' : 'hover:bg-indigo-50/40'}>
+                            <td className="px-4 py-3 text-slate-400">{visibleIndex + 1}</td>
+                            <td className="px-4 py-3">
+                              <button
+                                type="button"
+                                onClick={() => openStudentsModal(batch)}
+                                className={`text-left font-semibold hover:underline ${isClassView ? 'text-emerald-800' : 'text-indigo-800'}`}
+                                title={`See the students in ${batch.name}`}
+                              >
+                                {batch.name}
+                              </button>
+                              {!isClassView && batch.syllabus ? <div className="mt-0.5 text-xs text-slate-500">{batch.syllabus}</div> : null}
+                            </td>
+                            {!isClassView ? (
+                              <>
+                                <td className="px-4 py-3">
+                                  {meta.course && meta.course !== 'General' ? (
+                                    <span className="rounded-full bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-800 ring-1 ring-amber-100">{meta.course}</span>
+                                  ) : (
+                                    <span className="text-slate-400">{meta.course || '-'}</span>
+                                  )}
+                                </td>
+                                <td className="px-4 py-3">
+                                  {meta.stream && meta.stream !== '-' ? (
+                                    <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ${meta.stream === 'Medical' ? 'bg-rose-50 text-rose-700 ring-rose-100' : 'bg-sky-50 text-sky-700 ring-sky-100'}`}>{meta.stream}</span>
+                                  ) : (
+                                    <span className="text-slate-400">-</span>
+                                  )}
+                                </td>
+                                <td className="px-4 py-3 text-slate-700">{meta.batchType || '-'}</td>
+                              </>
+                            ) : null}
+                            <td className="px-4 py-3">
+                              <button
+                                type="button"
+                                onClick={() => openStudentsModal(batch)}
+                                className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold ${count ? 'bg-sky-100 text-sky-800 hover:bg-sky-200' : 'bg-slate-100 text-slate-500'}`}
+                              >
+                                <Users size={13} />
+                                {count}
+                              </button>
+                            </td>
+                            <td className="px-4 py-3">
+                              <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${batch.is_active ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-600'}`}>
+                                {batch.is_active ? 'Active' : 'Inactive'}
+                              </span>
+                            </td>
+                            <td className="px-4 py-3 text-slate-500">
+                              {batch.created_at ? new Date(batch.created_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '-'}
+                            </td>
+                            <td className="px-4 py-3">
+                              <div className="flex gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => handleMoveBatch(batch.id, 'up')}
+                                  disabled={reorderLoading || visibleIndex === 0}
+                                  className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-30"
+                                  title="Move up"
+                                >
+                                  <ArrowUp size={16} />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleMoveBatch(batch.id, 'down')}
+                                  disabled={reorderLoading || visibleIndex >= filteredBatches.length - 1}
+                                  className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-30"
+                                  title="Move down"
+                                >
+                                  <ArrowDown size={16} />
+                                </button>
+                              </div>
+                            </td>
+                            <td className="px-4 py-3">
+                              <div className="flex justify-end gap-2">
+                                <button
+                                  onClick={() => {
+                                    setError(null);
+                                    openEditModal(batch);
+                                  }}
+                                  className="rounded-lg border border-indigo-200 bg-indigo-50 p-2 text-indigo-700 hover:bg-indigo-100"
+                                  title={`Edit ${itemWord}`}
+                                >
+                                  <Pencil size={15} />
+                                </button>
+                                <button
+                                  onClick={() => openDeleteModal(batch)}
+                                  className="rounded-lg border border-rose-200 bg-rose-50 p-2 text-rose-600 hover:bg-rose-100"
+                                  title={`Delete ${itemWord}`}
+                                >
+                                  <Trash2 size={15} />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
           </div>
-        ) : filteredBatches.length === 0 ? (
-          <div className="text-center py-12 bg-slate-700/50 rounded-lg">
-            <p className="text-slate-300">
-              {batches.length === 0
-                ? selectedCategory === 'class'
-                  ? 'No classes found. Create your first class!'
-                  : 'No batches found. Create your first batch!'
-                : selectedCategory === 'class'
-                  ? 'No classes match the current search/filter.'
-                  : 'No batches match the current search/filter.'}
-            </p>
-          </div>
-        ) : (
-          <div className="overflow-hidden rounded-lg bg-slate-700/50">
-            <div className="max-h-[68vh] overflow-auto">
-              <table className="w-full min-w-[980px]">
-              <thead className="sticky top-0 z-10 bg-slate-600 shadow-sm">
-                <tr>
-                  <th className="px-6 py-3 text-left text-white font-semibold">Seq</th>
-                  <th className="px-6 py-3 text-left text-white font-semibold">{selectedCategory === 'class' ? 'Class Name' : 'Batch Name'}</th>
-                  <th className="px-6 py-3 text-left text-white font-semibold">Course</th>
-                  <th className="px-6 py-3 text-left text-white font-semibold">Stream</th>
-                  <th className="px-6 py-3 text-left text-white font-semibold">{selectedCategory === 'class' ? 'Type' : 'Batch Type'}</th>
-                  <th className="px-6 py-3 text-left text-white font-semibold">Students</th>
-                  <th className="px-6 py-3 text-left text-white font-semibold">Status</th>
-                  <th className="px-6 py-3 text-left text-white font-semibold">Created</th>
-                  <th className="px-6 py-3 text-left text-white font-semibold">Sequence</th>
-                  <th className="px-6 py-3 text-left text-white font-semibold">Actions</th>
-                </tr>
-              </thead>
-                <tbody>
-                  {filteredBatches.map((batch) => {
-                    const meta = parseBatchMeta(batch);
-                    const actualIndex = batches.findIndex((item) => item.id === batch.id);
-                    return (
-                    <tr key={batch.id} className="border-t border-slate-600 hover:bg-slate-600/50 transition-colors">
-                      <td className="px-6 py-4 text-slate-300">{(batch.display_order || actualIndex + 1 || 0)}</td>
-                      <td className="px-6 py-4 text-white font-medium">
-                        <button
-                          type="button"
-                          onClick={() => openStudentsModal(batch)}
-                          className="text-left text-white transition hover:text-blue-300 hover:underline"
-                          title={`${batch.name} ke students dekhein`}
-                        >
-                          {batch.name}
-                        </button>
-                        {selectedCategory === 'batch' && batch.syllabus ? <div className="mt-1 text-xs text-slate-400">{batch.syllabus}</div> : null}
-                      </td>
-                      <td className="px-6 py-4 text-slate-300">{selectedCategory === 'class' ? '-' : meta.course}</td>
-                      <td className="px-6 py-4 text-slate-300">{selectedCategory === 'class' ? '-' : meta.stream}</td>
-                      <td className="px-6 py-4 text-slate-300">{selectedCategory === 'class' ? 'Class' : meta.batchType}</td>
-                      <td className="px-6 py-4 text-slate-300">{batch.student_count || 0}</td>
-                      <td className="px-6 py-4">
-                        <span
-                          className={`px-3 py-1 rounded-full text-sm font-medium ${
-                            batch.is_active
-                              ? 'bg-green-500/20 text-green-200'
-                              : 'bg-gray-500/20 text-gray-200'
-                          }`}
-                        >
-                          {batch.is_active ? 'Active' : 'Inactive'}
-                        </span>
-                      </td>
-                      <td className="px-6 py-4 text-slate-300">
-                        {new Date(batch.created_at).toLocaleDateString()}
-                      </td>
-                      <td className="px-6 py-4">
-                        <div className="flex gap-2">
-                          <button
-                            type="button"
-                            onClick={() => handleMoveBatch(batch.id, 'up')}
-                            disabled={reorderLoading || actualIndex <= 0}
-                            className="rounded p-2 text-slate-300 transition-colors hover:bg-slate-600 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
-                            title="Move up"
-                          >
-                            <ArrowUp size={16} />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleMoveBatch(batch.id, 'down')}
-                            disabled={reorderLoading || actualIndex === -1 || actualIndex >= batches.length - 1}
-                            className="rounded p-2 text-slate-300 transition-colors hover:bg-slate-600 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
-                            title="Move down"
-                          >
-                            <ArrowDown size={16} />
-                          </button>
-                        </div>
-                      </td>
-                      <td className="px-6 py-4">
-                        <div className="flex gap-2">
-                          <button
-                            onClick={() => openEditModal(batch)}
-                            className="p-2 text-slate-300 hover:text-white hover:bg-slate-600 rounded transition-colors"
-                            title="Edit batch"
-                          >
-                            <Pencil size={18} />
-                          </button>
-                          <button
-                            onClick={() => openDeleteModal(batch)}
-                            className="p-2 text-red-300 hover:text-red-100 hover:bg-red-900/30 rounded transition-colors"
-                            title="Delete batch"
-                          >
-                            <Trash2 size={18} />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  )})}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        )}
+        </section>
       </div>
 
-      {/* Add Batch Modal */}
-      {showAddModal && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
-          <div className="bg-slate-700 rounded-lg p-6 max-w-md w-full">
-            <h2 className="text-xl font-bold text-white mb-4">{selectedCategory === 'class' ? 'Add New Class' : 'Add New Batch'}</h2>
-            <form onSubmit={handleAddBatch}>
-              {selectedCategory === 'batch' ? (
-              <div className="mb-4 grid gap-4 md:grid-cols-3">
-                <div>
-                  <label className="block text-slate-300 font-medium mb-2">Course</label>
-                  <select
-                    value={formData.course}
-                    onChange={(e) => handleStructuredMetaChange({ course: e.target.value as BatchCourse })}
-                    className="w-full px-4 py-2 bg-slate-600 text-white rounded border border-slate-500 focus:border-blue-500 focus:outline-none"
-                  >
-                    <option value="">Select course</option>
-                    <option value="NEET">NEET</option>
-                    <option value="JEE-MAIN">JEE-MAIN</option>
-                    <option value="ADVANCE">ADVANCE</option>
-                    <option value="S.S.B">S.S.B</option>
-                    <option value="General">General</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-slate-300 font-medium mb-2">Program</label>
-                  <select
-                    value={formData.program}
-                    onChange={(e) => handleStructuredMetaChange({ program: e.target.value as BatchProgram })}
-                    className="w-full px-4 py-2 bg-slate-600 text-white rounded border border-slate-500 focus:border-blue-500 focus:outline-none"
-                  >
-                    <option value="">Select program</option>
-                    <option value="Medical">Medical</option>
-                    <option value="Non Medical">Non Medical</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-slate-300 font-medium mb-2">Batch Type</label>
-                  <select
-                    value={formData.batchType}
-                    onChange={(e) => handleStructuredMetaChange({ batchType: e.target.value as BatchTypeValue })}
-                    className="w-full px-4 py-2 bg-slate-600 text-white rounded border border-slate-500 focus:border-blue-500 focus:outline-none"
-                  >
-                    <option value="">Select type</option>
-                    <option value="Dropper">Dropper</option>
-                    <option value="11th">11th</option>
-                    <option value="12th">12th</option>
-                    <option value="Regular">Regular</option>
-                  </select>
-                </div>
-              </div>
-              ) : null}
-              <div className="mb-4">
-                <label className="block text-slate-300 font-medium mb-2">{selectedCategory === 'class' ? 'Class Name' : 'Batch Name'}</label>
-                <input
-                  type="text"
-                  value={formData.name}
-                  onChange={(e) => handleBatchNameChange(e.target.value)}
-                  placeholder={selectedCategory === 'class' ? 'e.g., 6th, 7th, 8th, 9th, 10th' : 'e.g., Dropper Medical Alpha, 11th Non Medical Advance, 12th Medical SSB'}
-                  className="w-full px-4 py-2 bg-slate-600 text-white rounded border border-slate-500 focus:border-blue-500 focus:outline-none"
-                />
-                {selectedCategory === 'batch' && !streamManuallyChanged && detectStreamFromBatchName(formData.name) ? (
-                  <p className="mt-2 text-xs text-emerald-300">
-                    Auto-detected stream: {detectStreamFromBatchName(formData.name)}
-                  </p>
-                ) : null}
-              </div>
-              {selectedCategory === 'batch' ? (
-              <div className="mb-4">
-                <label className="block text-slate-300 font-medium mb-2">Program / Course Metadata</label>
-                <input
-                  type="text"
-                  value={formData.syllabus}
-                  onChange={(e) => handleStreamChange(e.target.value)}
-                  placeholder="e.g., Medical | NEET | Dropper"
-                  className="w-full px-4 py-2 bg-slate-600 text-white rounded border border-slate-500 focus:border-blue-500 focus:outline-none"
-                />
-                <p className="mt-2 text-xs text-slate-400">
-                  Course, program aur type select karoge to name aur metadata auto-fill ho jayega. Zarurat ho to manually bhi edit kar sakte ho.
-                </p>
-              </div>
-              ) : null}
-              <div className="mb-6 flex items-center">
-                <input
-                  type="checkbox"
-                  id="add_is_active"
-                  checked={formData.is_active}
-                  onChange={(e) => setFormState((current) => ({ ...current, is_active: e.target.checked }))}
-                  className="w-4 h-4 rounded"
-                />
-                <label htmlFor="add_is_active" className="ml-2 text-slate-300">
-                  Active
-                </label>
-              </div>
-              <div className="flex gap-3">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowAddModal(false);
-                    resetForm();
-                  }}
-                  className="flex-1 px-4 py-2 bg-slate-600 hover:bg-slate-500 text-white rounded transition-colors"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="flex-1 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded transition-colors"
-                >
-                  {selectedCategory === 'class' ? 'Add Class' : 'Add Batch'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      {showAddModal ? renderForm('add') : null}
+      {showEditModal && selectedBatch ? renderForm('edit') : null}
 
-      {/* Edit Batch Modal */}
-      {showEditModal && selectedBatch && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
-          <div className="bg-slate-700 rounded-lg p-6 max-w-md w-full">
-            <h2 className="text-xl font-bold text-white mb-4">{selectedCategory === 'class' ? 'Edit Class' : 'Edit Batch'}</h2>
-            <form onSubmit={handleUpdateBatch}>
-              {selectedCategory === 'batch' ? (
-              <div className="mb-4 grid gap-4 md:grid-cols-3">
-                <div>
-                  <label className="block text-slate-300 font-medium mb-2">Course</label>
-                  <select
-                    value={formData.course}
-                    onChange={(e) => handleStructuredMetaChange({ course: e.target.value as BatchCourse })}
-                    className="w-full px-4 py-2 bg-slate-600 text-white rounded border border-slate-500 focus:border-blue-500 focus:outline-none"
-                  >
-                    <option value="">Select course</option>
-                    <option value="NEET">NEET</option>
-                    <option value="JEE-MAIN">JEE-MAIN</option>
-                    <option value="ADVANCE">ADVANCE</option>
-                    <option value="S.S.B">S.S.B</option>
-                    <option value="General">General</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-slate-300 font-medium mb-2">Program</label>
-                  <select
-                    value={formData.program}
-                    onChange={(e) => handleStructuredMetaChange({ program: e.target.value as BatchProgram })}
-                    className="w-full px-4 py-2 bg-slate-600 text-white rounded border border-slate-500 focus:border-blue-500 focus:outline-none"
-                  >
-                    <option value="">Select program</option>
-                    <option value="Medical">Medical</option>
-                    <option value="Non Medical">Non Medical</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-slate-300 font-medium mb-2">Batch Type</label>
-                  <select
-                    value={formData.batchType}
-                    onChange={(e) => handleStructuredMetaChange({ batchType: e.target.value as BatchTypeValue })}
-                    className="w-full px-4 py-2 bg-slate-600 text-white rounded border border-slate-500 focus:border-blue-500 focus:outline-none"
-                  >
-                    <option value="">Select type</option>
-                    <option value="Dropper">Dropper</option>
-                    <option value="11th">11th</option>
-                    <option value="12th">12th</option>
-                    <option value="Regular">Regular</option>
-                  </select>
-                </div>
-              </div>
-              ) : null}
-              <div className="mb-4">
-                <label className="block text-slate-300 font-medium mb-2">{selectedCategory === 'class' ? 'Class Name' : 'Batch Name'}</label>
-                <input
-                  type="text"
-                  value={formData.name}
-                  onChange={(e) => handleBatchNameChange(e.target.value)}
-                  placeholder={selectedCategory === 'class' ? 'e.g., 6th, 7th, 8th, 9th, 10th' : 'e.g., Dropper Medical Alpha, 11th Non Medical Advance, 12th Medical SSB'}
-                  className="w-full px-4 py-2 bg-slate-600 text-white rounded border border-slate-500 focus:border-blue-500 focus:outline-none"
-                />
-                {selectedCategory === 'batch' && !streamManuallyChanged && detectStreamFromBatchName(formData.name) ? (
-                  <p className="mt-2 text-xs text-emerald-300">
-                    Auto-detected stream: {detectStreamFromBatchName(formData.name)}
-                  </p>
-                ) : null}
-              </div>
-              {selectedCategory === 'batch' ? (
-              <div className="mb-4">
-                <label className="block text-slate-300 font-medium mb-2">Program / Course Metadata</label>
-                <input
-                  type="text"
-                  value={formData.syllabus}
-                  onChange={(e) => handleStreamChange(e.target.value)}
-                  placeholder="e.g., Medical | NEET | Dropper"
-                  className="w-full px-4 py-2 bg-slate-600 text-white rounded border border-slate-500 focus:border-blue-500 focus:outline-none"
-                />
-                <p className="mt-2 text-xs text-slate-400">
-                  Structured fields se batch naming aur metadata dono sync ho jayenge. Zarurat ho to manually correct kar sakte ho.
-                </p>
-              </div>
-              ) : null}
-              <div className="mb-6 flex items-center">
-                <input
-                  type="checkbox"
-                  id="edit_is_active"
-                  checked={formData.is_active}
-                  onChange={(e) => setFormState((current) => ({ ...current, is_active: e.target.checked }))}
-                  className="w-4 h-4 rounded"
-                />
-                <label htmlFor="edit_is_active" className="ml-2 text-slate-300">
-                  Active
-                </label>
-              </div>
-              <div className="flex gap-3">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowEditModal(false);
-                    setSelectedBatch(null);
-                    resetForm();
-                  }}
-                  className="flex-1 px-4 py-2 bg-slate-600 hover:bg-slate-500 text-white rounded transition-colors"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="flex-1 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded transition-colors"
-                >
-                  Update
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Delete Confirmation Modal */}
       {showDeleteModal && selectedBatch && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
-          <div className="bg-slate-700 rounded-lg p-6 max-w-md w-full">
-            <h2 className="text-xl font-bold text-white mb-4">{selectedCategory === 'class' ? 'Delete Class?' : 'Delete Batch?'}</h2>
-            {deleteError && (
-              <div className="mb-4 p-3 bg-red-500/10 border border-red-500/50 rounded text-red-300 text-sm">
-                {deleteError}
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4">
+          <div className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl">
+            <div className="flex items-center gap-3">
+              <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-rose-100 text-rose-600">
+                <Trash2 size={20} />
+              </span>
+              <h2 className="text-xl font-bold text-slate-900">Delete {selectedBatch.name}?</h2>
+            </div>
+            {deleteError ? (
+              <div className="mt-4 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">{deleteError}</div>
+            ) : Number(selectedBatch.student_count || 0) > 0 ? (
+              <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+                This {itemWord} has {selectedBatch.student_count} student(s). Move them to another {itemWord} first (Student Management → transfer), then delete.
               </div>
+            ) : (
+              <p className="mt-4 text-sm text-slate-600">It has no students. This cannot be undone.</p>
             )}
-            {!deleteError && (
-              <>
-                <p className="text-slate-300 mb-4">
-                  Are you sure you want to delete &quot;{selectedBatch.name}&quot;?
-                </p>
-                {selectedBatch.student_count! > 0 && (
-                  <div className="mb-4 p-3 bg-yellow-500/10 border border-yellow-500/50 rounded text-yellow-300 text-sm">
-                    This {selectedCategory === 'class' ? 'class' : 'batch'} contains {selectedBatch.student_count} student(s). Please reassign them before deleting.
-                  </div>
-                )}
-              </>
-            )}
-            <div className="flex gap-3">
+            <div className="mt-6 flex justify-end gap-3">
               <button
                 onClick={() => {
                   setShowDeleteModal(false);
                   setSelectedBatch(null);
                   resetForm();
                 }}
-                className="flex-1 px-4 py-2 bg-slate-600 hover:bg-slate-500 text-white rounded transition-colors"
+                className="rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
               >
                 Cancel
               </button>
               <button
                 onClick={handleDeleteBatch}
-                disabled={selectedBatch.student_count! > 0}
-                className={`flex-1 px-4 py-2 rounded transition-colors ${
-                  selectedBatch.student_count! > 0
-                    ? 'bg-red-900/30 text-red-300 cursor-not-allowed'
-                    : 'bg-red-600 hover:bg-red-700 text-white'
-                }`}
+                disabled={saving || Number(selectedBatch.student_count || 0) > 0}
+                className="rounded-xl bg-rose-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-rose-500 disabled:cursor-not-allowed disabled:bg-rose-200"
               >
-                {selectedBatch.student_count! > 0 ? 'Cannot Delete' : 'Delete'}
+                {saving ? 'Deleting…' : Number(selectedBatch.student_count || 0) > 0 ? 'Cannot delete' : 'Delete'}
               </button>
             </div>
           </div>
@@ -1238,91 +1169,78 @@ const BatchManagement: React.FC = () => {
       )}
 
       {showStudentsModal && studentOverlayBatch && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-          <div className="max-h-[85vh] w-full max-w-5xl overflow-hidden rounded-2xl bg-slate-800 shadow-2xl">
-            <div className="flex items-start justify-between gap-4 border-b border-slate-700 px-6 py-5">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4" onClick={closeStudentsModal}>
+          <div className="flex max-h-[88vh] w-full max-w-5xl flex-col overflow-hidden rounded-3xl bg-white shadow-2xl" onClick={(event) => event.stopPropagation()}>
+            <div className={`flex items-start justify-between gap-4 bg-gradient-to-r ${theme.hero} px-6 py-5 text-white`}>
               <div>
-                <h2 className="text-2xl font-bold text-white">{studentOverlayBatch.name}</h2>
-                <p className="mt-1 text-sm text-slate-300">
-                  Is {selectedCategory === 'class' ? 'class' : 'batch'} ke students overlay mein yahan show ho rahe hain.
-                </p>
-                <p className="mt-2 text-xs text-slate-400">
-                  Total shown: {batchStudents.length}
-                  {studentOverlayBatch.student_count != null ? ` / ${studentOverlayBatch.student_count}` : ''}
+                <p className="text-xs font-semibold uppercase tracking-[0.24em] text-white/80">{isClassView ? 'Class' : 'Batch'} students</p>
+                <h2 className="mt-1 text-2xl font-bold">{studentOverlayBatch.name}</h2>
+                <p className="mt-1 text-sm text-white/85">
+                  {studentsLoading ? 'Loading…' : `${filteredBatchStudents.length} of ${batchStudents.length} students shown`}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={closeStudentsModal}
-                className="rounded-full p-2 text-slate-300 transition hover:bg-slate-700 hover:text-white"
-                title="Close"
-              >
+              <button type="button" onClick={closeStudentsModal} className="rounded-full p-2 text-white/80 hover:bg-white/15" title="Close">
                 <X size={20} />
               </button>
             </div>
 
-            <div className="max-h-[calc(85vh-104px)] overflow-auto px-6 py-5">
+            <div className="flex-1 overflow-auto p-5">
               {studentsLoading ? (
-                <div className="rounded-xl border border-slate-700 bg-slate-900/40 px-4 py-10 text-center text-slate-300">
-                  Loading students...
+                <div className="space-y-2">
+                  {Array.from({ length: 6 }).map((_, index) => (
+                    <div key={index} className="h-10 animate-pulse rounded-lg bg-slate-100" />
+                  ))}
                 </div>
               ) : studentsError ? (
-                <div className="rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-4 text-sm text-red-200">
-                  {studentsError}
-                </div>
+                <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">{studentsError}</div>
               ) : batchStudents.length === 0 ? (
-                <div className="rounded-xl border border-slate-700 bg-slate-900/40 px-4 py-10 text-center text-slate-300">
-                  Is {selectedCategory === 'class' ? 'class' : 'batch'} mein abhi koi student available nahi hai.
-                </div>
+                <div className="rounded-2xl border border-dashed border-slate-200 px-4 py-10 text-center text-slate-500">No students in this {itemWord} yet.</div>
               ) : (
                 <div className="space-y-4">
-                  <div className="relative max-w-md">
-                    <Search className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
+                  <label className="relative block max-w-md">
+                    <Search className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
                     <input
                       type="text"
                       value={studentOverlaySearch}
                       onChange={(event) => setStudentOverlaySearch(event.target.value)}
-                      placeholder="Search student by name, roll no, father name, class, phone..."
-                      className="w-full rounded-xl border border-slate-600 bg-slate-900/60 py-3 pl-11 pr-4 text-sm text-white outline-none transition placeholder:text-slate-400 focus:border-cyan-400 focus:ring-2 focus:ring-cyan-400/30"
+                      placeholder="Search name, roll no, father, phone…"
+                      className={`${inputClass} pl-10`}
                     />
-                  </div>
-
+                  </label>
                   {filteredBatchStudents.length === 0 ? (
-                    <div className="rounded-xl border border-slate-700 bg-slate-900/40 px-4 py-10 text-center text-slate-300">
-                      Search ke hisaab se koi student nahi mila.
-                    </div>
+                    <div className="rounded-2xl border border-dashed border-slate-200 px-4 py-10 text-center text-slate-500">No student matches the search.</div>
                   ) : (
-                    <div className="overflow-hidden rounded-xl border border-slate-700">
-                      <div className="max-h-[52vh] overflow-auto">
-                        <table className="w-full min-w-[900px]">
-                        <thead className="sticky top-0 z-10 bg-slate-700/95 backdrop-blur">
+                    <div className="overflow-hidden rounded-2xl border border-slate-200">
+                      <table className="w-full min-w-[760px] text-left text-sm">
+                        <thead className="sticky top-0 bg-slate-50 text-xs font-bold uppercase tracking-wider text-slate-500">
                           <tr>
-                            <th className="px-4 py-3 text-left text-sm font-semibold text-white">Roll No</th>
-                            <th className="px-4 py-3 text-left text-sm font-semibold text-white">Student Name</th>
-                            <th className="px-4 py-3 text-left text-sm font-semibold text-white">Father Name</th>
-                            <th className="px-4 py-3 text-left text-sm font-semibold text-white">Class / Section</th>
-                            <th className="px-4 py-3 text-left text-sm font-semibold text-white">Phone</th>
-                            <th className="px-4 py-3 text-left text-sm font-semibold text-white">Email</th>
-                            <th className="px-4 py-3 text-left text-sm font-semibold text-white">Status</th>
+                            <th className="px-4 py-2.5">Roll No</th>
+                            <th className="px-4 py-2.5">Student</th>
+                            <th className="px-4 py-2.5">Father</th>
+                            <th className="px-4 py-2.5">Class / Section</th>
+                            <th className="px-4 py-2.5">Phone</th>
+                            <th className="px-4 py-2.5">Status</th>
                           </tr>
                         </thead>
-                        <tbody>
+                        <tbody className="divide-y divide-slate-100">
                           {filteredBatchStudents.map((student) => (
-                            <tr key={student.id} className="border-t border-slate-700 bg-slate-800/80">
-                              <td className="px-4 py-3 text-sm text-slate-200">{student.roll_number || '-'}</td>
-                              <td className="px-4 py-3 text-sm font-medium text-white">{student.name || '-'}</td>
-                              <td className="px-4 py-3 text-sm text-slate-300">{student.father_name || '-'}</td>
-                              <td className="px-4 py-3 text-sm text-slate-300">{[student.class_name, student.section].filter(Boolean).join(' | ') || '-'}</td>
-                              <td className="px-4 py-3 text-sm text-slate-300">{student.phone || '-'}</td>
-                              <td className="px-4 py-3 text-sm text-slate-300">{student.email || '-'}</td>
-                              <td className="px-4 py-3 text-sm text-slate-300">
-                                <span
-                                  className={`rounded-full px-3 py-1 text-xs font-medium ${
-                                    student.is_active
-                                      ? 'bg-emerald-500/20 text-emerald-200'
-                                      : 'bg-slate-500/20 text-slate-200'
-                                  }`}
-                                >
+                            <tr key={student.id} className="hover:bg-slate-50">
+                              <td className="px-4 py-2.5 font-medium text-indigo-700">{student.roll_number || '-'}</td>
+                              <td className="px-4 py-2.5 font-semibold text-slate-900">{student.name || '-'}</td>
+                              <td className="px-4 py-2.5 text-slate-700">{student.father_name || '-'}</td>
+                              <td className="px-4 py-2.5 text-slate-700">{[student.class_name, student.section].filter(Boolean).join(' | ') || '-'}</td>
+                              <td className="px-4 py-2.5 text-slate-700">
+                                {contactNumber(student) ? (
+                                  <>
+                                    {contactNumber(student)?.number}
+                                    <span className="ml-1 text-xs text-slate-400">({contactNumber(student)?.whose})</span>
+                                  </>
+                                ) : (
+                                  '-'
+                                )}
+                              </td>
+                              <td className="px-4 py-2.5">
+                                <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${student.is_active ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-600'}`}>
                                   {student.is_active ? 'Active' : 'Inactive'}
                                 </span>
                               </td>
@@ -1330,7 +1248,6 @@ const BatchManagement: React.FC = () => {
                           ))}
                         </tbody>
                       </table>
-                      </div>
                     </div>
                   )}
                 </div>

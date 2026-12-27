@@ -6,7 +6,7 @@ from typing import Any
 
 from fastapi import HTTPException
 
-from app.services.supabase_admin import get_supabase_admin_client
+from app.services.supabase_admin import fetch_all, get_supabase_admin_client
 from app.utils.academic_batches import looks_like_academic_batch_name, split_batch_to_class_section
 
 
@@ -86,14 +86,20 @@ def _load_batch_counts(school_id: str, batch_rows: list[dict[str, Any]]) -> dict
     }
     counts_by_batch_id = {batch_id: 0 for batch_id in batch_rows_by_id}
 
-    query = (
-        get_supabase_admin_client()
-        .table("students")
-        .select("id, batch_id, class_name")
-        .eq("school_id", school_id)
+    # All students, not only the first 1000 (a capped list under-counts, and the delete
+    # check could then allow deleting a batch that still has students).
+    student_rows = fetch_all(
+        get_supabase_admin_client(),
+        "students",
+        select="id, batch_id, class_name",
+        filters={"school_id": school_id},
     )
-    student_rows = list(query.execute().data or [])
     regular_batch_id_set = set(regular_batch_ids)
+    class_batch_id_by_name = {
+        _normalize_name(batch_row.get("name")): batch_id
+        for batch_id, batch_row in batch_rows_by_id.items()
+        if _normalize_category(batch_row.get("category")) == "class"
+    }
 
     for student in student_rows:
         batch_id = str(student.get("batch_id") or "").strip()
@@ -101,15 +107,7 @@ def _load_batch_counts(school_id: str, batch_rows: list[dict[str, Any]]) -> dict
         if batch_id and batch_id in regular_batch_id_set:
             counts_by_batch_id[batch_id] = counts_by_batch_id.get(batch_id, 0) + 1
         elif class_name and class_name in class_names:
-            target_batch = next(
-                (
-                    batch_id
-                    for batch_id, batch_row in batch_rows_by_id.items()
-                    if _normalize_category(batch_row.get("category")) == "class"
-                    and _normalize_name(batch_row.get("name")) == class_name
-                ),
-                None,
-            )
+            target_batch = class_batch_id_by_name.get(class_name)
             if target_batch:
                 counts_by_batch_id[target_batch] = counts_by_batch_id.get(target_batch, 0) + 1
 
@@ -145,7 +143,7 @@ def _ensure_unique_name(
         .select("id, name")
         .eq("school_id", school_id)
         .eq("category", category)
-        .ilike("name", name)
+        .ilike("name", name.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_"))
         .limit(10)
     )
     rows = list(query.execute().data or [])

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react';
-import { Upload, Download, RefreshCw, CheckCircle, XCircle, AlertTriangle, Edit2, Trash2, Plus, Camera, ExternalLink, FileText, X, Eye } from 'lucide-react';
+import { Upload, Download, RefreshCw, CheckCircle, AlertTriangle, Edit2, Trash2, Plus, Camera, ExternalLink, FileText, X, Eye, CalendarDays, UserRound, GraduationCap, Bus, School, Users, HeartHandshake, ShieldCheck, Link2, PhoneCall, MessageCircle, MapPin, BookUser, Info, type LucideIcon } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useAppStore } from '@store/app';
 import { useAuthStore } from '@store/auth';
@@ -10,6 +10,7 @@ import { useEffectiveSchoolId } from '@hooks/useEffectiveSchoolId';
 import type {
   Student,
   StudentImportResponse,
+  StudentSavedDocument,
   Batch,
   Hostel,
   ParentGuardianLink,
@@ -18,6 +19,7 @@ import type {
   BulkPortalCredentialRow,
 } from '@types';
 import { looksLikeAcademicBatchName } from '@utils/academicBatches';
+import { formToStudentDetails, studentDetailsToForm } from '@utils/studentDetails';
 import {
   readEduPayAdmissionRequests,
   upsertEduPayAdmissionRequest,
@@ -172,8 +174,8 @@ const studentInitialForm: StudentFormState = {
 };
 
 const studentInputClass =
-  'w-full rounded-lg border border-[#d8e2ec] bg-white px-3 py-2.5 text-sm text-slate-900 outline-none transition focus:border-[#d58a17] focus:ring-2 focus:ring-[#f7d9a8]';
-const studentLabelClass = 'mb-1.5 block text-[12px] font-semibold text-slate-700';
+  'w-full rounded-xl border border-slate-200 bg-slate-50/60 px-3 py-2.5 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 hover:border-slate-300 focus:border-indigo-400 focus:bg-white focus:ring-4 focus:ring-indigo-100';
+const studentLabelClass = 'mb-1.5 block text-[12px] font-semibold text-slate-600';
 const DEFAULT_SESSION_OPTIONS = ['Apr 2026 - Mar 2027', 'Apr 2027 - Mar 2028'];
 
 const normalizeBatchText = (value: string): string =>
@@ -313,21 +315,74 @@ const calculateAgeAsOfToday = (dob: string) => {
   return `${years} year${years === 1 ? '' : 's'}${months > 0 ? ` ${months} month${months === 1 ? '' : 's'}` : ''}`;
 };
 
+const STUDENT_SECTION_STYLES: Record<string, { icon: LucideIcon; tone: string; hint?: string }> = {
+  'Academic Year': { icon: CalendarDays, tone: 'indigo', hint: 'Session the student is joining' },
+  'Personal Details': { icon: UserRound, tone: 'sky', hint: 'Name, date of birth, contact and photo' },
+  'Academic & Fee Schedule Details': { icon: GraduationCap, tone: 'amber', hint: 'Course, batch, class and roll number' },
+  'Transport Details': { icon: Bus, tone: 'teal' },
+  'Previous School / College Details': { icon: School, tone: 'violet' },
+  'Family Details': { icon: Users, tone: 'rose', hint: 'Father and mother' },
+  'Sibling Details': { icon: HeartHandshake, tone: 'pink' },
+  'Guardian Details': { icon: ShieldCheck, tone: 'orange' },
+  'Parent Account & Student Linking': { icon: Link2, tone: 'emerald', hint: 'Portal logins for the student and parents' },
+  'Emergency Contact Details': { icon: PhoneCall, tone: 'red' },
+  'Communication With School': { icon: MessageCircle, tone: 'cyan' },
+  'Address Details': { icon: MapPin, tone: 'lime' },
+  'Reference Details': { icon: BookUser, tone: 'fuchsia' },
+  'Other Info': { icon: Info, tone: 'blue', hint: 'Admission type, boarding, mess and hostel' },
+  'Add Document': { icon: FileText, tone: 'purple' },
+};
+
+// Full class names are written out so Tailwind keeps them.
+const STUDENT_SECTION_TONES: Record<string, { bar: string; head: string; chip: string; title: string }> = {
+  indigo: { bar: 'bg-indigo-500', head: 'from-indigo-50', chip: 'bg-indigo-100 text-indigo-700', title: 'text-indigo-900' },
+  sky: { bar: 'bg-sky-500', head: 'from-sky-50', chip: 'bg-sky-100 text-sky-700', title: 'text-sky-900' },
+  amber: { bar: 'bg-amber-500', head: 'from-amber-50', chip: 'bg-amber-100 text-amber-700', title: 'text-amber-900' },
+  teal: { bar: 'bg-teal-500', head: 'from-teal-50', chip: 'bg-teal-100 text-teal-700', title: 'text-teal-900' },
+  violet: { bar: 'bg-violet-500', head: 'from-violet-50', chip: 'bg-violet-100 text-violet-700', title: 'text-violet-900' },
+  rose: { bar: 'bg-rose-500', head: 'from-rose-50', chip: 'bg-rose-100 text-rose-700', title: 'text-rose-900' },
+  pink: { bar: 'bg-pink-500', head: 'from-pink-50', chip: 'bg-pink-100 text-pink-700', title: 'text-pink-900' },
+  orange: { bar: 'bg-orange-500', head: 'from-orange-50', chip: 'bg-orange-100 text-orange-700', title: 'text-orange-900' },
+  emerald: { bar: 'bg-emerald-500', head: 'from-emerald-50', chip: 'bg-emerald-100 text-emerald-700', title: 'text-emerald-900' },
+  red: { bar: 'bg-red-500', head: 'from-red-50', chip: 'bg-red-100 text-red-700', title: 'text-red-900' },
+  cyan: { bar: 'bg-cyan-500', head: 'from-cyan-50', chip: 'bg-cyan-100 text-cyan-700', title: 'text-cyan-900' },
+  lime: { bar: 'bg-lime-500', head: 'from-lime-50', chip: 'bg-lime-100 text-lime-700', title: 'text-lime-900' },
+  fuchsia: { bar: 'bg-fuchsia-500', head: 'from-fuchsia-50', chip: 'bg-fuchsia-100 text-fuchsia-700', title: 'text-fuchsia-900' },
+  blue: { bar: 'bg-blue-500', head: 'from-blue-50', chip: 'bg-blue-100 text-blue-700', title: 'text-blue-900' },
+  purple: { bar: 'bg-purple-500', head: 'from-purple-50', chip: 'bg-purple-100 text-purple-700', title: 'text-purple-900' },
+  slate: { bar: 'bg-slate-400', head: 'from-slate-50', chip: 'bg-slate-100 text-slate-700', title: 'text-slate-900' },
+};
+
 function StudentSection({ title, children }: { title: string; children: ReactNode }) {
+  const style = STUDENT_SECTION_STYLES[title];
+  const tone = STUDENT_SECTION_TONES[style?.tone || 'slate'];
+  const Icon = style?.icon || Info;
   return (
-    <section className="overflow-hidden rounded-xl border border-[#e6ebf0] bg-white">
-      <div className="border-b border-[#edf1f5] bg-[#f7f8fa] px-4 py-3">
-        <h2 className="text-sm font-bold text-slate-800">{title}</h2>
+    <section className="relative overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm">
+      <span className={`absolute inset-y-0 left-0 w-1.5 ${tone.bar}`} aria-hidden />
+      <div className={`flex items-center gap-3 border-b border-slate-100 bg-gradient-to-r ${tone.head} to-white py-3 pl-6 pr-4`}>
+        <span className={`flex h-9 w-9 items-center justify-center rounded-xl ${tone.chip}`}>
+          <Icon className="h-[18px] w-[18px]" />
+        </span>
+        <div>
+          <h2 className={`text-[15px] font-bold ${tone.title}`}>{title}</h2>
+          {style?.hint ? <p className="text-xs text-slate-500">{style.hint}</p> : null}
+        </div>
       </div>
-      <div className="p-4 md:p-5">{children}</div>
+      <div className="p-4 pl-6 md:p-5 md:pl-7">{children}</div>
     </section>
   );
 }
 
 function StudentField({ label, children }: { label: string; children: ReactNode }) {
+  const required = label.trim().endsWith('*');
+  const text = required ? label.trim().slice(0, -1).trim() : label;
   return (
     <div>
-      <label className={studentLabelClass}>{label}</label>
+      <label className={studentLabelClass}>
+        {text}
+        {required ? <span className="ml-0.5 text-rose-500">*</span> : null}
+      </label>
       {children}
     </div>
   );
@@ -488,6 +543,11 @@ export default function StudentManagement() {
   const [studentPhotoPreviewUrl, setStudentPhotoPreviewUrl] = useState('');
   const [studentPhotoDataUrl, setStudentPhotoDataUrl] = useState('');
   const [studentDocuments, setStudentDocuments] = useState<StudentDocument[]>([]);
+  // A new photo to upload on save, or the saved photo to remove on save.
+  const [studentPhotoFile, setStudentPhotoFile] = useState<File | null>(null);
+  const [studentPhotoRemoved, setStudentPhotoRemoved] = useState(false);
+  const [savedStudentDocuments, setSavedStudentDocuments] = useState<StudentSavedDocument[]>([]);
+  const [removingDocumentId, setRemovingDocumentId] = useState<string | null>(null);
   const [studentCameraOpen, setStudentCameraOpen] = useState(false);
   const [studentCameraError, setStudentCameraError] = useState('');
   const [sessionOptions, setSessionOptions] = useState<string[]>(DEFAULT_SESSION_OPTIONS);
@@ -907,7 +967,7 @@ export default function StudentManagement() {
       window.URL.revokeObjectURL(url);
     } catch (error) {
       console.error('Failed to download template:', error);
-      alert('Failed to download template. Please try again.');
+      alert('The template could not be downloaded. Please try again.');
     }
   };
 
@@ -915,7 +975,7 @@ export default function StudentManagement() {
     const file = e.target.files?.[0];
     if (file) {
       if (!file.name.toLowerCase().endsWith('.xlsx')) {
-        setMessage('Please select a valid Excel file (.xlsx)');
+        setMessage('Please choose an Excel file saved as .xlsx.');
         setUploadedFile(null);
         e.target.value = '';
         return;
@@ -936,7 +996,7 @@ export default function StudentManagement() {
     if (!file) return;
 
     if (!file.name.toLowerCase().endsWith('.xlsx')) {
-      setMessage('Please drop a valid Excel file (.xlsx)');
+      setMessage('Please drop an Excel file saved as .xlsx.');
       setUploadedFile(null);
       return;
     }
@@ -962,7 +1022,7 @@ export default function StudentManagement() {
       failureCount: 0,
       percent: 0,
       unit: 'bytes',
-      detail: 'File backend ko bheji ja rahi hai. Upload complete hote hi table auto-refresh hoga.',
+      detail: 'Sending the file. The student list refreshes as soon as it is done.',
     });
     try {
       const formData = new FormData();
@@ -981,14 +1041,15 @@ export default function StudentManagement() {
                 phase: total > 0 && loaded >= total ? 'Processing large Excel file on server' : current.phase,
                 detail:
                   total > 0 && loaded >= total
-                    ? 'Upload complete hai. Backend ab rows ko Supabase me process kar raha hai. Large imports me thoda time lag sakta hai.'
+                    ? 'File sent. The server is now saving the students; a large file can take a minute.'
                     : current.detail,
               }
             : current,
         );
       });
       setImportResult(response.data);
-      const totalRows = response.data.imported_count + response.data.skipped_count + response.data.errors.length;
+      // Every skipped row also has an entry in errors, so errors alone covers all rows not imported.
+      const totalRows = response.data.imported_count + response.data.errors.length;
       setOperationProgress({
         kind: 'import',
         status: response.data.errors.length > 0 ? 'error' : 'running',
@@ -1000,7 +1061,7 @@ export default function StudentManagement() {
         failureCount: response.data.errors.length,
         percent: 92,
         unit: 'rows',
-        detail: 'Import complete ho gaya hai. Latest student list sync ki ja rahi hai.',
+        detail: 'Import finished. Refreshing the student list.',
       });
       setSearchTerm('');
       setSelectedBatch('');
@@ -1011,8 +1072,8 @@ export default function StudentManagement() {
       }
       setMessage(
         response.data.errors.length > 0
-          ? `Import completed with warnings. Imported ${response.data.imported_count}, skipped ${response.data.skipped_count}, errors ${response.data.errors.length}.`
-          : `Import completed successfully. Imported ${response.data.imported_count} students.`
+          ? `Imported ${response.data.imported_count} students. ${response.data.errors.length} rows were not imported — see the list below.`
+          : `Imported ${response.data.imported_count} students.`
       );
       setOperationProgress({
         kind: 'import',
@@ -1025,7 +1086,7 @@ export default function StudentManagement() {
         failureCount: response.data.errors.length,
         percent: 100,
         unit: 'rows',
-        detail: `${response.data.imported_count} imported, ${response.data.skipped_count} skipped, ${response.data.errors.length} failed.`,
+        detail: `${response.data.imported_count} imported, ${response.data.errors.length} not imported.`,
       });
       scheduleOperationProgressReset();
     } catch (error: any) {
@@ -1036,7 +1097,7 @@ export default function StudentManagement() {
         skipped_count: 0,
         errors: [{
           error: isTimeout
-            ? 'Browser timeout hit ho gaya, lekin backend ab bhi processing complete kar chuka ho sakta hai.'
+            ? 'The browser stopped waiting, but the server may still have finished. The student list has been refreshed.'
             : error.response?.data?.detail || 'Import failed',
         }],
         message: 'Import error'
@@ -1047,7 +1108,7 @@ export default function StudentManagement() {
       }
       setMessage(
         isTimeout
-          ? 'Import request browser timeout se ruk gayi, lekin backend slow processing/cold start ke baad complete ho sakta hai. Latest student list refresh kar di gayi hai.'
+          ? 'The import took too long for the browser. The server may still have finished; the student list has been refreshed.'
           : error.response?.data?.detail || 'Import failed'
       );
       setOperationProgress({
@@ -1062,8 +1123,8 @@ export default function StudentManagement() {
         percent: 100,
         unit: 'bytes',
         detail: isTimeout
-          ? 'Backend cold start ya slow Supabase batching ki wajah se response 60s se zyada le sakta tha. Request timeout extend kar diya gaya hai, aur latest data refresh kiya gaya hai.'
-          : error.response?.data?.detail || 'Backend import process complete nahi ho paaya.',
+          ? 'The server took longer than expected. Check the student list before uploading the same file again.'
+          : error.response?.data?.detail || 'The import did not finish.',
       });
       scheduleOperationProgressReset();
     } finally {
@@ -1168,7 +1229,13 @@ export default function StudentManagement() {
   };
 
   const updateStudentField = <K extends keyof StudentFormState>(key: K, value: StudentFormState[K]) => {
-    setStudentForm((current) => ({ ...current, [key]: value }));
+    setStudentForm((current) => {
+      const next = { ...current, [key]: value };
+      if (key === 'dob') {
+        next.ageAsOfToday = calculateAgeAsOfToday(String(value));
+      }
+      return next;
+    });
   };
 
   const stopStudentCamera = () => {
@@ -1191,6 +1258,9 @@ export default function StudentManagement() {
     setStudentPhotoDataUrl('');
     studentDocuments.forEach((document) => URL.revokeObjectURL(document.previewUrl));
     setStudentDocuments([]);
+    setStudentPhotoFile(null);
+    setStudentPhotoRemoved(false);
+    setSavedStudentDocuments([]);
     setStudentCameraError('');
   };
 
@@ -1201,6 +1271,8 @@ export default function StudentManagement() {
     }
     const nextPreviewUrl = URL.createObjectURL(file);
     setStudentPhotoPreviewUrl(nextPreviewUrl);
+    setStudentPhotoFile(file);
+    setStudentPhotoRemoved(false);
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
@@ -1284,7 +1356,7 @@ export default function StudentManagement() {
 
   const handleOpenStudentCamera = async () => {
     if (!navigator.mediaDevices?.getUserMedia) {
-      setStudentCameraError('Camera browser mein supported nahi hai.');
+      setStudentCameraError('This browser cannot use the camera.');
       return;
     }
 
@@ -1301,7 +1373,7 @@ export default function StudentManagement() {
         }
       }, 0);
     } catch {
-      setStudentCameraError('Camera open nahi ho paaya. Permission allow karke dobara try karo.');
+      setStudentCameraError('The camera could not be opened. Allow camera access and try again.');
     }
   };
 
@@ -1445,6 +1517,7 @@ export default function StudentManagement() {
       hostelRequired: Boolean(student.hostel_required),
       preferredHostelId: student.preferred_hostel_id ? String(student.preferred_hostel_id) : '',
       hostelRequestNote: (student.hostel_notes as string) || '',
+      ...(studentDetailsToForm(student.details) as Partial<StudentFormState>),
     });
     if (savedSession) {
       setSessionOptions((current) => Array.from(new Set([...current, savedSession])).sort((a, b) => a.localeCompare(b)));
@@ -1452,6 +1525,16 @@ export default function StudentManagement() {
     setStudentPhotoPreviewUrl(savedPhoto);
     setStudentPhotoDataUrl(savedPhoto);
     setStudentDocuments([]);
+    setStudentPhotoFile(null);
+    setStudentPhotoRemoved(false);
+    setSavedStudentDocuments([]);
+    apiService
+      .getStudentFiles(student.id, effectiveSchoolId)
+      .then((response) => {
+        if (response.data.photo_url) setStudentPhotoPreviewUrl(response.data.photo_url);
+        setSavedStudentDocuments(response.data.documents || []);
+      })
+      .catch(() => undefined);
     setSelectedParentId('');
     setLatestParentCredential(null);
     setShowModal(true);
@@ -1699,6 +1782,46 @@ export default function StudentManagement() {
     }
   };
 
+  /** Upload the new photo and documents after the student is saved. Returns what could not be saved. */
+  const saveStudentFiles = async (studentId: string | number): Promise<string[]> => {
+    const problems: string[] = [];
+    if (studentPhotoFile) {
+      try {
+        await apiService.uploadStudentFile(studentId, 'photo', studentPhotoFile, effectiveSchoolId);
+      } catch (error: any) {
+        problems.push(`Photo: ${error?.response?.data?.detail || 'could not be uploaded'}`);
+      }
+    } else if (studentPhotoRemoved) {
+      try {
+        await apiService.deleteStudentFile(studentId, 'photo', effectiveSchoolId);
+      } catch {
+        problems.push('Photo: could not be removed');
+      }
+    }
+    for (const document of studentDocuments) {
+      try {
+        await apiService.uploadStudentFile(studentId, 'document', document.file, effectiveSchoolId);
+      } catch (error: any) {
+        problems.push(`${document.file.name}: ${error?.response?.data?.detail || 'could not be uploaded'}`);
+      }
+    }
+    return problems;
+  };
+
+  const handleRemoveSavedDocument = async (document: StudentSavedDocument) => {
+    if (!editStudent) return;
+    if (!confirm(`Remove "${document.name}" from this student? This cannot be undone.`)) return;
+    setRemovingDocumentId(document.id);
+    try {
+      await apiService.deleteStudentFile(editStudent.id, document.id, effectiveSchoolId);
+      setSavedStudentDocuments((current) => current.filter((item) => item.id !== document.id));
+    } catch (error: any) {
+      alert(error?.response?.data?.detail || 'The document could not be removed.');
+    } finally {
+      setRemovingDocumentId(null);
+    }
+  };
+
   const handleSubmitStudent = async (e: FormEvent) => {
     e.preventDefault();
     setIsSubmitting(true);
@@ -1808,26 +1931,29 @@ export default function StudentManagement() {
           ? (toNullableString(studentForm.hostelRequestNote) as unknown as string | undefined)
           : (null as unknown as string | undefined),
         photoDataUrl: studentPhotoDataUrl || '',
+        details: formToStudentDetails(studentForm),
       };
 
       if (studentForm.course === 'ssb' && !studentForm.program) {
-        alert('SSB batch ke liye program Medical ya Non Medical select karna required hai.');
+        alert('For an S.S.B batch, please choose the program: Medical or Non Medical.');
         return;
       }
 
       if (!payload.full_name || !payload.roll_number || !payload.batch_id) {
-        alert('Name, roll number, aur valid batch required hai.');
+        alert('Please fill in the first name and roll number, and choose a batch.');
         return;
       }
 
       if (studentForm.hostelRequired && !studentForm.preferredHostelId) {
-        alert('Hostel required hai to preferred hostel select karna zaroori hai.');
+        alert('Hostel is needed: please choose the preferred hostel.');
         return;
       }
 
+      let fileProblems: string[] = [];
       if (editStudent) {
         const response = await apiService.updateStudent(editStudent.id, payload, effectiveSchoolId);
         syncAdmissionSnapshot(response.data.id, payload.roll_number, sendToEduPayOnSubmit);
+        fileProblems = await saveStudentFiles(response.data.id);
         setMessage(
           sendHostelRequestOnSubmit && studentForm.hostelRequired
             ? 'Student updated and hostel request sent for approval.'
@@ -1838,6 +1964,7 @@ export default function StudentManagement() {
       } else {
         const response = await apiService.createStudent(payload, effectiveSchoolId);
         syncAdmissionSnapshot(response.data.id, payload.roll_number, sendToEduPayOnSubmit);
+        fileProblems = await saveStudentFiles(response.data.id);
         setMessage(
           sendHostelRequestOnSubmit && studentForm.hostelRequired
             ? 'Student saved and hostel request sent for approval.'
@@ -1845,6 +1972,9 @@ export default function StudentManagement() {
               ? 'Student saved successfully and sent to BRAIN OF HIMACHAL snapshot.'
               : 'Student saved successfully.'
         );
+      }
+      if (fileProblems.length) {
+        alert(`The student was saved, but some files were not:\n${fileProblems.join('\n')}`);
       }
       setShowModal(false);
       setSendHostelRequestOnSubmit(false);
@@ -1957,111 +2087,152 @@ export default function StudentManagement() {
           <p className="text-gray-600">Manage student data and import from Excel templates</p>
         </div>
         {message && (
-          <div className="mb-6 rounded-lg border border-green-200 bg-green-50 p-4 text-green-800">
+          <div
+            className={`mb-6 rounded-xl border p-4 text-sm ${
+              /(fail|error|invalid|please|could not|not imported|did not|took too long)/i.test(message)
+                ? 'border-amber-200 bg-amber-50 text-amber-900'
+                : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+            }`}
+          >
             {message}
           </div>
         )}
         <StudentOperationStatusCard progress={operationProgress} />
-          <div ref={importSectionRef} className="flex items-center justify-between mb-6">
-            <h2 className="text-xl font-semibold text-gray-800">Import Student Data</h2>
-            <button
-              onClick={handleDownloadTemplate}
-              disabled={uploading}
-              className="flex items-center px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition disabled:opacity-60"
-            >
-              <Download className="w-4 h-4 mr-2" />
-              Download Template
-            </button>
-          </div>
-
-          <div
-            className="border-2 border-dashed border-gray-300 rounded-lg p-8 text-center bg-white mb-8"
-            onDragOver={(event) => event.preventDefault()}
-            onDrop={handleImportDrop}
-          >
-            <Upload className="w-12 h-12 text-gray-400 mx-auto mb-4" />
-            <div className="mb-4">
+          <section ref={importSectionRef} className="mb-8 scroll-mt-16 overflow-hidden rounded-3xl border border-sky-100 bg-white shadow-sm">
+            <div className="flex flex-col gap-4 bg-gradient-to-r from-sky-600 via-indigo-600 to-violet-600 px-6 py-5 text-white md:flex-row md:items-center md:justify-between">
+              <div className="flex items-center gap-3">
+                <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-white/15 ring-1 ring-white/25">
+                  <Upload className="h-5 w-5" />
+                </span>
+                <div>
+                  <h2 className="text-xl font-bold">Bulk Upload Students</h2>
+                  <p className="text-sm text-sky-100">Add many students at once from an Excel (.xlsx) file.</p>
+                </div>
+              </div>
               <button
-                type="button"
-                onClick={handleChooseImportFile}
+                onClick={handleDownloadTemplate}
                 disabled={uploading}
-                className="rounded-lg bg-blue-600 px-4 py-2 font-medium text-white transition hover:bg-blue-700 disabled:opacity-60"
+                className="inline-flex items-center justify-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-bold text-indigo-700 shadow-sm hover:bg-indigo-50 disabled:opacity-60"
               >
-                Choose Excel File
+                <Download className="h-4 w-4" />
+                Download Template
               </button>
-              <div className="mt-3 text-sm text-gray-500">ya file yahan drag and drop karo</div>
-              <input
-                id="file-upload"
-                type="file"
-                accept=".xlsx"
-                onChange={handleFileSelect}
-                className="hidden"
-                ref={studentImportInputRef}
-              />
             </div>
-            <p className="text-sm text-gray-500 mb-4">
-              Only `.xlsx` Excel files are supported. Naya template add-student form ke hisaab se hai and supports fields like Admission ID, Course, Program, Batch, Roll No, First Name, Father Name, Email, Phone, Special Needs. `Academic Session` blank hua to system default session auto-fill kar dega.
-            </p>
-            {uploadedFile && (
-              <div className="flex items-center justify-center space-x-2 text-green-600">
-                <CheckCircle className="w-4 h-4" />
-                <span>{uploadedFile.name}</span>
-              </div>
-            )}
-            {uploadedFile && (
-              <div className="mt-6 flex justify-center space-x-4">
-                <button
-                  onClick={handleImportStudents}
-                  disabled={uploading}
-                  className="flex items-center px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50"
-                >
-                  <Upload className="w-4 h-4 mr-2" />
-                  {uploading ? 'Importing...' : 'Import Students'}
-                </button>
-              </div>
-            )}
-          </div>
 
-        {/* Import Results */}
+            <div className="grid gap-5 p-6 lg:grid-cols-[1.4fr_1fr]">
+              <div
+                className={`flex flex-col items-center justify-center rounded-2xl border-2 border-dashed p-8 text-center transition ${
+                  uploadedFile ? 'border-emerald-300 bg-emerald-50/60' : 'border-sky-200 bg-sky-50/50 hover:border-sky-300'
+                }`}
+                onDragOver={(event) => event.preventDefault()}
+                onDrop={handleImportDrop}
+              >
+                <span className={`flex h-14 w-14 items-center justify-center rounded-2xl ${uploadedFile ? 'bg-emerald-100 text-emerald-600' : 'bg-sky-100 text-sky-600'}`}>
+                  {uploadedFile ? <CheckCircle className="h-7 w-7" /> : <Upload className="h-7 w-7" />}
+                </span>
+                {uploadedFile ? (
+                  <>
+                    <p className="mt-4 font-semibold text-slate-900">{uploadedFile.name}</p>
+                    <p className="text-sm text-slate-500">{(uploadedFile.size / 1024).toFixed(1)} KB · ready to import</p>
+                    <div className="mt-5 flex flex-wrap justify-center gap-3">
+                      <button
+                        onClick={handleImportStudents}
+                        disabled={uploading}
+                        className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-6 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-emerald-500 disabled:opacity-60"
+                      >
+                        <Upload className="h-4 w-4" />
+                        {uploading ? 'Importing…' : 'Import Students'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleChooseImportFile}
+                        disabled={uploading}
+                        className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+                      >
+                        Choose another file
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <p className="mt-4 font-semibold text-slate-900">Drop the Excel file here</p>
+                    <p className="text-sm text-slate-500">or</p>
+                    <button
+                      type="button"
+                      onClick={handleChooseImportFile}
+                      disabled={uploading}
+                      className="mt-2 rounded-xl bg-sky-600 px-5 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-sky-500 disabled:opacity-60"
+                    >
+                      Choose Excel File
+                    </button>
+                  </>
+                )}
+                <input id="file-upload" type="file" accept=".xlsx" onChange={handleFileSelect} className="hidden" ref={studentImportInputRef} />
+              </div>
+
+              <div className="rounded-2xl border border-amber-100 bg-amber-50/60 p-5">
+                <p className="text-sm font-bold text-amber-900">How it works</p>
+                <ol className="mt-3 space-y-2 text-sm text-amber-900/90">
+                  <li><span className="font-semibold">1.</span> Download the template and fill the <span className="font-semibold">Student Upload</span> sheet. The <span className="font-semibold">Example</span> sheet shows two sample rows.</li>
+                  <li><span className="font-semibold">2.</span> Required for every student: <span className="font-semibold">Admission ID, First Name, Class</span>. A blank Roll No uses the Admission ID.</li>
+                  <li><span className="font-semibold">3.</span> Students whose Roll No or Admission ID is already in the app are skipped, never overwritten.</li>
+                  <li><span className="font-semibold">4.</span> A batch that does not exist yet is created. A blank session uses the current one.</li>
+                </ol>
+              </div>
+            </div>
+          </section>
+
         {importResult && (
-          <div className="bg-white rounded-lg shadow-md p-6 mb-8">
-            <h3 className="text-lg font-semibold mb-4 flex items-center">
-              {importResult.errors.length === 0 ? (
-                <CheckCircle className="w-5 h-5 text-green-500 mr-2" />
-              ) : (
-                <XCircle className="w-5 h-5 text-red-500 mr-2" />
-              )}
-              Import Results
+          <section className="mb-8 rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
+            <h3 className="flex items-center gap-2 text-lg font-bold text-slate-900">
+              {importResult.errors.length === 0 ? <CheckCircle className="h-5 w-5 text-emerald-500" /> : <AlertTriangle className="h-5 w-5 text-amber-500" />}
+              Import Result
             </h3>
-
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
-              <div className="bg-green-50 p-4 rounded-lg">
-                <div className="text-2xl font-bold text-green-600">{importResult.imported_count}</div>
-                <div className="text-sm text-green-800">Imported</div>
+            <div className="mt-4 grid gap-4 md:grid-cols-3">
+              <div className="rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-600 p-4 text-white">
+                <div className="text-3xl font-bold">{importResult.imported_count}</div>
+                <div className="text-sm text-white/85">Imported</div>
               </div>
-              <div className="bg-yellow-50 p-4 rounded-lg">
-                <div className="text-2xl font-bold text-yellow-600">{importResult.skipped_count}</div>
-                <div className="text-sm text-yellow-800">Skipped</div>
+              <div className="rounded-2xl bg-gradient-to-br from-amber-500 to-orange-500 p-4 text-white">
+                <div className="text-3xl font-bold">{importResult.skipped_count}</div>
+                <div className="text-sm text-white/85">Already in the app or could not be saved</div>
               </div>
-              <div className="bg-red-50 p-4 rounded-lg">
-                <div className="text-2xl font-bold text-red-600">{importResult.errors.length}</div>
-                <div className="text-sm text-red-800">Errors</div>
+              <div className="rounded-2xl bg-gradient-to-br from-rose-500 to-pink-600 p-4 text-white">
+                <div className="text-3xl font-bold">{Math.max(importResult.errors.length - importResult.skipped_count, 0)}</div>
+                <div className="text-sm text-white/85">Rows with a problem in the file</div>
               </div>
             </div>
 
             {importResult.errors.length > 0 && (
-              <div className="mt-4">
-                <h4 className="font-medium text-red-800 mb-2">Errors:</h4>
-                <div className="bg-red-50 border border-red-200 rounded p-4 max-h-40 overflow-y-auto">
-                  {importResult.errors.map((error: any, index: number) => (
-                    <div key={index} className="text-sm text-red-700 mb-1">
-                      {error.row && `Row ${error.row}: `}{error.roll_no && `${error.roll_no}: `}{error.error}
-                    </div>
-                  ))}
+              <div className="mt-5">
+                <p className="mb-2 text-sm font-semibold text-slate-800">Rows not imported ({importResult.errors.length})</p>
+                <div className="max-h-64 overflow-y-auto rounded-2xl border border-rose-100">
+                  <table className="w-full text-left text-sm">
+                    <thead className="sticky top-0 bg-rose-50 text-xs font-bold uppercase tracking-wide text-rose-800">
+                      <tr>
+                        <th className="px-3 py-2">Excel row</th>
+                        <th className="px-3 py-2">Student</th>
+                        <th className="px-3 py-2">Reason</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-rose-50">
+                      {importResult.errors.map((error: any, index: number) => (
+                        <tr key={index} className="align-top">
+                          <td className="px-3 py-2 text-slate-600">{error.row || '-'}</td>
+                          <td className="px-3 py-2 text-slate-800">
+                            {[error.student_name, error.roll_no && `Roll ${error.roll_no}`, (error.admission_no || error.admission_id) && `Adm. ${error.admission_no || error.admission_id}`, error.batch && !error.roll_no ? `Batch ${error.batch}` : '']
+                              .filter(Boolean)
+                              .join(' · ') || '-'}
+                          </td>
+                          <td className="px-3 py-2 text-rose-700">{error.error}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
               </div>
             )}
-          </div>
+          </section>
         )}
 
         <div className="mb-8 rounded-lg border border-violet-200 bg-violet-50 p-6">
@@ -2069,7 +2240,7 @@ export default function StudentManagement() {
             <div>
               <h3 className="text-lg font-semibold text-violet-900">Bulk Parent Import</h3>
               <p className="mt-1 text-sm text-violet-700">
-                Excel columns: Student Name, Student Roll No, Parent Name, Parent Email, Parent Phone. System parent account, profile, and student link auto-create karega.
+                Excel columns: Student Name, Student Roll No, Parent Name, Parent Email, Parent Phone. The parent's login account is created and linked to the student.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-3">
@@ -2447,21 +2618,30 @@ export default function StudentManagement() {
             }
           >
             <div
-              className={`mx-auto max-w-7xl rounded-3xl bg-[#eef3f8] p-4 md:p-6 ${
+              className={`mx-auto max-w-7xl rounded-3xl bg-gradient-to-b from-indigo-50/70 via-slate-50 to-sky-50/60 p-4 md:p-6 ${
                 isDedicatedAddView ? '' : 'shadow-2xl'
               }`}
             >
-              <div className="mb-5 rounded-xl bg-white px-4 py-4 shadow-sm">
-                <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-                  <div>
-                    <h3 className="text-2xl font-bold text-slate-900">{editStudent ? 'Edit Student' : 'Add Student'}</h3>
-                    <p className="mt-1 text-sm text-slate-500">Screenshot-style structured student admission form.</p>
+              <div className="sticky top-0 z-20 mb-5 overflow-hidden rounded-2xl bg-gradient-to-r from-indigo-700 via-sky-700 to-cyan-600 px-5 py-5 text-white shadow-lg">
+                <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+                  <div className="flex items-center gap-4">
+                    <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-white/15 ring-1 ring-white/25">
+                      <UserRound className="h-6 w-6" />
+                    </span>
+                    <div>
+                      <h3 className="text-2xl font-bold">{editStudent ? 'Edit Student' : 'Add Student'}</h3>
+                      <p className="mt-0.5 text-sm text-sky-100">
+                        {editStudent
+                          ? `Update the details of ${getStudentFullName(editStudent) || 'this student'}. Fields marked * are required.`
+                          : 'Fill in the admission details. Fields marked * are required: first name, course, batch and roll number.'}
+                      </p>
+                    </div>
                   </div>
                   <div className="flex flex-wrap gap-2">
                     <button
                       type="button"
                       onClick={closeStudentForm}
-                      className="rounded-md border border-[#d8e2ec] bg-white px-4 py-2 text-sm font-semibold text-slate-700"
+                      className="rounded-xl border border-white/30 bg-white/10 px-4 py-2.5 text-sm font-semibold text-white hover:bg-white/20"
                     >
                       Cancel
                     </button>
@@ -2474,7 +2654,7 @@ export default function StudentManagement() {
                           setSendToEduPayOnSubmit(false);
                         }}
                         disabled={isSubmitting}
-                        className="rounded-md bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-70"
+                        className="rounded-xl bg-white px-5 py-2.5 text-sm font-bold text-indigo-700 shadow-sm hover:bg-indigo-50 disabled:opacity-70"
                       >
                         {isSubmitting ? 'Updating...' : 'Update Student'}
                       </button>
@@ -2487,7 +2667,7 @@ export default function StudentManagement() {
                         setSendToEduPayOnSubmit(true);
                       }}
                       disabled={isSubmitting}
-                      className="rounded-md border border-[#c07a10] bg-[#fff5e8] px-5 py-2.5 text-sm font-semibold text-[#a9680d] hover:bg-[#fde8c7] disabled:opacity-70"
+                      className="rounded-xl bg-amber-400 px-5 py-2.5 text-sm font-bold text-amber-950 shadow-sm hover:bg-amber-300 disabled:opacity-70"
                     >
                       {isSubmitting ? 'Sending...' : editStudent ? 'Send To BRAIN OF HIMACHAL' : 'Send To BRAIN OF HIMACHAL For Fee'}
                     </button>
@@ -2500,7 +2680,7 @@ export default function StudentManagement() {
                           setSendToEduPayOnSubmit(false);
                         }}
                         disabled={isSubmitting || !studentForm.preferredHostelId}
-                        className="rounded-md border border-emerald-300 bg-emerald-50 px-5 py-2.5 text-sm font-semibold text-emerald-700 hover:bg-emerald-100 disabled:opacity-70"
+                        className="rounded-xl bg-emerald-400 px-5 py-2.5 text-sm font-bold text-emerald-950 shadow-sm hover:bg-emerald-300 disabled:opacity-70"
                       >
                         {isSubmitting ? 'Sending...' : 'Save + Send Hostel Request'}
                       </button>
@@ -2509,7 +2689,8 @@ export default function StudentManagement() {
                       <button
                         type="button"
                         onClick={closeStudentForm}
-                        className="rounded-full p-2 text-slate-500 hover:bg-slate-100"
+                        className="rounded-full p-2 text-white/80 hover:bg-white/15"
+                        aria-label="Close"
                       >
                         <X className="h-5 w-5" />
                       </button>
@@ -2542,7 +2723,7 @@ export default function StudentManagement() {
                       <button
                         type="button"
                         onClick={handleAddSessionOption}
-                        className="w-full rounded-lg bg-slate-900 px-4 py-3 text-sm font-semibold text-white hover:bg-slate-700"
+                        className="w-full rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-indigo-500"
                       >
                         Add Session
                       </button>
@@ -2589,10 +2770,10 @@ export default function StudentManagement() {
                       </StudentField>
                     </div>
 
-                    <div className="rounded-xl border border-dashed border-[#d9c39a] bg-[#fcf5ea] p-4">
-                      <p className="text-sm font-semibold text-slate-800">Student Photo</p>
-                      <input ref={studentPhotoInputRef} type="file" accept="image/*" className="hidden" onChange={handleStudentPhotoInputChange} />
-                      <div className="mt-4 flex h-44 items-center justify-center overflow-hidden rounded-lg bg-[#f0e4cf] p-2 text-xs text-slate-500">
+                    <div className="rounded-2xl border border-dashed border-sky-300 bg-sky-50/70 p-4">
+                      <p className="text-sm font-semibold text-sky-900">Student Photo</p>
+                      <input ref={studentPhotoInputRef} type="file" accept=".jpg,.jpeg,.png,.webp" className="hidden" onChange={handleStudentPhotoInputChange} />
+                      <div className="mt-4 flex h-44 items-center justify-center overflow-hidden rounded-xl bg-white p-2 text-xs text-slate-400 ring-1 ring-sky-100">
                         {studentPhotoPreviewUrl ? (
                           <img src={studentPhotoPreviewUrl} alt="Student preview" className="h-full w-full rounded-md object-contain" />
                         ) : (
@@ -2601,11 +2782,11 @@ export default function StudentManagement() {
                       </div>
                       {studentPhotoDataUrl ? <p className="mt-2 text-[11px] font-medium text-emerald-700">Photo selected and ready.</p> : null}
                       <div className="mt-4 space-y-2">
-                        <button type="button" onClick={() => studentPhotoInputRef.current?.click()} className="flex w-full items-center justify-center gap-2 rounded-md bg-[#c07a10] px-3 py-2 text-xs font-semibold text-white">
+                        <button type="button" onClick={() => studentPhotoInputRef.current?.click()} className="flex w-full items-center justify-center gap-2 rounded-xl bg-sky-600 px-3 py-2 text-xs font-semibold text-white hover:bg-sky-500">
                           <Upload className="h-3.5 w-3.5" />
                           Upload From System
                         </button>
-                        <button type="button" onClick={handleOpenStudentCamera} className="flex w-full items-center justify-center gap-2 rounded-md border border-[#c07a10] bg-white px-3 py-2 text-xs font-semibold text-[#a9680d]">
+                        <button type="button" onClick={handleOpenStudentCamera} className="flex w-full items-center justify-center gap-2 rounded-xl border border-sky-300 bg-white px-3 py-2 text-xs font-semibold text-sky-700 hover:bg-sky-50">
                           <Camera className="h-3.5 w-3.5" />
                           Open Camera
                         </button>
@@ -2613,9 +2794,11 @@ export default function StudentManagement() {
                           <button
                             type="button"
                             onClick={() => {
-                              if (studentPhotoPreviewUrl) URL.revokeObjectURL(studentPhotoPreviewUrl);
+                              if (studentPhotoPreviewUrl.startsWith('blob:')) URL.revokeObjectURL(studentPhotoPreviewUrl);
                               setStudentPhotoPreviewUrl('');
                               setStudentPhotoDataUrl('');
+                              setStudentPhotoFile(null);
+                              setStudentPhotoRemoved(true);
                             }}
                             className="flex w-full items-center justify-center gap-2 rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700"
                           >
@@ -2712,22 +2895,16 @@ export default function StudentManagement() {
                     </StudentField>
                     <div className="lg:col-span-3">
                       <StudentField label="Selected Admission Batch">
-                        <input value={studentForm.managedBatch || [studentForm.className, studentForm.section].filter(Boolean).join(' | ')} readOnly className={`${studentInputClass} bg-slate-50`} placeholder="Selected batch ya class yahan auto-fill hoga" />
+                        <input value={studentForm.managedBatch || [studentForm.className, studentForm.section].filter(Boolean).join(' | ')} readOnly className={`${studentInputClass} bg-slate-50`} placeholder="Filled in from the batch or class you pick" />
                       </StudentField>
-                    </div>
-                    <div className="lg:col-span-3 rounded-xl border border-[#d8e2ec] bg-slate-50 px-4 py-3">
-                      <p className="text-sm font-semibold text-slate-800">BRAIN OF HIMACHAL Request</p>
-                      <p className="mt-1 text-xs text-slate-500">
-                        Yeh form direct admission create nahi karega. `Send To BRAIN OF HIMACHAL For Fee` ke baad request BRAIN OF HIMACHAL review queue mein jayegi, aur fee submit hone ke baad hi student admission hogi.
-                      </p>
                     </div>
                   </div>
                   {studentForm.course ? (
-                    <div className="mt-4 rounded-xl border border-[#f2dfba] bg-[#fff8ed] px-4 py-3 text-sm text-[#8a5a0a]">
-                      {studentForm.course === 'neet' && 'NEET ke liye sirf Medical Dropper batches dikhaye ja rahe hain.'}
-                      {studentForm.course === 'jee_main' && 'JEE-MAIN ke liye sirf Non Medical Dropper batches dikhaye ja rahe hain.'}
-                      {studentForm.course === 'ssb' && 'S.S.B ke liye 11th/12th Medical ya Non Medical batches dikhaye ja rahe hain.'}
-                      {studentForm.course === 'advance' && 'ADVANCE ke liye 11th, 12th aur Dropper Non Medical batches dikhaye ja rahe hain.'}
+                    <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+                      {studentForm.course === 'neet' && 'For NEET, only Medical Dropper batches are shown.'}
+                      {studentForm.course === 'jee_main' && 'For JEE-MAIN, only Non Medical Dropper batches are shown.'}
+                      {studentForm.course === 'ssb' && 'For S.S.B, 11th and 12th Medical or Non Medical batches are shown.'}
+                      {studentForm.course === 'advance' && 'For ADVANCE, 11th, 12th and Dropper Non Medical batches are shown.'}
                     </div>
                   ) : null}
                 </StudentSection>
@@ -3118,7 +3295,7 @@ export default function StudentManagement() {
                       </div>
                     </div>
                   ) : (
-                    <p className="text-sm text-slate-500">Student record save hone ke baad yahan parent account create ya link kar sakte ho.</p>
+                    <p className="text-sm text-slate-500">Save the student first. Then you can create or link a parent account here.</p>
                   )}
                 </StudentSection>
 
@@ -3263,16 +3440,55 @@ export default function StudentManagement() {
                 </StudentSection>
 
                 <StudentSection title="Add Document">
-                  <input ref={studentDocumentInputRef} type="file" multiple className="hidden" onChange={handleStudentDocumentInputChange} />
+                  <input ref={studentDocumentInputRef} type="file" multiple accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,.webp" className="hidden" onChange={handleStudentDocumentInputChange} />
                   <div className="flex flex-wrap items-center justify-between gap-3">
-                    <p className="text-sm text-slate-500">Student documents optional hain. Multiple files add kar sakte ho.</p>
-                    <button type="button" onClick={() => studentDocumentInputRef.current?.click()} className="inline-flex items-center gap-2 rounded-md border border-[#d58a17] bg-white px-4 py-2 text-sm font-semibold text-[#a9680d]">
+                    <p className="text-sm text-slate-500">Optional. PDF, Word or image files, up to 10 MB each. They are saved when you save the student.</p>
+                    <button type="button" onClick={() => studentDocumentInputRef.current?.click()} className="inline-flex items-center gap-2 rounded-xl border border-purple-300 bg-white px-4 py-2 text-sm font-semibold text-purple-700 hover:bg-purple-50">
                       <Plus className="h-4 w-4" />
                       Add Document
                     </button>
                   </div>
+                  {savedStudentDocuments.length ? (
+                    <div className="mt-4 space-y-2">
+                      <p className="text-xs font-semibold uppercase tracking-wide text-purple-700">Saved documents</p>
+                      {savedStudentDocuments.map((document) => (
+                        <div key={document.id} className="flex flex-col gap-3 rounded-xl border border-purple-100 bg-purple-50/50 px-4 py-3 md:flex-row md:items-center md:justify-between">
+                          <div className="flex items-center gap-3">
+                            <div className="rounded-lg bg-white p-2 text-purple-600 shadow-sm">
+                              <FileText className="h-4 w-4" />
+                            </div>
+                            <div>
+                              <p className="text-sm font-semibold text-slate-800">{document.name}</p>
+                              <p className="text-xs text-slate-500">
+                                {document.size ? `${(document.size / 1024).toFixed(1)} KB` : ''}
+                                {document.uploaded_at ? ` · added ${new Date(document.uploaded_at).toLocaleDateString('en-IN')}` : ''}
+                              </p>
+                            </div>
+                          </div>
+                          <div className="flex gap-2">
+                            {document.url ? (
+                              <a href={document.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+                                <ExternalLink className="h-3.5 w-3.5" />
+                                Open
+                              </a>
+                            ) : null}
+                            <button
+                              type="button"
+                              onClick={() => void handleRemoveSavedDocument(document)}
+                              disabled={removingDocumentId === document.id}
+                              className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-60"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                              {removingDocumentId === document.id ? 'Removing...' : 'Remove'}
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : null}
                   {studentDocuments.length ? (
                     <div className="mt-4 space-y-3">
+                      <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">New (saved with the student)</p>
                       {studentDocuments.map((document) => (
                         <div key={document.id} className="flex flex-col gap-3 rounded-lg border border-[#e6ebf0] bg-[#fafbfc] px-4 py-3 md:flex-row md:items-center md:justify-between">
                           <div className="flex items-center gap-3">
@@ -3310,7 +3526,7 @@ export default function StudentManagement() {
               <div className="mb-4 flex items-center justify-between">
                 <div>
                   <h3 className="text-lg font-bold text-slate-900">Capture Student Photo</h3>
-                  <p className="text-sm text-slate-500">Camera se direct student photo capture kar sakte ho.</p>
+                  <p className="text-sm text-slate-500">Take the student's photo with the camera.</p>
                 </div>
                 <button type="button" onClick={stopStudentCamera} className="rounded-full p-2 text-slate-500 hover:bg-slate-100">
                   <X className="h-5 w-5" />

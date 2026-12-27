@@ -51,12 +51,20 @@ def _parse_excel_date(value: object) -> str:
     if not raw:
         return ""
 
-    for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y", "%m/%d/%Y", "%d.%m.%Y"):
+    for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y", "%m/%d/%Y", "%d.%m.%Y", "%d %b %Y", "%d %B %Y", "%d-%b-%Y", "%d/%m/%y"):
         try:
             return datetime.strptime(raw, fmt).date().isoformat()
         except ValueError:
             continue
     return raw
+
+
+def _is_iso_date(value: str) -> bool:
+    try:
+        datetime.strptime(value, "%Y-%m-%d")
+        return True
+    except ValueError:
+        return False
 
 
 def _parse_bool(value: object) -> bool:
@@ -286,10 +294,11 @@ def parse_student_excel(file_content: bytes) -> Tuple[List[Dict], List[Dict]]:
 
     try:
         workbook = openpyxl.load_workbook(BytesIO(file_content))
-        worksheet = workbook.active
+        # Our template: always read "Student Upload", even if another sheet was open when saved.
+        worksheet = workbook["Student Upload"] if "Student Upload" in workbook.sheetnames else workbook.active
 
         if worksheet.max_row < 2:
-            errors.append({"row": 0, "error": "Excel file appears to be empty."})
+            errors.append({"row": 0, "error": "No students found. Fill the students in the 'Student Upload' sheet, starting at row 2."})
             return valid_students, errors
 
         actual_headers = []
@@ -305,10 +314,20 @@ def parse_student_excel(file_content: bytes) -> Tuple[List[Dict], List[Dict]]:
 
             matched_header = alias_to_header.get(normalized_actual)
             if not matched_header:
-                for alias_norm, canonical in alias_to_header.items():
-                    if alias_norm in normalized_actual or normalized_actual in alias_norm:
-                        matched_header = canonical
-                        break
+                # "Mobile Number" must match PHONE ("mobile"), not FATHER MOBILE: prefer the
+                # longest known name contained in the header, then a header contained in a name.
+                contained = [
+                    (len(alias_norm), canonical)
+                    for alias_norm, canonical in alias_to_header.items()
+                    if len(alias_norm) >= 3 and alias_norm in normalized_actual
+                ]
+                if contained:
+                    matched_header = max(contained)[1]
+                else:
+                    for alias_norm, canonical in alias_to_header.items():
+                        if len(normalized_actual) >= 4 and normalized_actual in alias_norm:
+                            matched_header = canonical
+                            break
 
             if matched_header and matched_header not in header_map:
                 header_map[matched_header] = col_idx
@@ -321,7 +340,7 @@ def parse_student_excel(file_content: bytes) -> Tuple[List[Dict], List[Dict]]:
                     "error": (
                         f"Missing column(s): {', '.join(missing_headers)}. "
                         f"Found headers: {actual_headers}. Required minimum headers: "
-                        "ADMISSION ID, FIRST NAME, CLASS. ROLL NO blank ho to Admission ID se auto-fill ho jayega."
+                        "ADMISSION ID, FIRST NAME, CLASS. If ROLL NO is blank, the Admission ID is used as the roll number."
                     ),
                 }
             )
@@ -400,6 +419,17 @@ def parse_student_excel(file_content: bytes) -> Tuple[List[Dict], List[Dict]]:
                         )
                         continue
 
+                dob = _parse_excel_date(row_values.get("DATE OF BIRTH"))
+                if dob and not _is_iso_date(dob):
+                    errors.append(
+                        {
+                            "row": row_idx,
+                            "admission_id": admission_id,
+                            "error": f"DATE OF BIRTH '{dob}' is not a date. Use DD/MM/YYYY, for example 15/08/2009.",
+                        }
+                    )
+                    continue
+
                 boarding_type = _clean_text(row_values.get("BOARDING TYPE"))
                 hostel_required = _parse_bool(row_values.get("HOSTEL REQUIRED"))
                 if not hostel_required and boarding_type:
@@ -407,6 +437,7 @@ def parse_student_excel(file_content: bytes) -> Tuple[List[Dict], List[Dict]]:
                     hostel_required = any(keyword in lowered_boarding for keyword in ["hostel", "residential", "boarder"])
 
                 student = {
+                    "row": row_idx,
                     "sr_no": _clean_text(row_values.get("SR. NO")),
                     "admission_id": admission_id,
                     "academic_session": _first_non_empty(
@@ -426,7 +457,7 @@ def parse_student_excel(file_content: bytes) -> Tuple[List[Dict], List[Dict]]:
                     "last_name": last_name,
                     "candidate_name": candidate_name,
                     "local_name": _clean_text(row_values.get("LOCAL NAME")),
-                    "dob": _parse_excel_date(row_values.get("DATE OF BIRTH")),
+                    "dob": dob,
                     "age_as_of_today": _clean_text(row_values.get("AGE AS OF TODAY")),
                     "email": _clean_text(row_values.get("EMAIL")),
                     "gender": _clean_text(row_values.get("GENDER")),
@@ -507,18 +538,20 @@ def create_student_excel_template() -> BytesIO:
     worksheet = workbook.active
     worksheet.title = "Student Upload"
     instructions_sheet = workbook.create_sheet("Instructions")
+    # Example students live on their own sheet, so they are never uploaded by mistake.
+    example_sheet = workbook.create_sheet("Example")
 
     header_fill = PatternFill(start_color="4472C4", end_color="4472C4", fill_type="solid")
     header_font = Font(bold=True, color="FFFFFF")
 
-    for col_idx, header in enumerate(STUDENT_TEMPLATE_HEADERS, 1):
-        cell = worksheet.cell(row=1, column=col_idx)
-        cell.value = header
-        cell.fill = header_fill
-        cell.font = header_font
-        cell.alignment = Alignment(horizontal="center", vertical="center")
-
-    worksheet.freeze_panes = "A2"
+    for sheet in (worksheet, example_sheet):
+        for col_idx, header in enumerate(STUDENT_TEMPLATE_HEADERS, 1):
+            cell = sheet.cell(row=1, column=col_idx)
+            cell.value = header
+            cell.fill = header_fill
+            cell.font = header_font
+            cell.alignment = Alignment(horizontal="center", vertical="center")
+        sheet.freeze_panes = "A2"
 
     sample_rows = [
         [
@@ -663,23 +696,24 @@ def create_student_excel_template() -> BytesIO:
 
     for row_idx, row_data in enumerate(sample_rows, 2):
         for col_idx, value in enumerate(row_data, 1):
-            cell = worksheet.cell(row=row_idx, column=col_idx)
+            cell = example_sheet.cell(row=row_idx, column=col_idx)
             cell.value = value
             cell.alignment = Alignment(horizontal="center", vertical="center")
 
     instructions_sheet["A1"] = "Student Bulk Upload Instructions"
     instructions_sheet["A1"].font = Font(bold=True, size=14)
     instructions = [
-        "Use only the 'Student Upload' sheet for data entry.",
+        "Fill your students in the 'Student Upload' sheet only, one student per row, starting at row 2.",
+        "The 'Example' sheet shows two sample students. It is never uploaded.",
         "Do not change the column headers in row 1.",
-        "Required minimum fields: ADMISSION ID, FIRST NAME, CLASS.",
-        "ROLL NO blank hoga to system Admission ID ko temporary roll number ki tarah use karega.",
-        "CLASS + SECTION se managed batch auto-derive ho sakta hai, lekin MANAGED BATCH dena best hai.",
-        "Template student form ke fields ke hisaab se aligned hai.",
-        "Direct student columns ke alawa extra fields metadata me safely preserve kiye jayenge.",
-        "DATE OF BIRTH aur ADMISSION DATE ko yyyy-mm-dd ya dd/mm/yyyy format me bhar sakte ho.",
-        "HOSTEL REQUIRED, PICKUP ENABLED, DROP ENABLED me Yes/No ya True/False use karo.",
-        "File ko .xlsx format me hi upload karo.",
+        "Required for every student: ADMISSION ID, FIRST NAME, CLASS.",
+        "If ROLL NO is blank, the ADMISSION ID is used as the roll number.",
+        "MANAGED BATCH is the batch name (for example 'DROPPER NEET | D2'). If blank, it is made from CLASS and SECTION.",
+        "A batch that does not exist yet is created automatically.",
+        "Students whose ROLL NO or ADMISSION ID already exists in the app are skipped, never overwritten.",
+        "DATE OF BIRTH and ADMISSION DATE: DD/MM/YYYY (15/08/2009) or YYYY-MM-DD (2009-08-15).",
+        "HOSTEL REQUIRED, PICKUP ENABLED, DROP ENABLED: Yes or No.",
+        "Save the file as .xlsx before uploading.",
         "",
         "Header order:",
         ", ".join(STUDENT_TEMPLATE_HEADERS),
@@ -689,7 +723,7 @@ def create_student_excel_template() -> BytesIO:
 
     instructions_sheet.column_dimensions["A"].width = 140
 
-    for col in worksheet.columns:
+    for col in example_sheet.columns:
         max_length = 0
         column = col[0].column_letter
         for cell in col:
@@ -697,6 +731,7 @@ def create_student_excel_template() -> BytesIO:
                 max_length = max(max_length, len(str(cell.value)))
             except Exception:
                 pass
+        example_sheet.column_dimensions[column].width = min(max_length + 2, 28)
         worksheet.column_dimensions[column].width = min(max_length + 2, 28)
 
     output = BytesIO()

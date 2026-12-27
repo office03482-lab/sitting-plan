@@ -140,3 +140,53 @@ def test_a_roll_number_with_wildcards_matches_only_itself(db):
     _add("AX1")  # "_" must not act as a wildcard
     with pytest.raises(HTTPException):
         _add("a_1")
+
+
+def test_admission_details_from_the_form_are_saved_and_come_back(db):
+    details = {
+        "admission_no": "ADM-7",
+        "date_of_birth": "2009-05-14",
+        "gender": "female",
+        "mother_name": "Sunita",
+        "guardian_name": "Ramesh",
+        "guardian_phone": "9800000000",
+        "father_mobile": "9811111111",
+        "address_line_1": "Main Road",
+        "city": "Shimla",
+        "previous_school": "GSSS",
+        "pickup_enabled": True,
+        "first_name": "Asha",
+        "unknown_field": "ignored",
+    }
+    saved = _add("D1", details=details)
+    row = db["students"][0]
+    assert row["admission_no"] == "ADM-7" and row["date_of_birth"] == "2009-05-14" and row["gender"] == "female"
+    assert row["mother_name"] == "Sunita" and row["guardian_phone"] == "9800000000"
+    assert row["metadata"]["father_mobile"] == "9811111111" and row["metadata"]["city"] == "Shimla"
+    assert "unknown_field" not in row["metadata"] and "unknown_field" not in row
+    assert saved["details"]["admission_no"] == "ADM-7"
+    assert saved["details"]["address_line_1"] == "Main Road"
+    assert saved["details"]["pickup_enabled"] is True
+
+
+def test_editing_details_clears_a_blanked_field_and_keeps_the_rest(db):
+    saved = _add("D2", details={"city": "Shimla", "mother_name": "Sunita", "gender": "male"})
+    supabase_students.upsert_student(
+        SCHOOL,
+        {**saved, "details": {**saved["details"], "city": "", "gender": "female"}},
+        mode="update",
+        student_id=saved["id"],
+    )
+    again = supabase_students.get_student(SCHOOL, saved["id"])
+    assert "city" not in again["details"]
+    assert again["details"]["gender"] == "female" and again["details"]["mother_name"] == "Sunita"
+
+
+def test_an_admission_id_used_by_another_student_is_refused(db):
+    first = _add("D3", details={"admission_no": "ADM-9"})
+    with pytest.raises(HTTPException) as exc:
+        _add("D4", name="Bina", details={"admission_no": "adm-9"})
+    assert exc.value.status_code == 400 and "Admission ID" in exc.value.detail
+    # The same student keeps its own admission ID when edited.
+    supabase_students.upsert_student(SCHOOL, {**first, "full_name": "Asha K"}, mode="update", student_id=first["id"])
+    assert len(db["students"]) == 1

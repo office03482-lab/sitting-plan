@@ -86,6 +86,53 @@ def _get_metadata(row: dict[str, Any]) -> dict[str, Any]:
     return metadata
 
 
+# Admission details from the Add Student form. The same names are used by the
+# Excel import (routes/students.py build_student_import_metadata), so a student
+# added by hand and one imported look the same.
+STUDENT_DETAIL_COLUMNS: tuple[str, ...] = (
+    "admission_no",
+    "mother_name",
+    "guardian_name",
+    "guardian_phone",
+    "date_of_birth",
+    "gender",
+)
+STUDENT_DETAIL_METADATA_KEYS: tuple[str, ...] = (
+    "first_name", "middle_name", "last_name", "local_name", "age_as_of_today",
+    "program", "course", "admission_date", "admission_type", "fee_schedule", "tc_number",
+    "previous_school", "previous_exam", "previous_board", "previous_percentage",
+    "previous_total_marks", "previous_average",
+    "father_mobile", "father_occupation", "mother_mobile", "mother_occupation",
+    "category", "sub_category", "sibling_name", "sibling_school",
+    "guardian_relation", "guardian_address", "emergency_name", "emergency_mobile", "priority_contact",
+    "address_line_1", "address_line_2", "city", "state", "country", "pincode", "region",
+    "availing_mess_facility", "pickup_enabled", "drop_enabled",
+    "transport_month", "transport_route", "transport_stop",
+)
+DUPLICATE_ADMISSION_NO = "Another student already has this Admission ID"
+
+
+def _clean_detail(value: Any) -> Any:
+    if isinstance(value, bool):
+        return value
+    text = _normalize(value)
+    return text or None
+
+
+def _student_details(row: dict[str, Any]) -> dict[str, Any]:
+    metadata = _get_metadata(row)
+    details: dict[str, Any] = {}
+    for key in STUDENT_DETAIL_COLUMNS:
+        value = _clean_detail(row.get(key))
+        if value is not None:
+            details[key] = value
+    for key in STUDENT_DETAIL_METADATA_KEYS:
+        value = _clean_detail(metadata.get(key))
+        if value is not None:
+            details[key] = value
+    return details
+
+
 def _serialize_student(row: dict[str, Any], batch_name_map: dict[str, str] | None = None) -> dict[str, Any]:
     metadata = _get_metadata(row)
 
@@ -129,6 +176,8 @@ def _serialize_student(row: dict[str, Any], batch_name_map: dict[str, str] | Non
         "reference_name": _normalize(metadata.get("reference_name")) or None,
         "reference_number": _normalize(metadata.get("reference_number")) or None,
         "reference_remark": _normalize(metadata.get("reference_remark")) or None,
+        "details": _student_details(row),
+        "has_photo": bool(_normalize(metadata.get("photo_path"))),
         "school_id": row.get("school_id"),
         "is_active": bool(row.get("is_active", True)),
         "created_at": row.get("created_at"),
@@ -373,6 +422,29 @@ def upsert_student(
         "reference_number": _normalize(payload.get("reference_number")) or None,
         "reference_remark": _normalize(payload.get("reference_remark")) or None,
     }
+    details = payload.get("details")
+    if isinstance(details, dict):
+        for key in STUDENT_DETAIL_METADATA_KEYS:
+            if key in details:
+                metadata[key] = _clean_detail(details.get(key))
+        for key in STUDENT_DETAIL_COLUMNS:
+            if key in details:
+                row[key] = _clean_detail(details.get(key))
+        admission_no = row.get("admission_no")
+        if admission_no:
+            clashes = (
+                get_supabase_admin_client()
+                .table("students")
+                .select("id")
+                .eq("school_id", school_id)
+                .ilike("admission_no", str(admission_no).replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_"))
+                .execute()
+                .data
+                or []
+            )
+            own_id = _normalize((existing_row or {}).get("id"))
+            if any(_normalize(item.get("id")) != own_id for item in clashes):
+                raise HTTPException(status_code=400, detail=DUPLICATE_ADMISSION_NO)
     # Keep what the form does not edit (address, parents' mobiles, admission details from import...).
     row["metadata"] = {**(_get_metadata(existing_row) if existing_row else {}), **metadata}
     row["hostel_required"] = bool(payload.get("hostel_required", False))
