@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { Upload, Download, CheckCircle, XCircle, Eye, Users, MapPin, AlertTriangle, Trash2, Archive, FileText, FileSpreadsheet, Shield } from 'lucide-react';
 import {
   apiService,
+  getRequestErrorMessage,
   isTemporarilyUnavailableDataError,
   logIfUnexpectedRequestError,
 } from '@services/api';
@@ -137,7 +138,8 @@ export default function SeatingPlanManagement() {
       setPlans(Array.isArray(response.data) ? response.data : []);
     } catch (error) {
       console.error('Failed to load seating plans:', error);
-      setMessage('Failed to load generated seating plans');
+      // The server explains what is wrong (for example a missing table and the migration to run).
+      setMessage(getRequestErrorMessage(error, 'Failed to load generated seating plans'));
     }
   };
 

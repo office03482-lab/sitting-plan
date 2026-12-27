@@ -58,6 +58,7 @@ type GenerationSummary = {
   generatedCount: number;
   selectedStudentCount: number;
   unassignedCount: number;
+  unassignedStudents: Array<{ id?: string; name?: string; roll_number?: string; batch?: string }>;
   examName: string;
 };
 
@@ -82,6 +83,8 @@ export default function SeatingGeneration() {
   const [exams, setExams] = useState<Exam[]>([]);
   const [batches, setBatches] = useState<Batch[]>([]);
   const [message, setMessage] = useState('');
+  // Until the first load finishes, empty lists mean "still loading", not "nothing exists".
+  const [dataLoaded, setDataLoaded] = useState(false);
   const [generationSummary, setGenerationSummary] = useState<GenerationSummary | null>(null);
   const [showExamForm, setShowExamForm] = useState(false);
   const [examForm, setExamForm] = useState({ name: '', exam_date: defaultExamDate });
@@ -251,6 +254,7 @@ export default function SeatingGeneration() {
       setMessage(getRequestErrorMessage(error, 'Failed to load seating generation data'));
     } finally {
       setLoading(false);
+      setDataLoaded(true);
     }
   };
 
@@ -342,6 +346,7 @@ export default function SeatingGeneration() {
         generatedCount: plansForBatches.length,
         selectedStudentCount,
         unassignedCount,
+        unassignedStudents: toArray(response.data?.unassigned_students),
         examName: selectedExamDetails?.name || 'Selected Exam',
       });
       setMessage(
@@ -432,7 +437,7 @@ export default function SeatingGeneration() {
     }
 
     const confirmed = window.confirm(
-      `"${exam.name}" exam ko delete karna hai? Is exam ke related seating plans bhi delete ho jayenge.`
+      `Delete the exam "${exam.name}"? Its seating plans are deleted too.`
     );
     if (!confirmed) return;
 
@@ -470,7 +475,7 @@ export default function SeatingGeneration() {
 
   const handleSaveConflictGroup = () => {
     if (currentConflictGroup.length < 2) {
-      setMessage('Same Test/Syllabus group mein kam se kam 2 batches select karo');
+      setMessage('Pick at least 2 batches for a same test / syllabus group.');
       return;
     }
 
@@ -624,10 +629,12 @@ export default function SeatingGeneration() {
                 <label className="block text-sm font-medium text-gray-700 mb-3">
                   Select Batches <span className="text-red-600">*</span>
                 </label>
-                {batches.length === 0 ? (
+                {!dataLoaded ? (
+                  <div className="h-24 animate-pulse rounded-2xl bg-gradient-to-r from-slate-100 via-indigo-50 to-slate-100 p-4 text-sm font-medium text-slate-500">Loading batches...</div>
+                ) : batches.length === 0 ? (
                   <div className="p-3 bg-yellow-50 border border-yellow-200 rounded-lg text-yellow-800 text-sm">
                     {generationUnavailable.batches
-                      ? 'Batch data is temporarily unavailable during the ongoing Supabase migration.'
+                      ? 'Could not load the batches. Reload the page in a moment.'
                       : 'No batches available. Please create batches in Batch Management.'}
                   </div>
                 ) : (
@@ -685,11 +692,11 @@ export default function SeatingGeneration() {
                       </div>
                     </div>
                     <p className="text-sm text-gray-500">
-                      Batch choose karke single batch add karo, ya sirf class choose karke us class ke saare visible batches ek saath add karo.
+                      Pick a batch to add it, or pick only a class to add all of that class's batches at once.
                     </p>
                     {selectableBatches.length === 0 ? (
                       <div className="rounded-lg bg-gray-50 px-3 py-2 text-sm text-gray-500">
-                        {selectedClassFilter ? 'Is class ke liye koi batch available nahi hai.' : 'Koi batch available nahi hai.'}
+                        {selectedClassFilter ? 'No batches left for this class.' : 'No batches left to add.'}
                       </div>
                     ) : null}
                   </div>
@@ -823,7 +830,7 @@ export default function SeatingGeneration() {
               )}
 
               <p className="mt-2 text-xs text-yellow-800">
-                Dropdown se same test/syllabus wale batches ko ek group mein save karo. Un batches ke students same bench, front/back, left/right benches par saath nahi baithenge.
+                Save batches that write the same test (same syllabus) as one group. Their students never sit on the same bench or right next to, in front of or behind each other.
               </p>
             </div>
 
@@ -856,10 +863,12 @@ export default function SeatingGeneration() {
             <label className="block text-sm font-medium text-gray-700 mb-3">
               Select Rooms for Seating
             </label>
-            {rooms.length === 0 ? (
+            {!dataLoaded ? (
+              <div className="h-24 animate-pulse rounded-2xl bg-gradient-to-r from-slate-100 via-indigo-50 to-slate-100 p-4 text-sm font-medium text-slate-500">Loading rooms...</div>
+            ) : rooms.length === 0 ? (
               <div className="p-4 bg-yellow-50 border border-yellow-200 rounded-lg text-yellow-800">
                 {generationUnavailable.rooms
-                  ? 'Room data is temporarily unavailable during the ongoing Supabase migration.'
+                  ? 'Could not load the rooms. Reload the page in a moment.'
                   : 'No rooms configured. Please create rooms first in Room Configuration.'}
               </div>
             ) : (
@@ -947,6 +956,33 @@ export default function SeatingGeneration() {
                     Exam: {generationSummary.examName} | Students selected: {generationSummary.selectedStudentCount || 'N/A'} | Not seated: {generationSummary.unassignedCount}
                   </p>
                 </div>
+
+                {generationSummary.unassignedStudents.length ? (
+                  <div className="rounded-xl border border-amber-300 bg-amber-50 p-5">
+                    <p className="text-base font-bold text-amber-900">
+                      {generationSummary.unassignedStudents.length} {generationSummary.unassignedStudents.length === 1 ? 'student has' : 'students have'} no seat
+                    </p>
+                    <p className="mt-1 text-sm text-amber-800">
+                      The rooms ran out of seats that keep same-batch students apart. Add a room, or add batches from other classes so they can sit in between.
+                    </p>
+                    <div className="mt-3 max-h-56 overflow-y-auto rounded-lg bg-white ring-1 ring-amber-200">
+                      <table className="w-full text-sm">
+                        <thead className="sticky top-0 bg-amber-100 text-left text-xs font-semibold uppercase tracking-wide text-amber-900">
+                          <tr><th className="px-3 py-2">Roll No.</th><th className="px-3 py-2">Name</th><th className="px-3 py-2">Batch</th></tr>
+                        </thead>
+                        <tbody>
+                          {generationSummary.unassignedStudents.map((student, index) => (
+                            <tr key={student.id || index} className="border-t border-amber-100">
+                              <td className="px-3 py-1.5 font-semibold text-slate-800">{student.roll_number || '-'}</td>
+                              <td className="px-3 py-1.5 text-slate-800">{student.name || '-'}</td>
+                              <td className="px-3 py-1.5 text-slate-600">{student.batch || '-'}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                ) : null}
 
                 <div className="flex flex-col gap-3 sm:flex-row">
                   <button

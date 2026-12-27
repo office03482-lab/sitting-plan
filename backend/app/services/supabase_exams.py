@@ -10,6 +10,25 @@ from fastapi import HTTPException
 from app.services.supabase_admin import fetch_all, get_supabase_admin_client
 
 
+# The exam.exams table is shared with Offline Exams: its name column is "title" (there is no
+# "name"), and it is deleted softly (deleted_at / is_active), never removed.
+
+
+def _utc_now_iso() -> str:
+    return datetime.utcnow().isoformat() + "Z"
+
+
+def _subject_text(metadata: Any) -> str | None:
+    if not isinstance(metadata, dict):
+        return None
+    if metadata.get("subject_text"):
+        return str(metadata.get("subject_text"))
+    subjects = metadata.get("subjects")
+    if isinstance(subjects, list) and subjects:
+        return ", ".join(str(item) for item in subjects if item)
+    return None
+
+
 def serialize_exam_response(exam: dict[str, Any]) -> dict[str, Any]:
     metadata = exam.get("metadata") or {}
     exam_date_value = exam.get("exam_date")
@@ -17,9 +36,9 @@ def serialize_exam_response(exam: dict[str, Any]) -> dict[str, Any]:
     updated_at_value = exam.get("updated_at")
     return {
         "id": exam.get("id"),
-        "name": exam.get("name") or "",
+        "name": exam.get("title") or exam.get("name") or "",
         "school_id": exam.get("school_id"),
-        "subject": metadata.get("subject_text") if isinstance(metadata, dict) else None,
+        "subject": _subject_text(metadata),
         "exam_date": exam_date_value.isoformat() if isinstance(exam_date_value, (datetime, date)) else exam_date_value,
         "duration_minutes": exam.get("duration_minutes"),
         "total_students": int(exam.get("total_students") or 0),
@@ -48,8 +67,8 @@ def normalize_exam_payload(exam_data: dict[str, Any]) -> dict[str, Any]:
             raise HTTPException(status_code=400, detail="Duration must be a valid number")
 
     return {
-        "name": name,
-        "exam_type": str(exam_data.get("exam_type") or "written").strip() or "written",
+        "title": name,
+        "exam_type": str(exam_data.get("exam_type") or "custom").strip() or "custom",
         "exam_date": exam_date,
         "duration_minutes": duration_minutes,
         "status": str(exam_data.get("status") or "draft").strip() or "draft",
@@ -73,6 +92,7 @@ def list_exams(school_id: str) -> list[dict[str, Any]]:
         .table("exams")
         .select("*")
         .eq("school_id", school_id)
+        .is_("deleted_at", "null")
         .order("exam_date", desc=True)
         .execute()
     )
@@ -86,6 +106,7 @@ def get_exam(school_id: str, exam_id: str) -> dict[str, Any]:
         schema="exam",
         filters={"id": exam_id, "school_id": school_id},
     )
+    rows = [row for row in rows if not row.get("deleted_at")]
     if not rows:
         raise HTTPException(status_code=404, detail="Exam not found")
     return serialize_exam_response(rows[0])
@@ -95,7 +116,7 @@ def create_exam(school_id: str, exam_data: dict[str, Any]) -> dict[str, Any]:
     supabase = get_supabase_admin_client()
     payload = normalize_exam_payload(exam_data)
     payload["school_id"] = school_id
-    payload["exam_code"] = str(exam_data.get("exam_code") or "").strip() or build_exam_code(payload["name"])
+    payload["exam_code"] = str(exam_data.get("exam_code") or "").strip() or build_exam_code(payload["title"])
     insert_response = (
         supabase
         .schema("exam")
@@ -141,6 +162,14 @@ def update_exam(school_id: str, exam_id: str, exam_data: dict[str, Any]) -> dict
     if not list(existing.data or []):
         raise HTTPException(status_code=404, detail="Exam not found")
 
+    current = (
+        supabase.schema("exam").table("exams").select("metadata").eq("id", exam_id).eq("school_id", school_id).limit(1).execute()
+    )
+    current_metadata = (list(current.data or []) or [{}])[0].get("metadata") or {}
+    if isinstance(current_metadata, dict):
+        # Keep what Offline Exams stored (sections, subjects); only the subject text changes here.
+        payload["metadata"] = {**current_metadata, **payload["metadata"]}
+    payload.pop("status", None)  # Offline Exams owns publish / draft
     (
         supabase
         .schema("exam")
@@ -181,11 +210,12 @@ def delete_exam(school_id: str, exam_id: str) -> dict[str, Any]:
     if not list(existing.data or []):
         raise HTTPException(status_code=404, detail="Exam not found")
 
+    # Soft delete, as Offline Exams does: a hard delete also wiped that exam's marks and results.
     (
         supabase
         .schema("exam")
         .table("exams")
-        .delete()
+        .update({"deleted_at": _utc_now_iso(), "is_active": False})
         .eq("id", exam_id)
         .eq("school_id", school_id)
         .execute()
@@ -205,5 +235,5 @@ def delete_all_exams(school_id: str) -> dict[str, Any]:
     )
     rows = list(existing.data or [])
     if rows:
-        supabase.schema("exam").table("exams").delete().eq("school_id", school_id).execute()
+        supabase.schema("exam").table("exams").update({"deleted_at": _utc_now_iso(), "is_active": False}).eq("school_id", school_id).is_("deleted_at", "null").execute()
     return {"message": f"All {len(rows)} exams deleted successfully", "deleted_count": len(rows)}

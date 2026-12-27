@@ -11,7 +11,13 @@ from app.services.supabase_admin import get_supabase_admin_client
 from app.services.seating_engine import SeatingAlgorithmEngine
 from app.utils.academic_batches import split_batch_to_class_section
 
-_SEATING_TABLE_CANDIDATES = ("seating_plans", "seating")
+# Only exam.seating_plans holds seating plans. exam.seating is the per-student seat table of
+# Offline Exams; falling back to it read offline-exam seats as "plans" and failed every insert.
+_SEATING_TABLE_CANDIDATES = ("seating_plans",)
+SEATING_TABLE_MISSING_DETAIL = (
+    "The seating plans table (exam.seating_plans) is missing in the database. "
+    "Run the migration supabase/migrations/20261227_074_recreate_seating_plans.sql, then try again."
+)
 _preferred_exam_seating_table = "seating_plans"
 
 
@@ -134,8 +140,8 @@ def _execute_exam_seating_query(supabase: Any, build_query) -> Any:
             return response
         except Exception as error:
             last_error = error
-            if table_name == "seating_plans" and _is_missing_exam_seating_table_error(error):
-                continue
+            if _is_missing_exam_seating_table_error(error):
+                raise HTTPException(status_code=503, detail=SEATING_TABLE_MISSING_DETAIL) from error
             raise
 
     if last_error is not None:
@@ -615,14 +621,11 @@ def generate_seating_plans(
             "sequence": len(room_contexts),
         })
 
-    # Allocate students to rooms
+    # Rooms are filled one after another. Each room gets a few more candidates than seats so the
+    # engine can avoid same-batch neighbours; only the students it actually seats leave the pending
+    # list. (Before, every candidate left the list, so students the engine could not seat were in no
+    # room and not counted as unassigned either: they silently disappeared from the plan.)
     pending_students = list(students_data)
-    room_student_pools: dict[str, list[dict]] = {}
-    for context in room_contexts:
-        candidates = _select_room_candidates(pending_students, context["seat_capacity"])
-        room_student_pools[context["room_id"]] = list(candidates)
-        assigned_ids = {s["id"] for s in candidates}
-        pending_students = [s for s in pending_students if s["id"] not in assigned_ids]
 
     engine = SeatingAlgorithmEngine()
     plans = []
@@ -632,7 +635,7 @@ def generate_seating_plans(
         room = context["room"]
         num_desks = context["num_desks"]
         desk_positions = context["desk_positions"]
-        room_students = list(room_student_pools.get(room_id, []))
+        room_students = _select_room_candidates(pending_students, context["seat_capacity"])
 
         generated = {"room_id": room_id, "plan_ids": []}
 
@@ -673,6 +676,8 @@ def generate_seating_plans(
                 for sid in [student.get("id")]
             }
             assigned_students = [s for s in room_students if s["id"] in assigned_set]
+            if pt == requested_plan_types[0]:
+                pending_students = [s for s in pending_students if s["id"] not in assigned_set]
             plan_batch_dist: dict[str, int] = {}
             for item in assigned_students:
                 bn = item.get("batch") or "Unassigned"
@@ -701,7 +706,8 @@ def generate_seating_plans(
                 "status": "draft",
                 "students_assigned": len(assigned_students),
                 "batch_distribution": plan_batch_dist,
-                "is_valid": result.get("validity", True),
+                # Candidates left for the next room are not a fault of this room's plan.
+                "is_valid": not result.get("errors"),
                 "validation_errors": result.get("errors", []),
                 "algorithm_version": algorithm_version,
                 "plan_metadata": {
@@ -763,7 +769,12 @@ def generate_seating_plans(
         "generated_plan_type": requested_plan_type,
         "plan_ids": all_plan_ids,
         "selected_student_count": len(students_data),
+        "seated_count": len(students_data) - len(pending_students),
         "unassigned_count": len(pending_students),
+        "unassigned_students": [
+            {"id": s.get("id"), "name": s.get("name"), "roll_number": s.get("roll_number"), "batch": s.get("batch")}
+            for s in pending_students
+        ],
         "plans": [
             {
                 "room_id": g.get("room_id"),
