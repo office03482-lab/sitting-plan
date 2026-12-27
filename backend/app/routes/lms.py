@@ -30,6 +30,7 @@ from app.schemas import (
     LmsRevisionTrackerUpsert,
 )
 from app.services.bulk_action_requests import is_platform_admin_user
+from app.services.lms_submission_files import sign_assignment_submissions, sign_submissions
 from app.services.route_retrofit import commit_route_retrofit, prepare_route_retrofit
 from app.services.scope_engine import PermissionScopeContext, build_scope_context
 from app.services.supabase_lms import (
@@ -39,6 +40,7 @@ from app.services.supabase_lms import (
     _get_module_row,
     _get_student,
     _get_student_by_profile_id,
+    _list_live_course_rows,
     _list_parent_linked_students,
     create_assignment,
     create_course,
@@ -54,6 +56,7 @@ from app.services.supabase_lms import (
     get_progress_dashboard,
     get_student_success_dashboard,
     grade_submission,
+    list_assignment_submissions_for_staff,
     list_assignments,
     list_revision_tracker,
     list_courses,
@@ -268,7 +271,7 @@ def _filter_courses(rows: list[dict[str, object]], context: PermissionScopeConte
 
 
 @router.get("/courses", response_model=list[LmsCourseResponse])
-async def api_list_courses(
+def api_list_courses(
     tenant: TenantContext = Depends(get_tenant_context),
     user: User = Depends(require_lms_view_user),
     scope_context: PermissionScopeContext = Depends(require_lms_view_scope),
@@ -282,7 +285,7 @@ async def api_list_courses(
 
 
 @router.post("/courses", response_model=LmsCourseResponse)
-async def api_create_course(
+def api_create_course(
     payload: LmsCourseCreate,
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
@@ -312,7 +315,7 @@ async def api_create_course(
 
 
 @router.get("/courses/{course_id}", response_model=LmsCourseResponse)
-async def api_get_course(
+def api_get_course(
     course_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
     user: User = Depends(require_lms_view_user),
@@ -329,7 +332,7 @@ async def api_get_course(
 
 
 @router.put("/courses/{course_id}", response_model=LmsCourseResponse)
-async def api_update_course(
+def api_update_course(
     course_id: str,
     payload: LmsCourseUpdate,
     tenant: TenantContext = Depends(get_tenant_context),
@@ -339,11 +342,24 @@ async def api_update_course(
     school_id = tenant.school_id
     course_row = _get_course_row(school_id, course_id)
     _enforce_course_scope(course_row, scope_context, "You can only edit LMS courses in your assigned scope")
-    return update_course(school_id, course_id, actor.get("profile_id"), payload.model_dump(exclude_unset=True))
+    changes = payload.model_dump(exclude_unset=True)
+    target_keys = {"target_class_name", "target_section", "batch_id"}
+    merged = {key: changes[key] if key in changes else course_row.get(key) for key in target_keys}
+    moved = any(_normalize_scope_value(merged[key]).casefold() != _normalize_scope_value(course_row.get(key)).casefold() for key in target_keys)
+    if not scope_context.is_school_wide and moved:
+        # Moving a course to another class/batch follows the same rule as creating one.
+        if not _matches_assigned_batch(
+            scope_context,
+            class_name=_normalize_scope_value(merged["target_class_name"]) or None,
+            section=_normalize_scope_value(merged["target_section"]) or None,
+            batch_id=_normalize_scope_value(merged["batch_id"]) or None,
+        ):
+            raise HTTPException(status_code=403, detail="You can only move LMS courses to your assigned batches")
+    return update_course(school_id, course_id, actor.get("profile_id"), changes)
 
 
 @router.delete("/courses/{course_id}")
-async def api_delete_course(
+def api_delete_course(
     course_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
@@ -356,7 +372,7 @@ async def api_delete_course(
 
 
 @router.get("/modules", response_model=list[LmsCourseModuleResponse])
-async def api_list_modules(
+def api_list_modules(
     course_id: str = Query(...),
     tenant: TenantContext = Depends(get_tenant_context),
     scope_context: PermissionScopeContext = Depends(require_lms_view_scope),
@@ -368,7 +384,7 @@ async def api_list_modules(
 
 
 @router.post("/modules", response_model=LmsCourseModuleResponse)
-async def api_create_module(
+def api_create_module(
     payload: LmsCourseModuleCreate,
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
@@ -393,7 +409,7 @@ async def api_create_module(
 
 
 @router.put("/modules/{module_id}", response_model=LmsCourseModuleResponse)
-async def api_update_module(
+def api_update_module(
     module_id: str,
     payload: LmsCourseModuleUpdate,
     tenant: TenantContext = Depends(get_tenant_context),
@@ -408,7 +424,7 @@ async def api_update_module(
 
 
 @router.delete("/modules/{module_id}")
-async def api_delete_module(
+def api_delete_module(
     module_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
@@ -422,7 +438,7 @@ async def api_delete_module(
 
 
 @router.get("/lessons", response_model=list[LmsLessonResponse])
-async def api_list_lessons(
+def api_list_lessons(
     course_id: str | None = Query(default=None),
     module_id: str | None = Query(default=None),
     tenant: TenantContext = Depends(get_tenant_context),
@@ -440,7 +456,7 @@ async def api_list_lessons(
 
 
 @router.post("/lessons", response_model=LmsLessonResponse)
-async def api_create_lesson(
+def api_create_lesson(
     payload: LmsLessonCreate,
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
@@ -465,7 +481,7 @@ async def api_create_lesson(
 
 
 @router.get("/lessons/{lesson_id}", response_model=LmsLessonResponse)
-async def api_get_lesson(
+def api_get_lesson(
     lesson_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
     user: User = Depends(require_lms_view_user),
@@ -483,7 +499,7 @@ async def api_get_lesson(
 
 
 @router.put("/lessons/{lesson_id}", response_model=LmsLessonResponse)
-async def api_update_lesson(
+def api_update_lesson(
     lesson_id: str,
     payload: LmsLessonUpdate,
     tenant: TenantContext = Depends(get_tenant_context),
@@ -498,7 +514,7 @@ async def api_update_lesson(
 
 
 @router.delete("/lessons/{lesson_id}")
-async def api_delete_lesson(
+def api_delete_lesson(
     lesson_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
@@ -512,7 +528,7 @@ async def api_delete_lesson(
 
 
 @router.get("/progress", response_model=LmsProgressDashboardResponse)
-async def api_get_progress(
+def api_get_progress(
     child_student_id: str | None = Query(default=None),
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
@@ -559,7 +575,7 @@ async def api_get_progress(
 
 
 @router.post("/progress", response_model=LmsProgressResponse)
-async def api_update_progress(
+def api_update_progress(
     payload: LmsProgressUpdate,
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
@@ -585,7 +601,7 @@ async def api_update_progress(
 
 
 @router.get("/revision-tracker", response_model=list[LmsRevisionTrackerResponse])
-async def api_list_revision_tracker(
+def api_list_revision_tracker(
     child_student_id: str | None = Query(default=None),
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
@@ -614,7 +630,7 @@ async def api_list_revision_tracker(
 
 
 @router.post("/revision-tracker", response_model=LmsRevisionTrackerResponse)
-async def api_upsert_revision_tracker(
+def api_upsert_revision_tracker(
     payload: LmsRevisionTrackerUpsert,
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
@@ -640,7 +656,7 @@ async def api_upsert_revision_tracker(
 
 
 @router.get("/assignments", response_model=list[LmsAssignmentResponse])
-async def api_list_assignments(
+def api_list_assignments(
     course_id: str | None = Query(default=None),
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
@@ -650,20 +666,24 @@ async def api_list_assignments(
     school_id = tenant.school_id
     if _is_student_user(user):
         student = _get_student_by_profile_id(school_id, str(actor.get("profile_id") or "").strip())
-        return list_assignments(school_id, student=student, course_id=course_id)
+        items = list_assignments(school_id, student=student, course_id=course_id)
+        sign_assignment_submissions(items)
+        return items
     assignments = list_assignments(school_id, course_id=course_id, include_inactive=True)
     if scope_context.is_school_wide:
         return assignments
+    # One read of the courses instead of one per assignment (and no 404 for an assignment of a deleted course).
+    course_rows = _list_live_course_rows(school_id)
     filtered: list[dict] = []
     for assignment in assignments:
-        course_row = _get_course_row(school_id, _normalize_scope_value(assignment.get("course_id")))
-        if _course_is_in_scope(course_row, scope_context):
+        course_row = course_rows.get(_normalize_scope_value(assignment.get("course_id")))
+        if course_row is not None and _course_is_in_scope(course_row, scope_context):
             filtered.append(assignment)
     return filtered
 
 
 @router.post("/assignments", response_model=LmsAssignmentResponse)
-async def api_create_assignment(
+def api_create_assignment(
     payload: LmsAssignmentCreate,
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
@@ -688,7 +708,7 @@ async def api_create_assignment(
 
 
 @router.get("/assignments/{assignment_id}", response_model=LmsAssignmentResponse)
-async def api_get_assignment(
+def api_get_assignment(
     assignment_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
@@ -698,7 +718,9 @@ async def api_get_assignment(
     school_id = tenant.school_id
     if _is_student_user(user):
         student = _get_student_by_profile_id(school_id, str(actor.get("profile_id") or "").strip())
-        return get_assignment(school_id, assignment_id, student=student)
+        item = get_assignment(school_id, assignment_id, student=student)
+        sign_assignment_submissions([item])
+        return item
     assignment_row = _get_assignment_row(school_id, assignment_id)
     course_row = _get_course_row(school_id, _normalize_scope_value(assignment_row.get("course_id")))
     _enforce_course_scope(course_row, scope_context, "You can only view LMS assignments in your assigned scope")
@@ -706,7 +728,7 @@ async def api_get_assignment(
 
 
 @router.put("/assignments/{assignment_id}", response_model=LmsAssignmentResponse)
-async def api_update_assignment(
+def api_update_assignment(
     assignment_id: str,
     payload: LmsAssignmentUpdate,
     tenant: TenantContext = Depends(get_tenant_context),
@@ -721,7 +743,7 @@ async def api_update_assignment(
 
 
 @router.delete("/assignments/{assignment_id}")
-async def api_delete_assignment(
+def api_delete_assignment(
     assignment_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
@@ -735,7 +757,7 @@ async def api_delete_assignment(
 
 
 @router.post("/assignments/{assignment_id}/submit", response_model=LmsAssignmentSubmissionResponse)
-async def api_submit_assignment(
+def api_submit_assignment(
     assignment_id: str,
     payload: LmsAssignmentSubmissionCreate,
     tenant: TenantContext = Depends(get_tenant_context),
@@ -758,11 +780,12 @@ async def api_submit_assignment(
     )
     result = submit_assignment(school_id, assignment_id, student, actor.get("profile_id"), payload.model_dump(exclude_none=True))
     commit_route_retrofit(reservation)
+    sign_submissions([result])
     return result
 
 
 @router.post("/assignments/{assignment_id}/grade/{student_id}", response_model=LmsAssignmentSubmissionResponse, include_in_schema=False)
-async def api_grade_assignment_submission(
+def api_grade_assignment_submission(
     assignment_id: str,
     student_id: str,
     payload: LmsAssignmentSubmissionGrade,
@@ -788,4 +811,26 @@ async def api_grade_assignment_submission(
     )
     result = grade_submission(school_id, assignment_id, student_id, actor.get("profile_id"), payload.model_dump(exclude_none=True))
     commit_route_retrofit(reservation)
+    sign_submissions([result])
+    return result
+
+
+@router.get("/assignments/{assignment_id}/submissions")
+def api_list_assignment_submissions(
+    assignment_id: str,
+    tenant: TenantContext = Depends(get_tenant_context),
+    scope_context: PermissionScopeContext = Depends(require_lms_manage_scope),
+):
+    """The marking list of one assignment, for staff who may manage its course."""
+    school_id = tenant.school_id
+    assignment_row = _get_assignment_row(school_id, assignment_id)
+    course_row = _get_course_row(school_id, _normalize_scope_value(assignment_row.get("course_id")))
+    _enforce_course_scope(course_row, scope_context, "You can only see submissions of LMS assignments in your assigned scope")
+    result = list_assignment_submissions_for_staff(
+        school_id,
+        assignment_id,
+        # Same rule as the grade endpoint, so a row that can't be saved is shown read-only.
+        can_grade_student=lambda student: _student_is_in_scope(student, scope_context),
+    )
+    sign_submissions(result["submissions"])
     return result

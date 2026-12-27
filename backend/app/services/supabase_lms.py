@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import UUID
 
 from fastapi import HTTPException
 
+from app.services.lms_submission_files import clean_submission_files, private_file_urls
 from app.services.supabase_admin import get_supabase_admin_client
 
 
@@ -47,17 +48,59 @@ def _normalize_optional_uuid(value: Any) -> str | None:
     return text
 
 
-def _normalize_json_object(value: Any) -> str:
+def _normalize_json_object(value: Any) -> dict[str, Any]:
+    """A JSON object as a dict.
+
+    Callers index and merge the result (metadata["reference_files"] = ..., resource.get(...)),
+    and the metadata columns are jsonb, so this must be a dict and never a JSON string.
+    Old rows hold metadata as a JSON string; those are parsed.
+    """
     import json
-    if isinstance(value, (dict, list)):
-        return json.dumps(value, default=str)
+    if isinstance(value, dict):
+        return dict(value)
     if isinstance(value, str):
         try:
-            json.loads(value)
-            return value
+            parsed = json.loads(value)
         except (json.JSONDecodeError, TypeError, ValueError):
-            return value
-    return "{}"
+            return {}
+        return dict(parsed) if isinstance(parsed, dict) else {}
+    return {}
+
+
+SCHOOL_TZ = timezone(timedelta(hours=5, minutes=30))  # Asia/Kolkata, no DST
+_PAGE_SIZE = 1000
+_NO_ID = "00000000-0000-0000-0000-000000000000"
+
+
+def _iso_datetime(value: Any) -> str | None:
+    """A due date as an ISO string for the database.
+
+    A date-time typed without a zone (the browser's datetime-local field) is school time (IST),
+    not UTC; storing it as UTC moved every due time 5h30m later.
+    """
+    if value is None or value == "":
+        return None
+    parsed = value if isinstance(value, datetime) else _parse_datetime(value)
+    if parsed is None:
+        raise HTTPException(status_code=400, detail="Invalid due date")
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=SCHOOL_TZ)
+    return parsed.isoformat()
+
+
+def _fetch_all_rows(build_query) -> list[dict[str, Any]]:
+    """Every row of a query. Supabase returns at most 1000 rows per request, so read page by page.
+
+    build_query() must return a fresh filtered query each time; it is ordered by id here so pages don't overlap.
+    """
+    rows: list[dict[str, Any]] = []
+    start = 0
+    while True:
+        page = list(build_query().order("id").range(start, start + _PAGE_SIZE - 1).execute().data or [])
+        rows.extend(dict(row) for row in page)
+        if len(page) < _PAGE_SIZE:
+            return rows
+        start += _PAGE_SIZE
 
 
 def _deserialize_json_column(value: Any) -> dict[str, Any]:
@@ -436,14 +479,11 @@ def _list_parent_linked_students(school_id: str, profile_id: str | None, email: 
     linked: list[dict[str, Any]] = []
 
     if normalized_profile_id or normalized_email:
-        guardian_rows = list(
-            _client().schema("academic").table("guardians")
+        guardian_rows = _fetch_all_rows(
+            lambda: _client().schema("academic").table("guardians")
             .select("id,profile_id,email")
             .eq("school_id", school_id)
             .eq("is_active", True)
-            .execute()
-            .data
-            or []
         )
         matching_guardian_ids: list[str] = []
         for guardian in guardian_rows:
@@ -484,14 +524,12 @@ def _list_parent_linked_students(school_id: str, profile_id: str | None, email: 
                 if linked:
                     return linked
 
-    rows = list(
-        _public_table("students")
+    # Every active student: a school can have more than the 1000 rows Supabase sends in one response.
+    rows = _fetch_all_rows(
+        lambda: _public_table("students")
         .select("id,school_id,profile_id,batch_id,full_name,class_name,section,guardian_name,guardian_phone,metadata")
         .eq("school_id", school_id)
         .eq("is_active", True)
-        .execute()
-        .data
-        or []
     )
     for row in rows:
         metadata = _deserialize_json_column(row.get("metadata"))
@@ -615,6 +653,7 @@ def _load_lesson_map(school_id: str, module_ids: list[str]) -> dict[str, list[di
         .in_("module_id", ids)
         .is_("deleted_at", "null")
         .order("display_order", desc=False)
+        .order("created_at", desc=False)
         .execute()
         .data
         or []
@@ -638,6 +677,7 @@ def _load_module_map(school_id: str, course_ids: list[str]) -> dict[str, list[di
         .in_("course_id", ids)
         .is_("deleted_at", "null")
         .order("display_order", desc=False)
+        .order("created_at", desc=False)
         .execute()
         .data
         or []
@@ -648,6 +688,17 @@ def _load_module_map(school_id: str, course_ids: list[str]) -> dict[str, list[di
         course_id = _normalize(row.get("course_id"))
         grouped.setdefault(course_id, []).append(_serialize_module(dict(row), lesson_map.get(_normalize(row.get("id")), [])))
     return grouped
+
+
+def _live_course_ids(school_id: str) -> set[str]:
+    rows = _fetch_all_rows(lambda: _table("courses").select("id").eq("school_id", school_id).is_("deleted_at", "null"))
+    return {_normalize(row.get("id")) for row in rows}
+
+
+def _list_live_course_rows(school_id: str) -> dict[str, dict[str, Any]]:
+    """Every course that is not deleted, by id (one query instead of one per assignment)."""
+    rows = _fetch_all_rows(lambda: _table("courses").select("*").eq("school_id", school_id).is_("deleted_at", "null"))
+    return {_normalize(row.get("id")): row for row in rows}
 
 
 def _load_assignment_rows(
@@ -663,7 +714,9 @@ def _load_assignment_rows(
     if course_id:
         query = query.eq("course_id", course_id)
     rows = list(query.order("due_at", desc=False).execute().data or [])
-    assignment_rows = [dict(row) for row in rows]
+    # A deleted course keeps its assignments; they must not be listed or counted any more.
+    live_course_ids = _live_course_ids(school_id)
+    assignment_rows = [dict(row) for row in rows if _normalize(row.get("course_id")) in live_course_ids]
     if student_id:
         submission_rows = list(
             _table("assignment_submissions")
@@ -681,15 +734,14 @@ def _load_assignment_rows(
         submission_map = {}
     submission_counts: dict[str, int] = {}
     if assignment_rows:
-        counts = list(
-            _table("assignment_submissions")
-            .select("assignment_id")
+        assignment_ids = [_normalize(row.get("id")) for row in assignment_rows]
+        # Paged: a school's submissions pass 1000 rows quickly (e.g. 20 assignments x 60 students).
+        counts = _fetch_all_rows(
+            lambda: _table("assignment_submissions")
+            .select("id,assignment_id")
             .eq("school_id", school_id)
-            .in_("assignment_id", [_normalize(row.get("id")) for row in assignment_rows])
+            .in_("assignment_id", assignment_ids)
             .is_("deleted_at", "null")
-            .execute()
-            .data
-            or []
         )
         for row in counts:
             assignment_id = _normalize(row.get("assignment_id"))
@@ -707,6 +759,11 @@ def _load_assignment_rows(
 def _course_visible_to_student(course: dict[str, Any], student: dict[str, Any]) -> bool:
     if not bool(course.get("is_active", True)) or not bool(course.get("is_published", False)):
         return False
+    return _course_targets_student(course, student)
+
+
+def _course_targets_student(course: dict[str, Any], student: dict[str, Any]) -> bool:
+    """Is the student in the course's audience (ignoring whether it is published)?"""
     visibility = _normalize(course.get("visibility")) or "batch"
     if visibility == "public":
         return True
@@ -749,6 +806,9 @@ def list_courses(
         rows = [row for row in rows if _course_visible_to_student(row, student)]
     module_map = _load_module_map(school_id, [_normalize(row.get("id")) for row in rows])
     assignment_rows = _load_assignment_rows(school_id, include_inactive=include_inactive)
+    if student is not None:
+        # A student only ever sees published/closed assignments; drafts must not be counted on their cards.
+        assignment_rows = [item for item in assignment_rows if item.get("status") in {"published", "closed"}]
     assignment_count_map: dict[str, int] = {}
     for item in assignment_rows:
         assignment_count_map[_normalize(item.get("course_id"))] = assignment_count_map.get(_normalize(item.get("course_id")), 0) + 1
@@ -779,6 +839,8 @@ def get_course(school_id: str, course_id: str, *, student: dict[str, Any] | None
         student_id=_normalize(student.get("id")) if student else None,
         include_inactive=student is None,
     )
+    if student is not None:
+        assignments = [item for item in assignments if item.get("status") in {"published", "closed"}]
     module_count, lesson_count, assignment_count = _course_counts(modules, assignments)
     return _serialize_course(row, modules=modules, module_count=module_count, lesson_count=lesson_count, assignment_count=assignment_count)
 
@@ -815,8 +877,18 @@ def create_course(school_id: str, profile_id: str | None, payload: dict[str, Any
     return _serialize_course(created)
 
 
+def _require_title_if_given(payload: dict[str, Any]) -> None:
+    """An edit may leave the title out, but must not blank it."""
+    if "title" in payload:
+        title = _normalize(payload.get("title"))
+        if not title:
+            raise HTTPException(status_code=400, detail="title is required")
+        payload["title"] = title
+
+
 def update_course(school_id: str, course_id: str, profile_id: str | None, payload: dict[str, Any]) -> dict[str, Any]:
-    current = _get_course_row(school_id, course_id)
+    _get_course_row(school_id, course_id)
+    _require_title_if_given(payload)
     update_payload: dict[str, Any] = {"updated_by_profile_id": _normalize_optional_uuid(profile_id)}
     for key in ("title", "description", "course_code", "thumbnail_url", "intro_video_url", "target_class_name", "target_section", "visibility"):
         if key in payload:
@@ -881,6 +953,7 @@ def create_module(school_id: str, profile_id: str | None, payload: dict[str, Any
 
 def update_module(school_id: str, module_id: str, profile_id: str | None, payload: dict[str, Any]) -> dict[str, Any]:
     _get_module_row(school_id, module_id)
+    _require_title_if_given(payload)
     update_payload: dict[str, Any] = {"updated_by_profile_id": _normalize_optional_uuid(profile_id)}
     for key in ("title", "description"):
         if key in payload:
@@ -899,10 +972,12 @@ def update_module(school_id: str, module_id: str, profile_id: str | None, payloa
 
 def delete_module(school_id: str, module_id: str, profile_id: str | None) -> dict[str, Any]:
     _get_module_row(school_id, module_id)
-    _table("course_modules").update(
-        {"is_active": False, "deleted_at": _utc_now_iso(), "deleted_by_profile_id": _normalize_optional_uuid(profile_id)}
-    ).eq("school_id", school_id).eq("id", module_id).execute()
-    _log_audit_entry(school_id=school_id, profile_id=profile_id, action="lms.module_deleted", entity_id=module_id, payload={"soft_delete": True})
+    deleted = {"is_active": False, "deleted_at": _utc_now_iso(), "deleted_by_profile_id": _normalize_optional_uuid(profile_id)}
+    _table("course_modules").update(deleted).eq("school_id", school_id).eq("id", module_id).execute()
+    # Its lessons go with it: left behind they were hidden from the course page but still counted
+    # in every student's course completion, so nobody could reach 100% again.
+    _table("lessons").update(deleted).eq("school_id", school_id).eq("module_id", module_id).is_("deleted_at", "null").execute()
+    _log_audit_entry(school_id=school_id, profile_id=profile_id, action="lms.module_deleted", entity_id=module_id, payload={"soft_delete": True, "lessons": True})
     return {"message": "Course module deleted successfully"}
 
 
@@ -940,7 +1015,7 @@ def list_lessons(school_id: str, *, course_id: str | None = None, module_id: str
         query = query.eq("course_id", course_id)
     if module_id:
         query = query.eq("module_id", module_id)
-    rows = [dict(row) for row in list(query.order("display_order", desc=False).execute().data or [])]
+    rows = [dict(row) for row in list(query.order("display_order", desc=False).order("created_at", desc=False).execute().data or [])]
     resource_map = _load_resource_map(school_id, [_normalize(row.get("id")) for row in rows])
     return [_serialize_lesson(row, resource_map.get(_normalize(row.get("id")), [])) for row in rows]
 
@@ -995,6 +1070,7 @@ def create_lesson(school_id: str, profile_id: str | None, payload: dict[str, Any
 
 def update_lesson(school_id: str, lesson_id: str, profile_id: str | None, payload: dict[str, Any]) -> dict[str, Any]:
     current = _get_lesson_row(school_id, lesson_id)
+    _require_title_if_given(payload)
     update_payload: dict[str, Any] = {"updated_by_profile_id": _normalize_optional_uuid(profile_id)}
     for key in ("title", "description", "lesson_type", "video_url", "content_text"):
         if key in payload:
@@ -1083,7 +1159,7 @@ def create_assignment(school_id: str, profile_id: str | None, payload: dict[str,
             "title": title,
             "description": payload.get("description"),
             "attachment_url": payload.get("attachment_url"),
-            "due_at": payload.get("due_at"),
+            "due_at": _iso_datetime(payload.get("due_at")),
             "max_score": float(payload.get("max_score") or 100),
             "status": _normalize(payload.get("status")) or "draft",
             "metadata": metadata,
@@ -1100,10 +1176,13 @@ def create_assignment(school_id: str, profile_id: str | None, payload: dict[str,
 
 def update_assignment(school_id: str, assignment_id: str, profile_id: str | None, payload: dict[str, Any]) -> dict[str, Any]:
     current = _get_assignment_row(school_id, assignment_id)
+    _require_title_if_given(payload)
     update_payload: dict[str, Any] = {"updated_by_profile_id": _normalize_optional_uuid(profile_id)}
-    for key in ("title", "description", "attachment_url", "due_at", "status"):
+    for key in ("title", "description", "attachment_url", "status"):
         if key in payload:
             update_payload[key] = payload.get(key)
+    if "due_at" in payload:
+        update_payload["due_at"] = _iso_datetime(payload.get("due_at"))
     for key in ("module_id", "lesson_id"):
         if key in payload:
             update_payload[key] = _normalize_optional_uuid(payload.get(key))
@@ -1147,6 +1226,9 @@ def submit_assignment(school_id: str, assignment_id: str, student: dict[str, Any
     course = _get_course_row(school_id, _normalize(assignment.get("course_id")))
     if not _course_visible_to_student(course, student):
         raise HTTPException(status_code=403, detail="This assignment is not available for the current student")
+    # Students only see active published/closed assignments; a draft must not take submissions either.
+    if not bool(assignment.get("is_active", True)) or _normalize(assignment.get("status")) not in {"published", "closed"}:
+        raise HTTPException(status_code=403, detail="This assignment is not open for submissions")
     existing_rows = list(
         _table("assignment_submissions")
         .select("*")
@@ -1161,15 +1243,20 @@ def submit_assignment(school_id: str, assignment_id: str, student: dict[str, Any
     )
     submission_metadata = _normalize_json_object(payload.get("metadata"))
     submission_files = payload.get("submission_files")
+    attachment_url = payload.get("attachment_url")
     if isinstance(submission_files, list):
-        submission_metadata["submission_files"] = [_normalize_json_object(item) for item in submission_files]
+        raw_files = [_normalize_json_object(item) for item in submission_files]
+        # Private files are saved by storage path only; a signed link sent back by the client expires.
+        submission_metadata["submission_files"] = clean_submission_files(school_id, _normalize(student.get("id")), raw_files)
+        if _normalize(attachment_url) and _normalize(attachment_url) in private_file_urls(raw_files):
+            attachment_url = None
     submission_payload = {
         "school_id": school_id,
         "assignment_id": assignment_id,
         "student_id": _normalize(student.get("id")),
         "submitted_by_profile_id": _normalize_optional_uuid(profile_id),
         "submission_text": payload.get("submission_text"),
-        "attachment_url": payload.get("attachment_url"),
+        "attachment_url": attachment_url,
         "status": "submitted",
         "submitted_at": _utc_now_iso(),
         "metadata": submission_metadata,
@@ -1213,6 +1300,11 @@ def grade_submission(school_id: str, assignment_id: str, student_id: str, profil
     )
     if not rows:
         raise HTTPException(status_code=404, detail="Assignment submission not found")
+    score = payload.get("score_awarded")
+    if score is not None:
+        max_score = float(_get_assignment_row(school_id, assignment_id).get("max_score") or 0)
+        if float(score) < 0 or (max_score > 0 and float(score) > max_score):
+            raise HTTPException(status_code=400, detail=f"Score must be between 0 and {max_score:g}")
     update_payload = {
         "graded_by_profile_id": _normalize_optional_uuid(profile_id),
         "status": _normalize(payload.get("status")) or "graded",
@@ -1226,6 +1318,110 @@ def grade_submission(school_id: str, assignment_id: str, student_id: str, profil
     )
     _log_audit_entry(school_id=school_id, profile_id=profile_id, action="lms.assignment_graded", entity_id=assignment_id, payload={"student_id": student_id})
     return _serialize_submission(dict(refreshed[0]))
+
+
+def _as_utc(value: Any) -> datetime | None:
+    parsed = _parse_datetime(value)
+    if parsed is None:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def _rows_by_id(table: str, school_id: str, ids: list[str], columns: str) -> dict[str, dict[str, Any]]:
+    found: dict[str, dict[str, Any]] = {}
+    wanted = sorted({item for item in ids if item})
+    for start in range(0, len(wanted), 200):
+        chunk = wanted[start : start + 200]
+        rows = _public_table(table).select(columns).eq("school_id", school_id).in_("id", chunk).execute().data or []
+        for row in rows:
+            found[_normalize(row.get("id"))] = dict(row)
+    return found
+
+
+def list_assignment_submissions_for_staff(
+    school_id: str,
+    assignment_id: str,
+    *,
+    can_grade_student=None,
+) -> dict[str, Any]:
+    """Everything a teacher needs to mark one assignment: who sent what, when, late or not, and the marks so far.
+
+    can_grade_student(student_row) -> bool says whether the viewer may mark that student (scope rules live in the route).
+    """
+    assignment = _get_assignment_row(school_id, assignment_id)
+    course = _get_course_row(school_id, _normalize(assignment.get("course_id")))
+    rows = _fetch_all_rows(
+        lambda: _table("assignment_submissions").select("*").eq("school_id", school_id).eq("assignment_id", assignment_id).is_("deleted_at", "null")
+    )
+    submissions = [_serialize_submission(row) for row in rows]
+    students = _rows_by_id(
+        "students", school_id, [item["student_id"] for item in submissions], "id,full_name,roll_number,batch_id,class_name,section,is_active"
+    )
+    batch_names = {
+        key: _normalize(row.get("name"))
+        for key, row in _rows_by_id("batches", school_id, [_normalize(row.get("batch_id")) for row in students.values()], "id,name").items()
+    }
+    due_at = _as_utc(assignment.get("due_at"))
+    items: list[dict[str, Any]] = []
+    for submission in submissions:
+        student = students.get(submission["student_id"], {})
+        submitted_at = _as_utc(submission.get("submitted_at"))
+        files = [item for item in submission.get("submission_files") or [] if isinstance(item, dict)]
+        if not files and _normalize(submission.get("attachment_url")):
+            files = [{"title": "Attachment", "url": submission.get("attachment_url"), "file_type": "file"}]
+        items.append(
+            {
+                "submission_id": submission["id"],
+                "student_id": submission["student_id"],
+                "student_name": _normalize(student.get("full_name")) or "Student no longer on record",
+                "roll_number": _normalize(student.get("roll_number")) or None,
+                "batch_name": batch_names.get(_normalize(student.get("batch_id"))) or None,
+                "class_name": _normalize(student.get("class_name")) or None,
+                "section": _normalize(student.get("section")) or None,
+                "status": submission["status"],
+                "submitted_at": submission.get("submitted_at"),
+                "graded_at": submission.get("graded_at"),
+                "is_late": bool(due_at and submitted_at and submitted_at > due_at),
+                "score_awarded": submission.get("score_awarded"),
+                "feedback": submission.get("feedback"),
+                "submission_text": submission.get("submission_text"),
+                "submission_files": files,
+                "can_grade": bool(student)
+                and bool(student.get("is_active", True))
+                and (can_grade_student is None or bool(can_grade_student(student))),
+            }
+        )
+    items.sort(key=lambda item: (item["student_name"].casefold(), item["roll_number"] or ""))
+
+    audience_count: int | None = None
+    not_submitted_count: int | None = None
+    try:
+        roster = _fetch_all_rows(
+            lambda: _public_table("students").select("id,batch_id,class_name,section").eq("school_id", school_id).eq("is_active", True)
+        )
+        audience = {_normalize(row.get("id")) for row in roster if _course_targets_student(course, row)}
+        audience_count = len(audience)
+        not_submitted_count = len(audience - {item["student_id"] for item in items})
+    except Exception:  # the count is a convenience; the marking list must still load
+        pass
+
+    return {
+        "assignment": {
+            "id": _normalize(assignment.get("id")),
+            "course_id": _normalize(course.get("id")),
+            "course_title": _normalize(course.get("title")),
+            "title": _normalize(assignment.get("title")),
+            "status": _normalize(assignment.get("status")) or "draft",
+            "due_at": assignment.get("due_at"),
+            "max_score": float(assignment.get("max_score") or 0),
+        },
+        "submissions": items,
+        "submitted_count": len(items),
+        "graded_count": len([item for item in items if item["status"] in {"graded", "returned"}]),
+        "late_count": len([item for item in items if item["is_late"]]),
+        "audience_count": audience_count,
+        "not_submitted_count": not_submitted_count,
+    }
 
 
 def _sync_assignment_completion(school_id: str, student_id: str, course_id: str) -> None:
@@ -1315,19 +1511,28 @@ def update_progress(school_id: str, student: dict[str, Any], payload: dict[str, 
         or []
     )
     merged_metadata = _normalize_json_object(payload.get("metadata"))
-    lesson_completion = float(payload.get("watch_percentage") or 0)
+    watch_percentage = min(max(float(payload.get("watch_percentage") or 0), 0.0), 100.0)
+    lesson_completion = watch_percentage
+    # A finished lesson stays finished: saving a lower watch % later must not undo it.
+    previous = dict(existing_rows[0]) if existing_rows else {}
+    was_completed = bool(previous.get("is_completed", False))
+    is_completed = was_completed or bool(payload.get("is_completed", False)) or watch_percentage >= 100
+    if was_completed:
+        completed_at = previous.get("completed_at") or _utc_now_iso()
+    else:
+        completed_at = _utc_now_iso() if is_completed else None
     progress_payload = {
         "school_id": school_id,
         "student_id": _normalize(student.get("id")),
         "course_id": course_id,
         "module_id": _normalize_optional_uuid(payload.get("module_id") or lesson.get("module_id")),
         "lesson_id": lesson_id,
-        "last_watched_position_seconds": int(payload.get("last_watched_position_seconds") or 0),
-        "watch_percentage": float(payload.get("watch_percentage") or 0),
+        "last_watched_position_seconds": max(int(payload.get("last_watched_position_seconds") or 0), 0),
+        "watch_percentage": 100.0 if is_completed else watch_percentage,
         "assignment_completion_percentage": float(payload.get("assignment_completion_percentage") or 0),
-        "is_completed": bool(payload.get("is_completed", False)),
+        "is_completed": is_completed,
         "last_accessed_at": _utc_now_iso(),
-        "completed_at": _utc_now_iso() if bool(payload.get("is_completed", False)) else None,
+        "completed_at": completed_at,
         "metadata": _merge_metadata(
             merged_metadata,
             {
@@ -1501,7 +1706,15 @@ def _build_student_success_dashboard(
         course_id = _normalize(course.get("id"))
         lessons = [lesson for module in course.get("modules") or [] for lesson in module.get("lessons") or []]
         progress_rows = progress_by_course.get(course_id, [])
-        progress_percentage = max((float(item.get("course_completion_percentage") or 0) for item in progress_rows), default=0.0)
+        # Counted from the course's current lessons: the stored course_completion_percentage goes stale
+        # when lessons are added or removed after the student's last save (a 1-of-1 course showed 100% forever).
+        completed_lesson_ids = {
+            _normalize(item.get("lesson_id")) for item in progress_rows if bool(item.get("is_completed"))
+        }
+        progress_percentage = _safe_percentage(
+            sum(1 for lesson in lessons if _normalize(lesson.get("id")) in completed_lesson_ids),
+            len(lessons),
+        )
         course_progress_values.append(progress_percentage)
         video_lessons = [
             lesson
