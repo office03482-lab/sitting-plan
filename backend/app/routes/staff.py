@@ -15,6 +15,7 @@ from app.services.bulk_action_requests import (
     execute_staff_directory_bulk_delete,
     is_platform_admin_user,
 )
+from app.services import staff_files
 from app.services.supabase_admin import get_supabase_admin_client
 from app.utils.staff_excel import STAFF_TEMPLATE_HEADERS, create_staff_excel_template, parse_staff_excel
 
@@ -303,3 +304,35 @@ def delete_all_staff_directory_records(
         },
     )
     return _bulk_action_response(request, message="Bulk action request created and sent for Super Admin approval.")
+
+
+# ---- Staff documents (teaching and non-teaching: both are staff_members rows) ----
+
+@router.get("/{staff_id}/files")
+def get_staff_files(
+    staff_id: str,
+    tenant: TenantContext = Depends(get_tenant_context),
+):
+    """The staff member's documents, with short-lived links."""
+    return staff_files.list_staff_files(tenant.school_id, staff_id)
+
+
+@router.post("/{staff_id}/files")
+async def upload_staff_file(
+    staff_id: str,
+    file: UploadFile = File(...),
+    tenant: TenantContext = Depends(get_tenant_context),
+):
+    """Add one document to the staff member's record."""
+    return await staff_files.upload_staff_document(tenant.school_id, staff_id, file)
+
+
+@router.delete("/{staff_id}/files/{file_id}")
+def delete_staff_file(
+    staff_id: str,
+    file_id: str,
+    tenant: TenantContext = Depends(get_tenant_context),
+):
+    """Remove one document."""
+    staff_files.delete_staff_document(tenant.school_id, staff_id, file_id)
+    return {"message": "Document removed"}

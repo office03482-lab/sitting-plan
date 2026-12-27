@@ -8,6 +8,7 @@ import {
   apiService,
   getRequestErrorMessage,
   logIfUnexpectedRequestError,
+  type StaffDocumentFile,
 } from '@services/api';
 import { useRefDataStore } from '@store/referenceData';
 import { useEffectiveSchoolId } from '@hooks/useEffectiveSchoolId';
@@ -194,16 +195,21 @@ export default function StaffDirectory() {
   const [editingRecord, setEditingRecord] = useState<StaffDirectoryRecord | null>(null);
   const [editForm, setEditForm] = useState<EditFormState | null>(null);
   const [viewingRecord, setViewingRecord] = useState<StaffDirectoryRecord | null>(null);
+  // Documents of the staff member open in Full Details (null while loading).
+  const [viewingDocuments, setViewingDocuments] = useState<StaffDocumentFile[] | null>(null);
   const [saving, setSaving] = useState(false);
   const [viewMode, setViewMode] = useState<'card' | 'row'>('card');
+  // Until the first list arrives, "0 staff" would be wrong: show that it is loading.
+  const [recordsLoaded, setRecordsLoaded] = useState(false);
   const canLoadStaffDirectory = authReady && sessionReady && schoolContextReady && !!session;
 
-  const loadRecords = async () => {
+  // force: skip the 5-minute staff cache (after a change, the cached list is out of date).
+  const loadRecords = async (force = false) => {
     try {
       const { getTeachers, getInvigilators } = useRefDataStore.getState();
       const [teachersRes, invigilatorsRes] = await Promise.allSettled([
-        getTeachers(effectiveSchoolId),
-        getInvigilators(effectiveSchoolId),
+        getTeachers(effectiveSchoolId, force),
+        getInvigilators(effectiveSchoolId, force),
       ]);
 
       const teacherRows =
@@ -212,7 +218,10 @@ export default function StaffDirectory() {
           : [];
       const invigilatorRows =
         invigilatorsRes.status === 'fulfilled' && Array.isArray(invigilatorsRes.value)
-          ? invigilatorsRes.value.map(mapInvigilatorToDirectoryRecord)
+          // A deleted staff member is only marked inactive. The teacher list already leaves
+          // inactive teachers out; non-teaching staff are left out the same way here, so Delete
+          // takes them off the directory too (they used to stay, marked "Inactive").
+          ? invigilatorsRes.value.filter((staff: any) => staff?.is_active !== false).map(mapInvigilatorToDirectoryRecord)
           : [];
 
       if (teachersRes.status === 'rejected') {
@@ -250,6 +259,8 @@ export default function StaffDirectory() {
       console.error('Failed to load staff directory from Supabase', error);
       setRecords([]);
       showMessage(getRequestErrorMessage(error, 'Staff directory Supabase se load nahi ho paayi.'), 'error');
+    } finally {
+      setRecordsLoaded(true);
     }
   };
 
@@ -259,9 +270,10 @@ export default function StaffDirectory() {
   }, [canLoadStaffDirectory, effectiveSchoolId]);
 
   useEffect(() => {
-    const state = location.state as { staffType?: 'all' | 'teaching' | 'non_teaching' } | undefined;
-    if (!state?.staffType) return;
-    setStaffType(state.staffType);
+    const state = location.state as { staffType?: 'all' | 'teaching' | 'non_teaching'; flash?: string } | undefined;
+    if (!state?.staffType && !state?.flash) return;
+    if (state.staffType) setStaffType(state.staffType);
+    if (state.flash) showMessage(state.flash);
     window.history.replaceState({}, document.title);
   }, [location.state]);
 
@@ -272,6 +284,17 @@ export default function StaffDirectory() {
       setViewingRecord(latestViewingRecord);
     }
   }, [records, viewingRecord]);
+
+  const viewingStaffId = viewingRecord?.backendId;
+  useEffect(() => {
+    setViewingDocuments(null);
+    if (!viewingStaffId) return undefined;
+    let alive = true;
+    apiService.listStaffFiles(viewingStaffId)
+      .then((response) => { if (alive) setViewingDocuments(Array.isArray(response.data?.documents) ? response.data.documents : []); })
+      .catch(() => { if (alive) setViewingDocuments([]); });
+    return () => { alive = false; };
+  }, [viewingStaffId]);
 
   const showMessage = (nextMessage: string, type: 'success' | 'error' = 'success') => {
     setMessage(nextMessage);
@@ -465,7 +488,7 @@ export default function StaffDirectory() {
         }
       }
 
-      await loadRecords();
+      await loadRecords(true);
       closeEdit();
       showMessage('Staff record updated successfully.');
     } catch (error: any) {
@@ -485,7 +508,7 @@ export default function StaffDirectory() {
           await apiService.deleteInvigilator(record.backendId);
         }
       }
-      await loadRecords();
+      await loadRecords(true);
       showMessage('Staff record deleted successfully.');
     } catch (error: any) {
       showMessage(error?.response?.data?.detail || error?.message || 'Delete failed.', 'error');
@@ -508,7 +531,7 @@ export default function StaffDirectory() {
         showMessage(response.data?.message || 'Delete all staff request bhej di gayi hai.');
         return;
       }
-      await loadRecords();
+      await loadRecords(true);
       showMessage('Selected staff records deleted successfully.');
     } catch (error: any) {
       showMessage(error?.response?.data?.detail || error?.message || 'Delete all failed.', 'error');
@@ -572,9 +595,9 @@ export default function StaffDirectory() {
           </div>
 
           <div className="mt-6 grid gap-4 md:grid-cols-3">
-            <MetricCard label="Total Staff" value={String(records.length)} />
-            <MetricCard label="Teaching" value={String(records.filter((item) => item.staffType === 'teaching').length)} />
-            <MetricCard label="Non-Teaching" value={String(records.filter((item) => item.staffType === 'non_teaching').length)} />
+            <MetricCard label="Total Staff" value={recordsLoaded ? String(records.length) : '…'} />
+            <MetricCard label="Teaching" value={recordsLoaded ? String(records.filter((item) => item.staffType === 'teaching').length) : '…'} />
+            <MetricCard label="Non-Teaching" value={recordsLoaded ? String(records.filter((item) => item.staffType === 'non_teaching').length) : '…'} />
           </div>
 
           {duplicateGroups.length ? (
@@ -778,7 +801,7 @@ export default function StaffDirectory() {
             )
           ) : (
             <div className="rounded-2xl border border-dashed border-slate-300 px-6 py-10 text-center text-sm text-slate-500">
-              Staff directory mein abhi koi matching record nahi hai.
+              {recordsLoaded ? 'Staff directory mein abhi koi matching record nahi hai.' : 'Loading staff...'}
             </div>
           )}
         </section>
@@ -786,7 +809,7 @@ export default function StaffDirectory() {
 
       {editingRecord && editForm ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4">
-          <div className="w-full max-w-3xl rounded-3xl bg-white p-6 shadow-2xl">
+          <div className="max-h-[calc(100vh-2rem)] w-full max-w-3xl overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl">
             <div className="flex items-center justify-between gap-4">
               <div>
                 <h3 className="text-2xl font-bold text-slate-900">Edit Staff</h3>
@@ -898,7 +921,7 @@ export default function StaffDirectory() {
 
       {viewingRecord ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4">
-          <div className="w-full max-w-5xl rounded-3xl bg-white p-6 shadow-2xl">
+          <div className="flex max-h-[calc(100vh-2rem)] w-full max-w-5xl flex-col rounded-3xl bg-white p-6 shadow-2xl">
             <div className="flex items-start justify-between gap-4">
               <div className="flex items-center gap-4">
                 <StaffAvatar record={viewingRecord} />
@@ -915,7 +938,7 @@ export default function StaffDirectory() {
               </button>
             </div>
 
-            <div className="mt-6 grid max-h-[70vh] gap-5 overflow-y-auto pr-1 md:grid-cols-2">
+            <div className="mt-6 grid min-h-0 flex-1 gap-5 overflow-y-auto pr-1 md:grid-cols-2">
               <DetailCard title="Basic Profile">
                 <DetailItem label="Full Name" value={viewingRecord.fullName} />
                 <DetailItem label="Category" value={viewingRecord.category} />
@@ -970,6 +993,31 @@ export default function StaffDirectory() {
                 <DetailItem label="IFSC Code" value={viewingRecord.details?.ifscCode} />
                 <DetailItem label="Bank Name" value={viewingRecord.details?.bankName} />
                 <DetailItem label="Notes" value={viewingRecord.details?.notes} multiline />
+              </DetailCard>
+              <DetailCard title="Documents">
+                {viewingDocuments === null ? (
+                  <p className="text-sm text-slate-500">Loading documents...</p>
+                ) : viewingDocuments.length ? (
+                  <ul className="space-y-2">
+                    {viewingDocuments.map((document) => (
+                      <li key={document.id} className="flex items-center justify-between gap-3 text-sm">
+                        <span className="min-w-0 truncate text-slate-800">{document.name}</span>
+                        {document.url ? (
+                          <a
+                            href={document.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="shrink-0 rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                          >
+                            Open
+                          </a>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-sm text-slate-500">No documents. Add them with Edit Full Form.</p>
+                )}
               </DetailCard>
             </div>
 

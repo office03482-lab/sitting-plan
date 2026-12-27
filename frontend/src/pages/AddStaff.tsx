@@ -2,9 +2,10 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ChangeEvent, FormEvent, ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Upload, Camera, Plus, FileText, Trash2, ExternalLink, X } from 'lucide-react';
-import { apiService } from '@services/api';
+import { apiService, getRequestErrorMessage, type StaffDocumentFile } from '@services/api';
 import { useRefDataStore } from '@store/referenceData';
 import { useEffectiveSchoolId } from '@hooks/useEffectiveSchoolId';
+import { usePlatformAdminSchoolStore } from '@store/platformAdminSchool';
 import {
   findStaffDirectoryNameMatches,
   type StaffDirectoryRecord,
@@ -105,6 +106,12 @@ const initialForm: StaffFormState = {
   notes: '',
   isActive: true,
 };
+
+// Same rules as the server (staff_files.py): these types, up to 10 MB each.
+const STAFF_DOCUMENT_EXTENSIONS = ['.pdf', '.doc', '.docx', '.jpg', '.jpeg', '.png', '.webp'];
+const STAFF_DOCUMENT_MAX_BYTES = 10 * 1024 * 1024;
+const formatFileSize = (bytes?: number) =>
+  !bytes ? '' : bytes >= 1024 * 1024 ? `${(bytes / (1024 * 1024)).toFixed(1)} MB` : `${(bytes / 1024).toFixed(1)} KB`;
 
 const inputClass =
   'w-full rounded-lg border border-[#d8e2ec] bg-white px-3 py-2.5 text-sm text-slate-900 outline-none transition focus:border-[#d58a17] focus:ring-2 focus:ring-[#f7d9a8]';
@@ -208,6 +215,10 @@ export default function AddStaff() {
   const navigate = useNavigate();
   const location = useLocation();
   const effectiveSchoolId = useEffectiveSchoolId();
+  // The school's own name (as the app's title uses it), not the fixed "Dr. Girish App".
+  const activeSchoolName = usePlatformAdminSchoolStore((state) => state.activeSchoolName);
+  const portalName = usePlatformAdminSchoolStore((state) => state.schoolBranding?.portal_name);
+  const defaultSchoolName = activeSchoolName || portalName || initialForm.schoolName;
   // Teaching subjects come from the school's subject list, so a typo cannot create a new "subject".
   const [subjectOptions, setSubjectOptions] = useState<string[]>([]);
   useEffect(() => {
@@ -234,6 +245,10 @@ export default function AddStaff() {
   const [photoPreviewUrl, setPhotoPreviewUrl] = useState('');
   const [photoDataUrl, setPhotoDataUrl] = useState('');
   const [documents, setDocuments] = useState<StaffDocument[]>([]);
+  // Documents already stored for the staff member being edited.
+  const [savedDocuments, setSavedDocuments] = useState<StaffDocumentFile[]>([]);
+  const [savedDocumentsLoading, setSavedDocumentsLoading] = useState(false);
+  const [removingDocumentId, setRemovingDocumentId] = useState('');
   const [cameraOpen, setCameraOpen] = useState(false);
   const [cameraError, setCameraError] = useState('');
   const photoInputRef = useRef<HTMLInputElement | null>(null);
@@ -241,6 +256,30 @@ export default function AddStaff() {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
+
+  useEffect(() => {
+    // Fill the school name once it is known, unless the user (or the record being edited) set one.
+    setFormData((current) =>
+      current.schoolName === initialForm.schoolName && defaultSchoolName !== initialForm.schoolName
+        ? { ...current, schoolName: defaultSchoolName }
+        : current
+    );
+  }, [defaultSchoolName]);
+
+  const editingStaffId = editingRecord?.backendId;
+  useEffect(() => {
+    if (!editingStaffId) {
+      setSavedDocuments([]);
+      return undefined;
+    }
+    let alive = true;
+    setSavedDocumentsLoading(true);
+    apiService.listStaffFiles(editingStaffId)
+      .then((response) => { if (alive) setSavedDocuments(Array.isArray(response.data?.documents) ? response.data.documents : []); })
+      .catch(() => { if (alive) setSavedDocuments([]); })
+      .finally(() => { if (alive) setSavedDocumentsLoading(false); });
+    return () => { alive = false; };
+  }, [editingStaffId]);
 
   const fullName = useMemo(
     () => [formData.firstName, formData.middleName, formData.lastName].filter(Boolean).join(' ').trim(),
@@ -266,7 +305,8 @@ export default function AddStaff() {
       createdAt: '',
       fullName: String(teacher.name || '').trim(),
     }));
-    const invigilatorRecords = (invigilatorsData || []).map((staff: any) => ({
+    // Deleted (inactive) non-teaching staff are not on the directory, so they are no name clash.
+    const invigilatorRecords = (invigilatorsData || []).filter((staff: any) => staff?.is_active !== false).map((staff: any) => ({
       id: `non_teaching:${staff.id}`,
       backendId: staff.id,
       backendType: 'non_teaching' as const,
@@ -298,15 +338,20 @@ export default function AddStaff() {
     setCameraOpen(false);
   };
 
+  // Object URLs are freed when the page closes. (The cleanup used to run on every change, so adding a
+  // document freed the previews of the ones already added, and Preview opened a dead link.)
+  const latestMediaRef = useRef<{ photoPreviewUrl: string; documents: StaffDocument[] }>({ photoPreviewUrl: '', documents: [] });
+  latestMediaRef.current = { photoPreviewUrl, documents };
   useEffect(() => {
     return () => {
-      if (photoPreviewUrl) {
-        URL.revokeObjectURL(photoPreviewUrl);
+      const { photoPreviewUrl: lastPhotoUrl, documents: lastDocuments } = latestMediaRef.current;
+      if (lastPhotoUrl.startsWith('blob:')) {
+        URL.revokeObjectURL(lastPhotoUrl);
       }
-      documents.forEach((document) => URL.revokeObjectURL(document.previewUrl));
+      lastDocuments.forEach((document) => URL.revokeObjectURL(document.previewUrl));
       stopCamera();
     };
-  }, [photoPreviewUrl, documents]);
+  }, []);
 
   useEffect(() => {
     const state = navigationState;
@@ -325,6 +370,7 @@ export default function AddStaff() {
   const resetForm = (staffType: StaffType = formData.staffType) => {
     setFormData({
       ...initialForm,
+      schoolName: defaultSchoolName,
       staffType,
       staffCategory: staffType === 'teaching' ? teachingCategoryOptions[0] : nonTeachingCategoryOptions[0],
     });
@@ -365,7 +411,31 @@ export default function AddStaff() {
   };
 
   const handleDocumentInputChange = (event: ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(event.target.files || []);
+    const picked = Array.from(event.target.files || []);
+    event.target.value = '';
+    if (!picked.length) return;
+
+    const refused: string[] = [];
+    const files = picked.filter((file) => {
+      const extension = file.name.includes('.') ? file.name.slice(file.name.lastIndexOf('.')).toLowerCase() : '';
+      if (!STAFF_DOCUMENT_EXTENSIONS.includes(extension)) {
+        refused.push(`${file.name}: use PDF, Word, JPG, PNG or WEBP`);
+        return false;
+      }
+      if (file.size > STAFF_DOCUMENT_MAX_BYTES) {
+        refused.push(`${file.name}: larger than 10 MB`);
+        return false;
+      }
+      if (!file.size) {
+        refused.push(`${file.name}: the file is empty`);
+        return false;
+      }
+      return true;
+    });
+    if (refused.length) {
+      setMessageType('error');
+      setMessage(`Not added: ${refused.join('; ')}`);
+    }
     if (!files.length) return;
 
     const nextDocuments = files.map((file, index) => ({
@@ -375,7 +445,21 @@ export default function AddStaff() {
     }));
 
     setDocuments((current) => [...current, ...nextDocuments]);
-    event.target.value = '';
+  };
+
+  const handleRemoveSavedDocument = async (document: StaffDocumentFile) => {
+    if (!editingStaffId || removingDocumentId) return;
+    if (!window.confirm(`Remove "${document.name}" from this staff record?`)) return;
+    try {
+      setRemovingDocumentId(document.id);
+      await apiService.deleteStaffFile(editingStaffId, document.id);
+      setSavedDocuments((current) => current.filter((item) => item.id !== document.id));
+    } catch (error) {
+      setMessageType('error');
+      setMessage(getRequestErrorMessage(error, 'The document could not be removed.'));
+    } finally {
+      setRemovingDocumentId('');
+    }
   };
 
   const handleRemoveDocument = (documentId: string) => {
@@ -475,6 +559,7 @@ export default function AddStaff() {
 
     try {
       setSaving(true);
+      let createdResponse: { data?: { id?: string | number } } | null = null;
 
       if (formData.staffType === 'teaching') {
         if (editingRecord?.backendId && editingRecord.backendType === 'teaching') {
@@ -526,7 +611,7 @@ export default function AddStaff() {
             },
           });
         } else {
-          await apiService.createTeacher({
+          createdResponse = await apiService.createTeacher({
             name: fullName,
             subject: formData.subject.trim(),
             email: formData.email.trim() || undefined,
@@ -624,7 +709,7 @@ export default function AddStaff() {
             },
           });
         } else {
-          await apiService.createInvigilator({
+          createdResponse = await apiService.createInvigilator({
             staff_id: formData.employeeId.trim(),
             name: fullName,
             email: formData.email.trim() || undefined,
@@ -674,12 +759,65 @@ export default function AddStaff() {
         }
       }
 
+      // Changing the type of a saved record moves it, as Staff Directory's edit does: the new
+      // record was created above, so the old one is removed (it used to stay, listed twice).
+      if (editingRecord?.backendId && editingRecord.backendType && editingRecord.backendType !== formData.staffType) {
+        if (editingRecord.backendType === 'teaching') {
+          await apiService.deleteTeacher(editingRecord.backendId);
+        } else {
+          await apiService.deleteInvigilator(editingRecord.backendId);
+        }
+      }
+      // Documents are uploaded once the record exists. (They used to be picked but never sent.)
+      const savedStaffId = createdResponse?.data?.id ?? editingRecord?.backendId;
+      const failedUploads: string[] = [];
+      const failedDocuments: StaffDocument[] = [];
+      if (savedStaffId) {
+        for (const document of documents) {
+          try {
+            await apiService.uploadStaffFile(savedStaffId, document.file);
+          } catch (uploadError) {
+            failedUploads.push(`${document.file.name} (${getRequestErrorMessage(uploadError, 'upload failed')})`);
+            failedDocuments.push(document);
+          }
+        }
+      }
+
+      // Staff lists are cached for 5 minutes; without this the directory kept showing the old list.
+      const refData = useRefDataStore.getState();
+      refData.invalidateTeachers(effectiveSchoolId);
+      refData.invalidateInvigilators(effectiveSchoolId);
+
       const savedName = [formData.firstName, formData.lastName].filter((part) => String(part || '').trim()).join(' ').trim();
       const successText = editingRecord
         ? `${savedName || 'Staff'} updated successfully.`
         : `${savedName || 'Staff'} added as ${formData.staffType === 'teaching' ? 'teaching' : 'non-teaching'} staff.`;
+      if (failedUploads.length && savedStaffId) {
+        // The record is saved: stay on it as an edit, keeping only the files that failed, so
+        // saving again retries them instead of creating the staff member a second time.
+        documents
+          .filter((document) => !failedDocuments.includes(document))
+          .forEach((document) => URL.revokeObjectURL(document.previewUrl));
+        setDocuments(failedDocuments);
+        setEditingRecord({
+          ...(editingRecord || {}),
+          id: `${formData.staffType}:${savedStaffId}`,
+          backendId: savedStaffId,
+          backendType: formData.staffType,
+          staffType: formData.staffType,
+          category: formData.staffCategory,
+          firstName: formData.firstName,
+          fullName,
+          isActive: formData.isActive,
+          createdAt: editingRecord?.createdAt || new Date().toISOString(),
+        } as StaffDirectoryRecord);
+        setMessageType('error');
+        setMessage(`${savedName || 'Staff'} saved, but these documents did not upload: ${failedUploads.join('; ')}. Click Update to try them again.`);
+        return;
+      }
+
       if (editingRecord) {
-        navigate('/staff/directory', { state: { staffType: formData.staffType } });
+        navigate('/staff/directory', { state: { staffType: formData.staffType, flash: successText } });
       } else {
         // resetForm clears the message, so the success note is set after it.
         resetForm(formData.staffType);
@@ -755,9 +893,20 @@ export default function AddStaff() {
           </div>
         </div>
 
-        {message && messageType === 'success' ? (
-          <div className="fixed left-1/2 top-5 z-50 -translate-x-1/2 rounded-xl bg-emerald-600 px-5 py-3 text-sm font-semibold text-white shadow-lg" role="status">
-            ✓ {message}
+        {message ? (
+          // Shown at the top for errors too: the form is long, and a note under it was off screen.
+          <div
+            className={`fixed left-1/2 top-5 z-50 flex max-w-[90vw] -translate-x-1/2 items-center gap-3 rounded-xl px-5 py-3 text-sm font-semibold text-white shadow-lg ${
+              messageType === 'success' ? 'bg-emerald-600' : 'bg-rose-600'
+            }`}
+            role={messageType === 'success' ? 'status' : 'alert'}
+          >
+            <span>{messageType === 'success' ? '✓ ' : ''}{message}</span>
+            {messageType === 'error' ? (
+              <button type="button" onClick={() => setMessage('')} aria-label="Close message" className="text-lg leading-none opacity-80 hover:opacity-100">
+                ×
+              </button>
+            ) : null}
           </div>
         ) : null}
 
@@ -862,7 +1011,7 @@ export default function AddStaff() {
 
           <Section title="Qualifications And Institute Details">
             <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-              <Field label="Employee ID">
+              <Field label={formData.staffType === 'non_teaching' ? 'Employee ID *' : 'Employee ID'}>
                 <input value={formData.employeeId} onChange={(e) => updateField('employeeId', e.target.value)} className={inputClass} />
               </Field>
               <Field label="Joining Date">
@@ -1035,16 +1184,20 @@ export default function AddStaff() {
             </div>
           </Section>
 
-          <Section title="Add Documents">
+          <Section title="Documents">
             <input
               ref={documentInputRef}
               type="file"
               multiple
+              accept={STAFF_DOCUMENT_EXTENSIONS.join(',')}
               className="hidden"
               onChange={handleDocumentInputChange}
             />
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <p className="text-sm text-slate-500">Document picker ab working hai. Multiple files add kar sakte ho.</p>
+              <p className="text-sm text-slate-500">
+                ID proof, certificates, appointment letter. PDF, Word, JPG, PNG or WEBP, up to 10 MB each.
+                New files upload when you click {editingRecord ? 'Update Full Details' : 'Add Staff'}.
+              </p>
               <button
                 type="button"
                 onClick={() => documentInputRef.current?.click()}
@@ -1054,48 +1207,102 @@ export default function AddStaff() {
                 Add Document
               </button>
             </div>
-            {documents.length ? (
-              <div className="mt-4 space-y-3">
-                {documents.map((document) => (
-                  <div key={document.id} className="flex flex-col gap-3 rounded-lg border border-[#e6ebf0] bg-[#fafbfc] px-4 py-3 md:flex-row md:items-center md:justify-between">
-                    <div className="flex items-center gap-3">
-                      <div className="rounded-lg bg-white p-2 text-[#a9680d] shadow-sm">
-                        <FileText className="h-4 w-4" />
+
+            {editingRecord ? (
+              <div className="mt-4">
+                <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Saved documents</p>
+                {savedDocumentsLoading ? (
+                  <p className="text-sm text-slate-500">Loading documents...</p>
+                ) : savedDocuments.length ? (
+                  <div className="space-y-2">
+                    {savedDocuments.map((document) => (
+                      <div key={document.id} className="flex flex-col gap-3 rounded-lg border border-emerald-100 bg-emerald-50/40 px-4 py-3 md:flex-row md:items-center md:justify-between">
+                        <div className="flex items-center gap-3">
+                          <div className="rounded-lg bg-white p-2 text-emerald-700 shadow-sm">
+                            <FileText className="h-4 w-4" />
+                          </div>
+                          <div>
+                            <p className="text-sm font-semibold text-slate-800">{document.name}</p>
+                            <p className="text-xs text-slate-500">
+                              {[formatFileSize(document.size), document.uploaded_at ? new Date(document.uploaded_at).toLocaleDateString('en-IN') : ''].filter(Boolean).join(' · ')}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex gap-2">
+                          {document.url ? (
+                            <a
+                              href={document.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700"
+                            >
+                              <ExternalLink className="h-3.5 w-3.5" />
+                              Open
+                            </a>
+                          ) : null}
+                          <button
+                            type="button"
+                            disabled={removingDocumentId === document.id}
+                            onClick={() => void handleRemoveSavedDocument(document)}
+                            className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 disabled:opacity-60"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            {removingDocumentId === document.id ? 'Removing...' : 'Remove'}
+                          </button>
+                        </div>
                       </div>
-                      <div>
-                        <p className="text-sm font-semibold text-slate-800">{document.file.name}</p>
-                        <p className="text-xs text-slate-500">{(document.file.size / 1024).toFixed(1)} KB</p>
-                      </div>
-                    </div>
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        onClick={() => handlePreviewDocument(document)}
-                        className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700"
-                      >
-                        <ExternalLink className="h-3.5 w-3.5" />
-                        Preview
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveDocument(document.id)}
-                        className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                        Remove
-                      </button>
-                    </div>
+                    ))}
                   </div>
-                ))}
+                ) : (
+                  <p className="text-sm text-slate-500">No documents saved yet.</p>
+                )}
+                {savedDocuments.length && editingRecord.backendType && editingRecord.backendType !== formData.staffType ? (
+                  <p className="mt-2 rounded-md bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800">
+                    Changing the staff type saves this person as a new record. The documents above stay with the old record: open and keep copies, then add them again here.
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
+
+            {documents.length ? (
+              <div className="mt-4">
+                <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">To upload on save</p>
+                <div className="space-y-2">
+                  {documents.map((document) => (
+                    <div key={document.id} className="flex flex-col gap-3 rounded-lg border border-[#e6ebf0] bg-[#fafbfc] px-4 py-3 md:flex-row md:items-center md:justify-between">
+                      <div className="flex items-center gap-3">
+                        <div className="rounded-lg bg-white p-2 text-[#a9680d] shadow-sm">
+                          <FileText className="h-4 w-4" />
+                        </div>
+                        <div>
+                          <p className="text-sm font-semibold text-slate-800">{document.file.name}</p>
+                          <p className="text-xs text-slate-500">{formatFileSize(document.file.size)} · not uploaded yet</p>
+                        </div>
+                      </div>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handlePreviewDocument(document)}
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700"
+                        >
+                          <ExternalLink className="h-3.5 w-3.5" />
+                          Preview
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveDocument(document.id)}
+                          className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          Remove
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
               </div>
             ) : null}
           </Section>
-
-          {message ? (
-            <div className={`rounded-lg px-4 py-3 text-sm font-medium ${messageType === 'success' ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-700'}`}>
-              {message}
-            </div>
-          ) : null}
 
           <div className="flex justify-end gap-3">
             <button
@@ -1110,7 +1317,7 @@ export default function AddStaff() {
               disabled={saving}
               className="rounded-md bg-[#c07a10] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#aa6d10] disabled:opacity-70"
             >
-              {saving ? 'Saving...' : editingRecord ? 'Update Full Details' : 'Add Staff'}
+              {saving ? (documents.length ? 'Saving and uploading...' : 'Saving...') : editingRecord ? 'Update Full Details' : 'Add Staff'}
             </button>
           </div>
         </form>

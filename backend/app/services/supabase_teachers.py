@@ -227,6 +227,25 @@ def create_teacher(school_id: str, payload: dict[str, Any]) -> dict[str, Any]:
     return _serialize_teacher(rows[0])
 
 
+
+# Keys of metadata the edit forms never send: the photo (sent beside metadata, as photoDataUrl)
+# and the uploaded documents. Replacing metadata with the form's copy used to drop them, so every
+# edit deleted the staff photo.
+SERVER_KEPT_METADATA_KEYS = ("photoDataUrl", "documents")
+
+
+def _replace_metadata_keeping_files(stored: dict, incoming: dict, payload: dict) -> dict:
+    merged = dict(incoming)
+    for key in SERVER_KEPT_METADATA_KEYS:
+        if key in stored and key not in merged:
+            merged[key] = stored[key]
+    if "photoDataUrl" in payload:
+        if payload.get("photoDataUrl"):
+            merged["photoDataUrl"] = payload.get("photoDataUrl")
+        else:
+            merged.pop("photoDataUrl", None)
+    return merged
+
 def update_teacher(school_id: str, teacher_id: str, payload: dict[str, Any]) -> dict[str, Any]:
     current_row = _get_teacher_row(school_id, teacher_id)
     current = _serialize_teacher(current_row)
@@ -285,7 +304,7 @@ def update_teacher(school_id: str, teacher_id: str, payload: dict[str, Any]) -> 
         else:
             metadata.pop("photoDataUrl", None)
     if "metadata" in payload and isinstance(payload["metadata"], dict):
-        next_metadata = dict(payload["metadata"])
+        next_metadata = _replace_metadata_keeping_files(metadata, payload["metadata"], payload)
         next_metadata["subject"] = _normalize(next_metadata.get("subject")) or metadata.get("subject") or current.get("subject")
         metadata = next_metadata
     if "is_active" in payload:

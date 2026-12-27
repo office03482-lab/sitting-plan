@@ -3,6 +3,7 @@ import type { ChangeEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Download, FileSpreadsheet, UploadCloud } from 'lucide-react';
 import { apiService, getRequestErrorMessage } from '@services/api';
+import { useRefDataStore } from '@store/referenceData';
 
 const downloadBlob = (blob: Blob, fileName: string) => {
   const url = window.URL.createObjectURL(blob);
@@ -68,6 +69,9 @@ export default function StaffBulkUpload() {
       formData.append('file', file);
       const response = await apiService.importStaffWorkbook(formData);
       const data = response.data || {};
+      // New and updated staff must show in the directory now, not after the 5-minute cache.
+      useRefDataStore.getState().invalidateTeachers();
+      useRefDataStore.getState().invalidateInvigilators();
       setSummary(
         data.message
         || `Imported ${data.imported_count || 0} staff, updated ${data.updated_count || 0}, skipped ${data.skipped_count || 0}.`

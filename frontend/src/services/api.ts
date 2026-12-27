@@ -329,6 +329,15 @@ function isSafeRetryableRequest(error: any): boolean {
 }
 
 /** `portal`: where the app runs after sign-in, decided by the server from the account's role. */
+export type StaffDocumentFile = {
+  id: string;
+  name: string;
+  size?: number;
+  content_type?: string;
+  uploaded_at?: string;
+  url?: string | null;
+};
+
 export type CentreOverview = {
   school_id: string;
   school_name: string;
@@ -2459,6 +2468,21 @@ class ApiService {
     return this.api.post('/staff/import', formData, {
       timeout: 180000,
     });
+  }
+
+  // Staff documents (teaching and non-teaching), kept in a private bucket; links expire after an hour.
+  async listStaffFiles(staffId: string | number) {
+    return this.api.get<{ documents: StaffDocumentFile[] }>(`/staff/${staffId}/files`);
+  }
+
+  async uploadStaffFile(staffId: string | number, file: File) {
+    const formData = new FormData();
+    formData.append('file', file);
+    return this.api.post<StaffDocumentFile>(`/staff/${staffId}/files`, formData, { timeout: 180000 });
+  }
+
+  async deleteStaffFile(staffId: string | number, fileId: string) {
+    return this.api.delete(`/staff/${staffId}/files/${fileId}`);
   }
 
   async transferStudentsToBatch(data: Record<string, unknown>, schoolId: string | number = 1) {

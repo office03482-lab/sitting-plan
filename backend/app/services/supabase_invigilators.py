@@ -13,6 +13,7 @@ from fastapi import HTTPException
 
 from app.services.supabase_admin import get_supabase_admin_client
 from app.services.supabase_rooms import _serialize_room
+from app.services.supabase_teachers import _replace_metadata_keeping_files
 
 _INVIGILATOR_ASSIGNMENT_TABLE_CANDIDATES = ("invigilator_assignments", "room_invigilators")
 _preferred_invigilator_assignment_table = "invigilator_assignments"
@@ -321,6 +322,7 @@ def create_invigilator(school_id: str, payload: dict[str, Any]) -> dict[str, Any
     return _serialize_invigilator(rows[0])
 
 
+
 def update_invigilator(
     school_id: str, invigilator_id: str | int, payload: dict[str, Any]
 ) -> dict[str, Any]:
@@ -380,7 +382,7 @@ def update_invigilator(
         else:
             metadata.pop("photoDataUrl", None)
     if "metadata" in payload and isinstance(payload["metadata"], dict):
-        metadata = dict(payload["metadata"])
+        metadata = _replace_metadata_keeping_files(metadata, payload["metadata"], payload)
     if "is_active" in payload:
         update_payload["is_active"] = bool(payload["is_active"])
 
