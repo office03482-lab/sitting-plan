@@ -445,7 +445,6 @@ const PLATFORM_ROUTE_PATHS = [
   '/platform/schools/:schoolId',
   '/platform/health',
   '/platform/search',
-  '/platform/analytics',
   '/platform/support',
   '/platform/notifications',
   '/platform/onboarding',

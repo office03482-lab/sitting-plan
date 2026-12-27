@@ -432,7 +432,6 @@ export interface PlatformSchoolSummary {
   created_at?: string | null;
   updated_at?: string | null;
   metadata: Record<string, unknown>;
-  subscription?: PlatformSubscriptionSummary;
   usage?: PlatformUsageSummary;
   health?: PlatformHealthSummary;
 }
@@ -440,22 +439,6 @@ export interface PlatformSchoolSummary {
 export interface PlatformSchoolListResponse {
   items: PlatformSchoolSummary[];
   total_count: number;
-}
-
-export interface PlatformSubscriptionSummary {
-  school_id: string;
-  current_plan: string;
-  status: string;
-  expiry?: string | null;
-  renewal?: string | null;
-  usage: Record<string, unknown>;
-  grace_period_days: number;
-  payment_status: string;
-  subscription_id?: string | null;
-  billing_cycle?: string | null;
-  amount?: number | null;
-  currency?: string | null;
-  metadata: Record<string, unknown>;
 }
 
 export interface PlatformUsageSummary {
@@ -492,7 +475,6 @@ export interface PlatformHealthSummary {
   last_backup?: string | null;
   last_login?: string | null;
   last_activity?: string | null;
-  last_billing_event?: string | null;
 }
 
 export interface PlatformHealthDashboardResponse {
@@ -513,18 +495,6 @@ export interface PlatformGlobalSearchItem {
 export interface PlatformGlobalSearchResponse {
   items: PlatformGlobalSearchItem[];
   total_count: number;
-}
-
-export interface PlatformAnalyticsOverview {
-  total_schools: number;
-  active_schools: number;
-  trial_schools: number;
-  revenue: number;
-  monthly_growth: number;
-  student_count: number;
-  teacher_count: number;
-  subscriptions: number;
-  generated_at?: string | null;
 }
 
 export interface PlatformSupportActionResponse {
@@ -1800,107 +1770,6 @@ export interface EduPayParentPortal {
   payment_history: EduPayParentPortalPayment[];
 }
 
-export interface CommerceOrderItem {
-  product_id: string;
-  title: string;
-  quantity: number;
-  unit_price: number;
-  total_price: number;
-  product_type: string;
-  pricing_model: string;
-}
-
-export interface CommerceOrderResponse {
-  order_id: string;
-  school_id?: string | null;
-  provider_key: string;
-  provider_order_id: string;
-  payment_link: string;
-  subtotal_amount: number;
-  discount_amount: number;
-  credits_redeemed: number;
-  total_amount: number;
-  currency: string;
-  coupon?: Record<string, unknown> | null;
-  items: CommerceOrderItem[];
-  mode: string;
-}
-
-export interface CommercePaymentVerifyResponse {
-  order_id: string;
-  status: string;
-  provider_payment_id: string;
-  subscriptions_created: number;
-  mode: string;
-  verified_at?: string | null;
-}
-
-export interface CommerceCouponResponse {
-  coupon_id: string;
-  code: string;
-  coupon_type: string;
-  discount_amount: number;
-  final_amount: number;
-  currency: string;
-  metadata?: Record<string, unknown>;
-}
-
-export interface CommerceSubscription {
-  id: string;
-  school_id?: string | null;
-  profile_id?: string | null;
-  student_id?: string | null;
-  product_id: string;
-  order_id?: string | null;
-  provider_key: string;
-  plan_name: string;
-  subscription_status: string;
-  start_date: string;
-  expiry_date?: string | null;
-  renewal_date?: string | null;
-  auto_renew: boolean;
-  renewal_count: number;
-  amount: number;
-  currency: string;
-  metadata?: Record<string, unknown>;
-}
-
-export interface CommerceSubscriptionsResponse {
-  subscriptions: CommerceSubscription[];
-  generated_at?: string | null;
-}
-
-export interface RevenueTopProduct {
-  title: string;
-  revenue: number;
-}
-
-export interface RevenueSchoolSummary {
-  school_id: string;
-  revenue: number;
-}
-
-export interface RevenueDashboard {
-  scope: string;
-  total_revenue: number;
-  mrr: number;
-  arr: number;
-  monthly_revenue: number;
-  yearly_revenue: number;
-  course_sales: number;
-  test_sales: number;
-  affiliate_sales: number;
-  affiliate_commissions: number;
-  pending_payouts: number;
-  active_subscriptions: number;
-  orders_count: number;
-  paid_orders_count: number;
-  product_catalog: Record<string, unknown>[];
-  top_products: RevenueTopProduct[];
-  school_revenue: RevenueSchoolSummary[];
-  generated_at?: string | null;
-}
-
 // ==================== Online Tests ====================
 export interface OnlineTestSection {
   id: string;
@@ -2449,91 +2318,6 @@ export interface LmsProgressDashboard {
   insights: LmsInsights;
   student_dashboard?: LmsStudentSuccessDashboard | null;
   child_dashboards: LmsParentChildOverview[];
-}
-
-export interface BiTrendPoint {
-  period: string;
-  value: number;
-}
-
-export interface BiWeakTopic {
-  topic: string;
-  mentions: number;
-}
-
-export interface AcademicBiDashboard {
-  scope: string;
-  school_id: string;
-  period: string;
-  attendance_trends: BiTrendPoint[];
-  performance_trends: BiTrendPoint[];
-  completion_rates: BiTrendPoint[];
-  weak_topics: BiWeakTopic[];
-  student_count: number;
-  generated_at?: string | null;
-}
-
-export interface BiCampusRevenue {
-  campus_name: string;
-  revenue: number;
-}
-
-export interface FinanceBiDashboard {
-  scope: string;
-  school_id: string;
-  period: string;
-  revenue_trends: BiTrendPoint[];
-  subscriptions: number;
-  mrr: number;
-  arr: number;
-  campus_revenue: BiCampusRevenue[];
-  generated_at?: string | null;
-}
-
-export interface OperationsBiDashboard {
-  scope: string;
-  school_id: string;
-  period: string;
-  hostel_utilization: number;
-  inventory_utilization: number;
-  staff_workload: number;
-  operations_trends: BiTrendPoint[];
-  generated_at?: string | null;
-}
-
-export interface PlatformBiDashboard {
-  scope: string;
-  period: string;
-  tenant_growth: number;
-  lms_usage: number;
-  active_users: number;
-  churn_risk: number;
-  trends: BiTrendPoint[];
-  generated_at?: string | null;
-}
-
-export interface SavedBiReport {
-  id: string;
-  school_id?: string | null;
-  created_by_profile_id?: string | null;
-  report_name: string;
-  dashboard_key: string;
-  filters: Record<string, unknown>;
-  selected_metrics: string[];
-  export_format: string;
-  is_shared: boolean;
-  is_active: boolean;
-  metadata: Record<string, unknown>;
-  created_at?: string | null;
-  updated_at?: string | null;
-}
-
-export interface BiReportExportResponse {
-  report_id?: string | null;
-  filename: string;
-  content_type: string;
-  content: string;
-  generated_at?: string | null;
 }
 
 // ==================== Parent Portal ====================

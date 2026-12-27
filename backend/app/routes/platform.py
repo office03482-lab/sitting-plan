@@ -16,7 +16,6 @@ from app.schemas import (
     PlatformWorkflowRequestDetailResponse,
 )
 from app.schemas.platform_control_plane import (
-    PlatformAnalyticsOverviewResponse,
     PlatformAuditCenterResponse,
     PlatformCloneSchoolRequest,
     PlatformGlobalSearchResponse,
@@ -543,13 +542,6 @@ def get_platform_centres_overview(
 ):
     """Head office: every school / centre with students, staff, today's attendance, fees and exams."""
     return platform_control_plane.get_centres_overview()
-
-
-@router.get("/analytics-overview", response_model=PlatformAnalyticsOverviewResponse)
-def get_platform_analytics_overview(
-    _: User = Depends(require_platform_admin),
-):
-    return platform_control_plane.get_platform_analytics_overview()
 
 
 @router.post("/support/{school_id}", response_model=PlatformSupportActionResponse)

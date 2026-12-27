@@ -2,7 +2,6 @@ import { useNavigate, useLocation } from 'react-router-dom';
 import type { ReactNode } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import {
-  BarChart3,
   BookOpen,
   Building,
   Building2,
@@ -117,7 +116,6 @@ const SECTION_COLOR: Record<string, string> = {
   'school-self-service': '#22d3ee',
   'parent-portal': '#d946ef',
   'student-portal': '#fb7185',
-  'enterprise-bi': '#0891b2',
   reports: '#0d9488',
   settings: '#64748b',
   security: '#475569',
@@ -149,7 +147,6 @@ export default function Layout({ children }: LayoutProps) {
   const PLATFORM_ITEMS: Record<string, { name: string; path: string }> = {
     'platform-dashboard': { name: 'Platform Dashboard', path: '/platform/dashboard' },
     'platform-schools': { name: 'Schools', path: '/platform/schools' },
-    'platform-analytics': { name: 'Platform Analytics', path: '/platform/analytics' },
     'platform-health': { name: 'Platform Health', path: '/platform/health' },
     'platform-search': { name: 'Global Search', path: '/platform/search' },
     'platform-support': { name: 'Support Center', path: '/platform/support' },
@@ -397,7 +394,6 @@ export default function Layout({ children }: LayoutProps) {
       permission: 'edupay',
       children: [
         { name: 'Fee Management', path: '/edupay', permission: 'edupay' },
-        { name: 'EduPay', path: '/commerce', permission: 'edupay.revenue' },
       ],
     },
     {
@@ -436,12 +432,6 @@ export default function Layout({ children }: LayoutProps) {
       icon: GraduationCap,
       roles: ['student'],
       children: [{ name: 'Dashboard', path: '/student/dashboard' }],
-    },
-    {
-      key: 'enterprise-bi',
-      name: 'Enterprise BI',
-      icon: BarChart3,
-      children: [{ name: 'BI Dashboard', path: '/bi', permission: 'bi.academic' }],
     },
     {
       key: 'reports',

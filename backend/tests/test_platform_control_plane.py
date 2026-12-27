@@ -44,14 +44,11 @@ def test_platform_subscription_usage_analytics_and_health_routes(monkeypatch):
     client = _build_app()
     monkeypatch.setattr(platform.platform_control_plane, "get_usage_dashboard", lambda school_id=None: {"items": [{"school_id": SCHOOL_ID, "school_name": "School 1", "students": 10, "teachers": 2, "parents": 8, "staff": 4, "rooms": 6, "attendance_records": 20, "online_tests": 2, "storage_used_gb": 1.25, "database_size_mb": 80, "monthly_active_users": 7}], "total_students": 10, "total_teachers": 2, "total_storage_used_gb": 1.25})
     monkeypatch.setattr(platform.platform_control_plane, "get_health_dashboard", lambda school_id=None: {"items": [{"school_id": SCHOOL_ID, "school_name": "School 1", "api_status": "healthy", "background_jobs": "stable", "queue_status": "idle", "storage_health": "healthy"}]})
-    monkeypatch.setattr(platform.platform_control_plane, "get_platform_analytics_overview", lambda: {"total_schools": 2, "active_schools": 1, "trial_schools": 1, "revenue": 99.0, "monthly_growth": 1, "student_count": 10, "teacher_count": 2, "subscriptions": 2})
 
     assert client.get(f"/api/platform/schools/{SCHOOL_ID}/subscription-summary").status_code == 404  # page removed
     assert client.get("/api/platform/usage").status_code == 404  # page removed
     assert client.get("/api/platform/health").status_code == 200
-    analytics_response = client.get("/api/platform/analytics-overview")
-    assert analytics_response.status_code == 200
-    assert analytics_response.json()["revenue"] == 99.0
+    assert client.get("/api/platform/analytics-overview").status_code == 404  # page removed
 
 
 def test_platform_support_audit_search_notifications_and_onboarding(monkeypatch):
@@ -80,9 +77,11 @@ def test_platform_support_audit_search_notifications_and_onboarding(monkeypatch)
     monkeypatch.setattr(platform.platform_control_plane, "regenerate_school_admin_credentials", lambda school_id, actor_profile_id=None: {"username": "NEW1ADMIN", "temporary_password": "New#Pass123456", "login_email": "admin@example.com", "login_url": "/login", "expires_at": None, "visible_once": True})
 
     assert client.get("/api/platform/search", params={"q": "Aarav"}).status_code == 200
-    support_response = client.post(f"/api/platform/support/{SCHOOL_ID}", json={"action": "recalculate_usage"})
+    support_response = client.post(f"/api/platform/support/{SCHOOL_ID}", json={"action": "reset_school_cache"})
     assert support_response.status_code == 200
     assert support_response.json()["audited"] is True
+    for removed in ("recalculate_usage", "repair_subscription"):
+        assert client.post(f"/api/platform/support/{SCHOOL_ID}", json={"action": removed}).status_code == 422
     assert client.get("/api/platform/audit-center").status_code == 200
     assert client.get("/api/platform/notifications").status_code == 200
     assert client.post("/api/platform/notifications", json={"title": "Maintenance", "message": "Tonight", "notification_type": "maintenance", "severity": "warning", "audience_scope": "all"}).status_code == 200

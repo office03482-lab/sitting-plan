@@ -32,8 +32,6 @@ def test_anonymous_allowlist_inventory_is_explicit():
         "/internal/observability",
         "/api/account-security/sign-in",
         "/api/school-self-service/public-branding",
-        "/api/billing/webhooks/razorpay",
-        "/api/ai/health",
         "/api/account-security/sign-in/verify-code",
         "/api/account-security/sign-in/staff-code",
     }

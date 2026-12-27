@@ -40,7 +40,7 @@ export default function PlatformSchoolDetailsPage() {
           <div>
             <p className="text-sm font-semibold uppercase tracking-[0.28em] text-sky-100/80">School Details</p>
             <h1 className="mt-3 text-3xl font-bold">{school?.name || 'Loading school...'}</h1>
-            <p className="mt-3 max-w-3xl text-sm text-sky-50/90">Branding, domain, timezone, academic session, subscription, usage, aur health snapshot ek hi screen par.</p>
+            <p className="mt-3 max-w-3xl text-sm text-sky-50/90">Branding, domain, timezone and academic session on one screen.</p>
           </div>
           <Link to="/platform/schools" className="rounded-full bg-white px-5 py-2 text-sm font-semibold text-slate-900 hover:bg-slate-100">Back to Schools</Link>
         </div>

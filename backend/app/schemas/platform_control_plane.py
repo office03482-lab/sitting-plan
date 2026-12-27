@@ -105,28 +105,11 @@ class PlatformHealthSummaryResponse(BaseModel):
     last_backup: str | None = None
     last_login: str | None = None
     last_activity: str | None = None
-    last_billing_event: str | None = None
 
 
 class PlatformHealthDashboardResponse(BaseModel):
     items: list[PlatformHealthSummaryResponse] = Field(default_factory=list)
     generated_at: str | None = None
-
-
-class PlatformSubscriptionSummaryResponse(BaseModel):
-    school_id: str
-    current_plan: str
-    status: str
-    expiry: str | None = None
-    renewal: str | None = None
-    usage: dict[str, Any] = Field(default_factory=dict)
-    grace_period_days: int = 0
-    payment_status: str
-    subscription_id: str | None = None
-    billing_cycle: str | None = None
-    amount: float | None = None
-    currency: str | None = None
-    metadata: dict[str, Any] = Field(default_factory=dict)
 
 
 class PlatformGlobalSearchItem(BaseModel):
@@ -144,26 +127,12 @@ class PlatformGlobalSearchResponse(BaseModel):
     total_count: int
 
 
-class PlatformAnalyticsOverviewResponse(BaseModel):
-    total_schools: int
-    active_schools: int
-    trial_schools: int
-    revenue: float
-    monthly_growth: int
-    student_count: int
-    teacher_count: int
-    subscriptions: int
-    generated_at: str | None = None
-
-
 class PlatformSupportActionRequest(BaseModel):
     action: Literal[
         "impersonate_school_admin",
         "reset_school_cache",
         "resync_school",
         "rebuild_permissions",
-        "recalculate_usage",
-        "repair_subscription",
         "repair_entitlements",
     ]
     notes: str | None = None

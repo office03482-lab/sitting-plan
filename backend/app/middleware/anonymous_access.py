@@ -16,8 +16,6 @@ ANONYMOUS_EXACT_PATHS: Final[frozenset[str]] = frozenset(
         "/internal/observability",
         "/api/account-security/sign-in",
         "/api/school-self-service/public-branding",
-        "/api/billing/webhooks/razorpay",
-        "/api/ai/health",
         "/api/account-security/sign-in/verify-code",
         "/api/account-security/sign-in/staff-code",
     }

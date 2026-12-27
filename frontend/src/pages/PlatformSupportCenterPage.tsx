@@ -8,8 +8,6 @@ const actions = [
   'reset_school_cache',
   'resync_school',
   'rebuild_permissions',
-  'recalculate_usage',
-  'repair_subscription',
   'repair_entitlements',
 ];
 

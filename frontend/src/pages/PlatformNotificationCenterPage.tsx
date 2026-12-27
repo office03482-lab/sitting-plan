@@ -106,7 +106,6 @@ export default function PlatformNotificationCenterPage() {
             className="rounded-2xl border border-slate-300 px-4 py-3 text-sm"
           >
             <option value="maintenance">Maintenance Notice</option>
-            <option value="subscription">Subscription Reminder</option>
             <option value="system_alert">System Alert</option>
             <option value="security_notice">Security Notice</option>
           </select>

@@ -70,14 +70,6 @@ class Settings(BaseSettings):
     enable_retrofit_lms: bool = False
     enable_retrofit_storage: bool = False
     enable_retrofit_analytics: bool = False
-    razorpay_key_id: str | None = None
-    razorpay_key_secret: str | None = None
-    razorpay_webhook_secret: str | None = None
-    stripe_secret_key: str | None = None
-    cashfree_app_id: str | None = None
-    cashfree_secret_key: str | None = None
-    billing_invoice_prefix: str = "INV"
-    billing_gst_rate: float = 18.0
 
 
     # Security

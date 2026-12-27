@@ -1,4 +1,4 @@
-"""Module 1 permission fixes: each screen's own permission, and billing records kept to their school."""
+"""Module 1 permission fixes: each screen's own permission."""
 from __future__ import annotations
 
 from types import SimpleNamespace
@@ -10,7 +10,7 @@ import pytest
 from app.middleware.auth import get_authenticated_actor_context, get_authenticated_user
 from app.middleware.tenant_context import TenantContext, get_tenant_context
 from app.models import UserRole
-from app.routes import attendance, billing, bulk_action_requests, question_bank
+from app.routes import attendance, bulk_action_requests, question_bank
 
 SCHOOL_A = "11111111-1111-1111-1111-111111111111"
 SCHOOL_B = "22222222-2222-2222-2222-222222222222"
@@ -77,60 +77,6 @@ def test_test_managers_open_the_bank_and_offline_exam_managers_only_read_it(monk
     offline = _client(question_bank.router, _user("offline_exams.manage"))
     assert offline.get("/api/question-bank/tags").status_code == 418
     assert offline.post("/api/question-bank/tags", json={"name": "x", "slug": "x"}).status_code == 403
-
-
-# ---------------------------------------------------------------- billing
-
-class _FakeRepo:
-    def __init__(self, records):
-        self.records = records
-
-    def get_invoice(self, invoice_id):
-        return self.records.get(invoice_id)
-
-    def get_order(self, order_id):
-        return self.records.get(order_id)
-
-
-@pytest.fixture()
-def accountant():
-    return _client(billing.router, _user("edupay.payments,edupay.revenue", role_key="staff"))
-
-
-def test_invoice_of_another_school_is_not_found(monkeypatch, accountant):
-    repo = _FakeRepo({"inv-a": {"id": "inv-a", "school_id": SCHOOL_A}, "inv-b": {"id": "inv-b", "school_id": SCHOOL_B}})
-    monkeypatch.setattr(billing, "payment_service", SimpleNamespace(repository=repo))
-    assert accountant.get("/api/billing/invoices/inv-a").json()["data"]["id"] == "inv-a"
-    assert accountant.get("/api/billing/invoices/inv-b").status_code == 404
-
-
-def test_order_of_another_school_cannot_be_cancelled_or_verified(monkeypatch, accountant):
-    service = SimpleNamespace(
-        repository=_FakeRepo({"ord-b": {"id": "ord-b", "school_id": SCHOOL_B}}),
-        cancel_payment=_reached,
-        verify_payment=_reached,
-    )
-    monkeypatch.setattr(billing, "payment_service", service)
-    assert accountant.post("/api/billing/orders/ord-b/cancel", json={}).status_code == 404
-    verify = {"order_id": "ord-b", "provider_order_id": "x", "provider_payment_id": "y"}
-    assert accountant.post("/api/billing/orders/verify", json=verify).status_code == 404
-
-
-def test_order_is_always_for_the_callers_own_school(monkeypatch):
-    seen: dict = {}
-
-    def fake_create(payload, **_k):
-        seen.update(payload)
-        return {"order_id": "o1"}
-
-    monkeypatch.setattr(billing, "payment_service", SimpleNamespace(create_order=fake_create))
-    client = _client(billing.router, _user("edupay.commerce", role_key="staff"))
-    client.post(
-        "/api/billing/orders",
-        json={"purchase_type": "external_student_subscription", "school_id": SCHOOL_B, "profile_id": "someone-else", "external_plan_key": "basic", "amount": 50},
-    )
-    assert seen["school_id"] == SCHOOL_A
-    assert seen["profile_id"] == "me"
 
 
 # ---------------------------------------------------------------- bulk action requests

@@ -24,13 +24,6 @@ type OnboardingForm = {
   language: string;
   logo_url: string;
   school_domain: string;
-  plan_tier: string;
-  billing_cycle: string;
-  max_students: string;
-  max_teachers: string;
-  max_staff: string;
-  max_parents: string;
-  max_storage_gb: string;
   admin_full_name: string;
   admin_email: string;
   admin_mobile: string;
@@ -55,13 +48,6 @@ const initialForm: OnboardingForm = {
   language: 'English',
   logo_url: '',
   school_domain: '',
-  plan_tier: 'starter',
-  billing_cycle: 'monthly',
-  max_students: '100',
-  max_teachers: '10',
-  max_staff: '10',
-  max_parents: '50',
-  max_storage_gb: '5',
   admin_full_name: '',
   admin_email: '',
   admin_mobile: '',
@@ -78,7 +64,9 @@ export default function PlatformOnboardingWizardPage() {
   const provisioningItems = useMemo(
     () =>
       result
-        ? Object.entries(result.provisioning).map(([key, value]) => ({
+        ? Object.entries(result.provisioning)
+            .filter(([key]) => key !== 'usage_counters' && key !== 'subscription')
+            .map(([key, value]) => ({
             key,
             value,
           }))
@@ -108,11 +96,6 @@ export default function PlatformOnboardingWizardPage() {
     school_domain: form.school_domain || undefined,
     admin_mobile: form.admin_mobile || undefined,
     admin_employee_code: form.admin_employee_code || undefined,
-    max_students: Number(form.max_students || 0),
-    max_teachers: Number(form.max_teachers || 0),
-    max_staff: Number(form.max_staff || 0),
-    max_parents: Number(form.max_parents || 0),
-    max_storage_gb: Number(form.max_storage_gb || 0),
   });
 
   const handleSubmit = async () => {
@@ -240,41 +223,6 @@ export default function PlatformOnboardingWizardPage() {
 
             <div>
               <p className="text-xs font-semibold uppercase tracking-[0.24em] text-slate-500">Step 2</p>
-              <h2 className="mt-2 text-xl font-bold text-slate-900">Plan and limits</h2>
-              <div className="mt-4 grid gap-3 md:grid-cols-2">
-                <select value={form.plan_tier} onChange={(event) => updateField('plan_tier', event.target.value)} className={INPUT}>
-                  <option value="starter">Starter</option>
-                  <option value="basic">Basic</option>
-                  <option value="standard">Standard</option>
-                  <option value="premium">Premium</option>
-                  <option value="enterprise">Enterprise</option>
-                </select>
-                <select value={form.billing_cycle} onChange={(event) => updateField('billing_cycle', event.target.value)} className={INPUT}>
-                  <option value="monthly">Monthly</option>
-                  <option value="yearly">Yearly</option>
-                </select>
-                {[
-                  ['max_students', 'Maximum Students'],
-                  ['max_teachers', 'Maximum Teachers'],
-                  ['max_staff', 'Maximum Staff'],
-                  ['max_parents', 'Maximum Parents'],
-                  ['max_storage_gb', 'Maximum Storage (GB)'],
-                ].map(([key, label]) => (
-                  <input
-                    key={key}
-                    type="number"
-                    min="0"
-                    value={form[key as keyof OnboardingForm]}
-                    onChange={(event) => updateField(key as keyof OnboardingForm, event.target.value)}
-                    placeholder={label}
-                    className={INPUT}
-                  />
-                ))}
-              </div>
-            </div>
-
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-[0.24em] text-slate-500">Step 3</p>
               <h2 className="mt-2 text-xl font-bold text-slate-900">School admin information</h2>
               <div className="mt-4 grid gap-3 md:grid-cols-2">
                 {[
@@ -317,8 +265,6 @@ export default function PlatformOnboardingWizardPage() {
                 'Academic Session',
                 'Roles and Permissions',
                 'Attendance / Timetable / Exam defaults',
-                'Usage Counters',
-                'Subscription',
                 'School Admin Account',
                 'First Login Enforcement',
               ].map((item) => (

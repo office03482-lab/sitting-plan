@@ -194,11 +194,6 @@ export default function PlatformSchoolPicker({ mode, value, onChange }: Props) {
                         {school.school_code || school.slug} · Dr. Girish App ·{' '}
                         {school.is_active ? 'Active' : 'Inactive'}
                       </p>
-                      {school.subscription?.current_plan ? (
-                        <p className="truncate text-xs text-slate-400">
-                          Plan: {school.subscription.current_plan}
-                        </p>
-                      ) : null}
                     </div>
                     <span
                       className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-medium ${schoolStatusTone(statusLabel)}`}

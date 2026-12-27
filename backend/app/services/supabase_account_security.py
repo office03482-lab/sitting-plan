@@ -165,7 +165,6 @@ PORTAL_PERMISSION_TEMPLATES = {
             "edupay.students",
             "edupay.fees",
             "edupay.payments",
-            "edupay.revenue",
         ],
     },
     "viewer": {

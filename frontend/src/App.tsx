@@ -25,8 +25,6 @@ const ForcePasswordChange = lazy(() => import('@pages/ForcePasswordChange'));
 const HostelManagement = lazy(() => import('@pages/HostelManagement'));
 const InventoryManagement = lazy(() => import('@pages/InventoryManagement'));
 const InvigilatorManagement = lazy(() => import('@pages/InvigilatorManagement'));
-const CommercePage = lazy(() => import('@pages/CommercePage'));
-const BusinessIntelligencePage = lazy(() => import('@pages/BusinessIntelligencePage'));
 const LmsAssignments = lazy(() => import('@pages/LmsAssignments'));
 const LiveClasses = lazy(() => import('@pages/LiveClasses'));
 const Login = lazy(() => import('@pages/Login'));
@@ -67,7 +65,6 @@ const StudentDirectory = lazy(() => import('@pages/StudentDirectory'));
 const StudentManagement = lazy(() => import('@pages/StudentManagement'));
 const TeacherManagement = lazy(() => import('@pages/TeacherManagement'));
 const TimetableManagement = lazy(() => import('@pages/TimetableManagement'));
-const PlatformAnalyticsPage = lazy(() => import('@pages/PlatformAnalyticsPage'));
 const PlatformDashboard = lazy(() => import('@pages/PlatformDashboard'));
 const PlatformGlobalSearchPage = lazy(() => import('@pages/PlatformGlobalSearchPage'));
 const PlatformHealthDashboardPage = lazy(() => import('@pages/PlatformHealthDashboardPage'));
@@ -262,22 +259,6 @@ function AppShell() {
           element={
             <ProtectedRoute requiredPermissions={['edupay']}>
               <FeeManagement />
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path="/commerce"
-          element={
-            <ProtectedRoute requiredPermissions={['edupay.commerce', 'edupay.subscriptions', 'edupay.revenue']}>
-              <CommercePage />
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path="/bi"
-          element={
-            <ProtectedRoute requiredPermissions={['bi.academic', 'bi.finance', 'bi.operations', 'bi.platform', 'bi.reports']}>
-              <BusinessIntelligencePage />
             </ProtectedRoute>
           }
         />
@@ -590,14 +571,6 @@ function AppShell() {
           element={
             <PlatformAdminRoute>
               <PlatformGlobalSearchPage />
-            </PlatformAdminRoute>
-          }
-        />
-        <Route
-          path="/platform/analytics"
-          element={
-            <PlatformAdminRoute>
-              <PlatformAnalyticsPage />
             </PlatformAdminRoute>
           }
         />

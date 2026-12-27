@@ -14,7 +14,6 @@ from app.routes import (
     auth,
     analytics,
     account_security,
-    bi,
     bulk_action_requests,
     dashboard,
     edupay,
@@ -22,7 +21,6 @@ from app.routes import (
     inventory,
     live_classes,
     lms,
-    monetization,
     parent_links,
     question_bank,
     rooms,
@@ -503,43 +501,6 @@ def test_analytics_router_uses_tenant_context_school_id(monkeypatch):
     assert captured == {"school_id": SCHOOL_ID, "batch_id": "batch-1", "actor_profile_id": PROFILE_ID}
 
 
-def test_bi_router_uses_tenant_context_school_id(monkeypatch):
-    app = FastAPI()
-    app.include_router(bi.router)
-    app.dependency_overrides[bi.get_tenant_context] = lambda: TenantContext(school_id=SCHOOL_ID)
-    app.dependency_overrides[bi.get_authenticated_actor_context] = lambda: {"profile_id": PROFILE_ID}
-    app.dependency_overrides[bi.require_bi_school_user] = lambda: SimpleNamespace(
-        role=bi.User.role if hasattr(bi.User, "role") else None,
-        role_key="school_admin",
-        user_type="staff",
-    )
-
-    captured: dict[str, object] = {}
-    monkeypatch.setattr(
-        bi,
-        "get_academic_dashboard",
-        lambda school_id, period="monthly", actor_profile_id=None: captured.update(
-            {"school_id": school_id, "period": period, "actor_profile_id": actor_profile_id}
-        ) or {
-            "scope": "school",
-            "school_id": school_id,
-            "period": period,
-            "attendance_trends": [],
-            "performance_trends": [],
-            "completion_rates": [],
-            "weak_topics": [],
-            "student_count": 0,
-            "generated_at": None,
-        },
-    )
-
-    client = TestClient(app)
-    response = client.get("/api/bi/academic", params={"period": "weekly"})
-
-    assert response.status_code == 200
-    assert captured == {"school_id": SCHOOL_ID, "period": "weekly", "actor_profile_id": PROFILE_ID}
-
-
 def test_dashboard_router_uses_tenant_context_school_id(monkeypatch):
     app = FastAPI()
     app.include_router(dashboard.router)
@@ -740,38 +701,6 @@ def test_edupay_router_uses_tenant_context_school_id(monkeypatch):
     assert response.status_code == 200
     assert captured["school_id"] == SCHOOL_ID
     assert captured["ensured"] == SCHOOL_ID
-
-
-def test_monetization_router_uses_tenant_context_school_id(monkeypatch):
-    app = FastAPI()
-    app.include_router(monetization.router)
-    app.dependency_overrides[monetization.get_tenant_context] = lambda: TenantContext(school_id=SCHOOL_ID)
-    app.dependency_overrides[monetization.get_authenticated_actor_context] = lambda: {"profile_id": PROFILE_ID, "role_key": "school_admin"}
-    app.dependency_overrides[monetization.get_authenticated_user] = lambda: SimpleNamespace(
-        id=1,
-        role=monetization.User.role if hasattr(monetization.User, "role") else None,
-        role_key="school_admin",
-        permissions="edupay.subscriptions,edupay.revenue",
-        user_type="staff",
-        role_metadata={},
-        username="admin",
-        email="admin@example.com",
-    )
-
-    captured: dict[str, object] = {}
-    monkeypatch.setattr(
-        monetization,
-        "list_subscriptions",
-        lambda school_id, profile_id=None, include_school_scope=False: captured.update(
-            {"school_id": school_id, "profile_id": profile_id, "include_school_scope": include_school_scope}
-        ) or [],
-    )
-
-    client = TestClient(app)
-    response = client.get("/api/subscriptions")
-
-    assert response.status_code == 200
-    assert captured == {"school_id": SCHOOL_ID, "profile_id": PROFILE_ID, "include_school_scope": True}
 
 
 def test_parent_links_router_uses_tenant_context_school_id(monkeypatch):

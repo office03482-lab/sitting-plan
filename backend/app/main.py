@@ -224,7 +224,7 @@ async def unhandled_exception_handler(request, exc):
 
 
 # Import routes after app creation
-from app.routes import attendance, auth, students, rooms, seating, reports, exams, teachers, timetable, settings as settings_router, batches, invigilators, inventory, edupay, hostels, dashboard, staff, admin_office, bulk_action_requests, platform, entitlement, online_tests, analytics, offline_exams, lms, live_classes, parent_portal, parent_links, monetization, bi, uploads, account_security, billing, school_self_service, question_bank
+from app.routes import attendance, auth, students, rooms, seating, reports, exams, teachers, timetable, settings as settings_router, batches, invigilators, inventory, edupay, hostels, dashboard, staff, admin_office, bulk_action_requests, platform, entitlement, online_tests, analytics, offline_exams, lms, live_classes, parent_portal, parent_links, uploads, account_security, school_self_service, question_bank
 from app.routes.auth import PERMISSION_CHILDREN
 
 
@@ -391,18 +391,6 @@ app.include_router(
     dependencies=[Depends(get_authenticated_user), Depends(require_permissions("admin_office.students", "admin_office.access_control"))],
 )
 app.include_router(account_security.router)
-
-app.include_router(
-    monetization.router,
-    dependencies=[Depends(get_authenticated_user), Depends(require_permissions(*permission_family("edupay")))],
-)
-
-app.include_router(billing.router)
-
-app.include_router(
-    bi.router,
-    dependencies=[Depends(get_authenticated_user), Depends(require_permissions(*permission_family("bi")))],
-)
 
 app.include_router(
     dashboard.router,

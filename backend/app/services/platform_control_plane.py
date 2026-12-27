@@ -20,7 +20,6 @@ from app.services.supabase_account_security import (
     _upsert_membership,
     generate_secure_password,
 )
-from app.services.subscription_engine import SchoolSubscriptionService
 from app.services.supabase_admin import get_supabase_admin_client
 
 MODULE_KEY = "platform_control_plane"
@@ -730,36 +729,12 @@ def get_school_detail(school_id: str) -> dict[str, Any]:
     row = _load_school_row(school_id)
     counters = _resolve_counts([school_id])
     summary = _school_summary(row, counters)
-    summary["subscription"] = get_subscription_summary(school_id)
     summary["usage"] = get_usage_dashboard(school_id=school_id)["items"][0]
     summary["health"] = get_health_dashboard(school_id=school_id)["items"][0]
     return summary
 
 
-def get_subscription_summary(school_id: str) -> dict[str, Any]:
-    service = SchoolSubscriptionService()
-    plan = service.get_school_plan(school_id)
-    latest_subscription = _safe_latest("subscriptions", school_id=school_id, schema="finance")
-    usage = get_usage_dashboard(school_id=school_id)["items"][0]
-    metadata = dict((latest_subscription or {}).get("metadata") or {})
-    return {
-        "school_id": school_id,
-        "current_plan": plan.get("plan_tier") or "starter",
-        "status": plan.get("subscription_status") or metadata.get("subscription_status") or "active",
-        "expiry": (latest_subscription or {}).get("expiry_date"),
-        "renewal": (latest_subscription or {}).get("renewal_date") or (latest_subscription or {}).get("expiry_date"),
-        "usage": usage,
-        "grace_period_days": _safe_int(metadata.get("grace_period_days"), 0),
-        "payment_status": metadata.get("payment_status") or ((latest_subscription or {}).get("subscription_status") or "active"),
-        "subscription_id": _normalize((latest_subscription or {}).get("id")) or None,
-        "billing_cycle": metadata.get("billing_cycle") or (latest_subscription or {}).get("billing_cycle"),
-        "amount": _safe_float((latest_subscription or {}).get("amount") or metadata.get("amount")) if latest_subscription else None,
-        "currency": (latest_subscription or {}).get("currency") or metadata.get("currency"),
-        "metadata": metadata,
-    }
-
-
-# Usage per school is read by the Usage, Health and Analytics pages; keep it for a short while.
+# Usage per school is read by school details, Health and the head office view; keep it for a short while.
 _USAGE_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 _USAGE_TTL_SECONDS = 30.0
 
@@ -855,13 +830,12 @@ def get_health_dashboard(*, school_id: str | None = None) -> dict[str, Any]:
         school_id = str(school.get("id") or "")
         school_name = str(school.get("name") or "")
         metadata = school.get("metadata") if isinstance(school.get("metadata"), dict) else {}
-        with ThreadPoolExecutor(max_workers=4) as pool:
+        with ThreadPoolExecutor(max_workers=3) as pool:
             audit_f = pool.submit(_safe_latest, "audit_logs", school_id=school_id)
             session_f = pool.submit(_safe_latest, "auth_sessions", school_id=school_id)
-            subscription_f = pool.submit(_safe_latest, "subscriptions", school_id=school_id, schema="finance")
             usage_f = pool.submit(_usage_item_for_school, school)
             latest_audit, latest_session = audit_f.result(), session_f.result()
-            latest_subscription, latest_usage = subscription_f.result(), usage_f.result()
+            latest_usage = usage_f.result()
         return (
             {
                 "school_id": school_id,
@@ -873,7 +847,6 @@ def get_health_dashboard(*, school_id: str | None = None) -> dict[str, Any]:
                 "last_backup": metadata.get("last_backup_at"),
                 "last_login": (latest_session or {}).get("last_activity") or (latest_session or {}).get("login_time"),
                 "last_activity": (latest_audit or {}).get("created_at"),
-                "last_billing_event": (latest_subscription or {}).get("updated_at") or (latest_subscription or {}).get("created_at"),
             }
         )
 
@@ -924,53 +897,9 @@ def global_search(query: str, *, limit: int = 25) -> dict[str, Any]:
     return {"items": items[:limit], "total_count": len(items[:limit])}
 
 
-def get_platform_analytics_overview() -> dict[str, Any]:
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        schools_f = pool.submit(list_schools)
-        subscriptions_f = pool.submit(_safe_list, "subscriptions", schema="finance")
-        usage_f = pool.submit(get_usage_dashboard)
-        schools = schools_f.result()["items"]
-        subscriptions = subscriptions_f.result()
-        usage = usage_f.result()
-    active_schools = [item for item in schools if item["status"] == "active"]
-    latest_month = _utc_now().month
-    revenue = sum(_safe_float(row.get("amount") or row.get("sale_price") or 0) for row in subscriptions if _normalize(row.get("subscription_status")) in {"active", "trial", "paused"})
-    monthly_growth = sum(1 for item in schools if item.get("created_at") and str(item["created_at"])[5:7].isdigit() and int(str(item["created_at"])[5:7]) == latest_month)
-    trial_schools = sum(1 for row in subscriptions if _normalize(row.get("subscription_status")) == "trial")
-    return {
-        "total_schools": len(schools),
-        "active_schools": len(active_schools),
-        "trial_schools": trial_schools,
-        "revenue": round(revenue, 2),
-        "monthly_growth": monthly_growth,
-        "student_count": usage["total_students"],
-        "teacher_count": usage["total_teachers"],
-        "subscriptions": len(subscriptions),
-        "generated_at": _iso_now(),
-    }
-
-
 def run_support_action(school_id: str, action: str, *, actor_profile_id: str | None, notes: str | None = None) -> dict[str, Any]:
     details: dict[str, Any] = {"notes": notes}
-    if action == "recalculate_usage":
-        usage = _usage_item_for_school(_load_school_row(school_id))
-        upsert_payload = {
-            "school_id": school_id,
-            "snapshot_date": date.today().isoformat(),
-            "students_used": usage["students"],
-            "teachers_used": usage["teachers"],
-            "parents_used": usage["parents"],
-            "storage_used": usage["storage_used_gb"],
-            "tests_used": usage["online_tests"],
-            "lms_usage": usage["monthly_active_users"],
-            "updated_by": actor_profile_id,
-            "created_by": actor_profile_id,
-        }
-        _public_table("usage_snapshots").upsert(upsert_payload, on_conflict="school_id,snapshot_date").execute()
-        details["usage"] = usage
-    elif action == "repair_subscription":
-        details["subscription"] = get_subscription_summary(school_id)
-    elif action == "rebuild_permissions":
+    if action == "rebuild_permissions":
         details["memberships"] = _safe_count("school_memberships", school_id=school_id)
     elif action == "impersonate_school_admin":
         memberships = (

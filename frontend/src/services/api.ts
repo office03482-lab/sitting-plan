@@ -4,14 +4,12 @@ import type {
   Student, Room, SeatingPlan, RoomLayout, Exam,
   Teacher, TimetableEntry, TimetableView, DayOfWeek, Invigilator, RoomInvigilator,
   BulkActionRequest, PlatformAuditLogListResponse, PlatformDashboardSummary, PlatformWorkflowRequestDetail,
-  PlatformAnalyticsOverview, PlatformAuditCenterResponse, PlatformGlobalSearchResponse, PlatformHealthDashboardResponse, PlatformNotification, PlatformNotificationListResponse, PlatformOnboardingResponse, PlatformSchoolListResponse, PlatformSchoolSummary, PlatformSupportActionResponse,
+  PlatformAuditCenterResponse, PlatformGlobalSearchResponse, PlatformHealthDashboardResponse, PlatformNotification, PlatformNotificationListResponse, PlatformOnboardingResponse, PlatformSchoolListResponse, PlatformSchoolSummary, PlatformSupportActionResponse,
   ManageableSchoolListResponse, SchoolBackupHistoryResponse, SchoolBrandAsset, SchoolPublicBranding, SchoolSelfServiceProfile, SchoolStorageOverview,
   ParentGuardianLink, ParentLinkImportResult, PortalAccessStatus, BulkPortalGenerationResult, ActiveSessionRecord, AdministratorOverviewResponse,
   PortalPermissionTemplate, PortalOverviewResponse, GeneratedCredentialRecord, AccountHistoryResponse, PortalPermissionSummary, PortalRolePermissionTemplate,
   BatchAnalytics, LiveClassAttendance, LiveClassRecording, LiveClassSession, LmsAssignment, LmsAssignmentSubmission, LmsCourse, LmsCourseModule, LmsLesson, LmsProgressDashboard, LmsProgressItem, OnlineTest, OnlineTestAnalytics, OnlineTestAttempt, OnlineTestQuestion, OnlineTestQuestionBankItem, OnlineTestResult, ParentAlertsResponse, ParentDashboardResponse, ParentInsightsResponse, ParentRiskScoreResponse, PlatformAnalytics, SchoolAnalytics, StorageUploadResponse, StudentAnalytics, TestAnalyticsDetail,
   OfflineExam, OfflineExamAnalytics, OfflineExamAttendance, OfflineExamEvaluation, OfflineExamHallTicket, OfflineExamQuestion, OfflineExamResult, OfflineExamSeatingPlan,
-  CommerceCouponResponse, CommerceOrderResponse, CommercePaymentVerifyResponse, CommerceSubscriptionsResponse, RevenueDashboard,
-  AcademicBiDashboard, FinanceBiDashboard, OperationsBiDashboard, PlatformBiDashboard, SavedBiReport, BiReportExportResponse,
 } from '@types';
 import { usePlatformAdminSchoolStore } from '@store/platformAdminSchool';
 
@@ -1067,34 +1065,6 @@ class ApiService {
 
   async getPlatformAnalytics() {
     return this.api.get<PlatformAnalytics>('/analytics/platform');
-  }
-
-  async getAcademicBiDashboard(params: { period?: 'daily' | 'weekly' | 'monthly' | 'yearly' } = {}) {
-    return this.api.get<AcademicBiDashboard>('/bi/academic', { params });
-  }
-
-  async getFinanceBiDashboard(params: { period?: 'daily' | 'weekly' | 'monthly' | 'yearly' } = {}) {
-    return this.api.get<FinanceBiDashboard>('/bi/finance', { params });
-  }
-
-  async getOperationsBiDashboard(params: { period?: 'daily' | 'weekly' | 'monthly' | 'yearly' } = {}) {
-    return this.api.get<OperationsBiDashboard>('/bi/operations', { params });
-  }
-
-  async getPlatformBiDashboard(params: { period?: 'daily' | 'weekly' | 'monthly' | 'yearly' } = {}) {
-    return this.api.get<PlatformBiDashboard>('/bi/platform', { params });
-  }
-
-  async listBiReports() {
-    return this.api.get<SavedBiReport[]>('/bi/reports');
-  }
-
-  async createBiReport(data: Record<string, unknown>) {
-    return this.api.post<SavedBiReport>('/bi/reports', data);
-  }
-
-  async exportBiReport(params: { dashboard_key: 'academic' | 'finance' | 'operations' | 'platform'; period?: 'daily' | 'weekly' | 'monthly' | 'yearly' }) {
-    return this.api.get<BiReportExportResponse>('/bi/reports/export', { params });
   }
 
   async getParentIntelligenceDashboard() {
@@ -2296,10 +2266,6 @@ class ApiService {
     return this.api.get<PlatformGlobalSearchResponse>('/platform/search', { params });
   }
 
-  async getPlatformAnalyticsOverview() {
-    return this.api.get<PlatformAnalyticsOverview>('/platform/analytics-overview');
-  }
-
   async runPlatformSupportAction(schoolId: string, data: Record<string, unknown>) {
     return this.api.post<PlatformSupportActionResponse>(`/platform/support/${schoolId}`, data);
   }
@@ -2485,26 +2451,6 @@ class ApiService {
 
   async createEduPayPayment(data: Record<string, unknown>) {
     return this.api.post('/edupay/payments', data);
-  }
-
-  async createCommerceOrder(data: Record<string, unknown>) {
-    return this.api.post<CommerceOrderResponse>('/payments/create-order', data);
-  }
-
-  async verifyCommerceOrder(data: Record<string, unknown>) {
-    return this.api.post<CommercePaymentVerifyResponse>('/payments/verify', data);
-  }
-
-  async listCommerceSubscriptions(params: { school_scope?: boolean } = {}) {
-    return this.api.get<CommerceSubscriptionsResponse>('/subscriptions', { params });
-  }
-
-  async applyCommerceCoupon(data: { code: string; order_amount: number }) {
-    return this.api.post<CommerceCouponResponse>('/coupons/apply', data);
-  }
-
-  async getRevenueDashboard(params: { global_view?: boolean } = {}) {
-    return this.api.get<RevenueDashboard>('/revenue/dashboard', { params });
   }
 
   // ==================== Inventory ====================
