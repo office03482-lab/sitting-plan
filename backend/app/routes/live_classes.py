@@ -18,7 +18,10 @@ from app.schemas import (
 )
 from app.services.bulk_action_requests import is_platform_admin_user
 from app.services.supabase_live_classes import (
+    cancel_live_class,
     create_live_class,
+    delete_live_class,
+    ensure_student_can_see_session,
     end_live_class,
     get_live_class,
     get_live_class_attendance,
@@ -108,7 +111,7 @@ def _sanitize_session_for_user(session: dict, user: User) -> dict:
 
 
 @router.get("", response_model=list[LiveClassSessionResponse])
-async def api_list_live_classes(
+def api_list_live_classes(
     status_filter: str | None = Query(default=None),
     skip: int = Query(default=0, ge=0),
     limit: int = Query(default=50, ge=1, le=200),
@@ -130,7 +133,7 @@ async def api_list_live_classes(
 
 
 @router.post("", response_model=LiveClassSessionResponse)
-async def api_create_live_class(
+def api_create_live_class(
     payload: LiveClassSessionCreate,
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
@@ -142,17 +145,43 @@ async def api_create_live_class(
 
 
 @router.get("/{session_id}", response_model=LiveClassSessionResponse)
-async def api_get_live_class(
+def api_get_live_class(
     session_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
     user: User = Depends(require_live_class_view_user),
+    actor: dict = Depends(get_authenticated_actor_context),
 ):
     school_id = tenant.school_id
+    if _is_student_user(user) and not is_platform_admin_user(user):
+        ensure_student_can_see_session(school_id, session_id, str(actor.get("profile_id") or "").strip() or None)
     return _sanitize_session_for_user(get_live_class(school_id, session_id), user)
 
 
+@router.post("/{session_id}/cancel", response_model=LiveClassSessionActionResponse)
+def api_cancel_live_class(
+    session_id: str,
+    tenant: TenantContext = Depends(get_tenant_context),
+    actor: dict = Depends(get_authenticated_actor_context),
+    user: User = Depends(require_live_class_manage_user),
+):
+    del user
+    session = cancel_live_class(tenant.school_id, session_id, str(actor.get("profile_id") or "").strip() or None)
+    return {"session": session, "message": "Live class cancelled"}
+
+
+@router.delete("/{session_id}")
+def api_delete_live_class(
+    session_id: str,
+    tenant: TenantContext = Depends(get_tenant_context),
+    actor: dict = Depends(get_authenticated_actor_context),
+    user: User = Depends(require_live_class_manage_user),
+):
+    del user
+    return delete_live_class(tenant.school_id, session_id, str(actor.get("profile_id") or "").strip() or None)
+
+
 @router.post("/{session_id}/start", response_model=LiveClassSessionActionResponse)
-async def api_start_live_class(
+def api_start_live_class(
     session_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
@@ -165,7 +194,7 @@ async def api_start_live_class(
 
 
 @router.post("/{session_id}/end", response_model=LiveClassSessionActionResponse)
-async def api_end_live_class(
+def api_end_live_class(
     session_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
@@ -178,13 +207,16 @@ async def api_end_live_class(
 
 
 @router.post("/{session_id}/join", response_model=LiveClassJoinLeaveResponse)
-async def api_join_live_class(
+def api_join_live_class(
     session_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
     user: User = Depends(require_live_class_join_user),
 ):
     school_id = tenant.school_id
+    profile_id = str(actor.get("profile_id") or "").strip() or None
+    if _is_student_user(user) and not is_platform_admin_user(user):
+        ensure_student_can_see_session(school_id, session_id, profile_id)
     return join_live_class(
         school_id,
         session_id,
@@ -194,7 +226,7 @@ async def api_join_live_class(
 
 
 @router.post("/{session_id}/leave", response_model=LiveClassJoinLeaveResponse)
-async def api_leave_live_class(
+def api_leave_live_class(
     session_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
@@ -210,7 +242,7 @@ async def api_leave_live_class(
 
 
 @router.get("/{session_id}/attendance", response_model=list[LiveClassAttendanceResponse])
-async def api_get_live_class_attendance(
+def api_get_live_class_attendance(
     session_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
     user: User = Depends(require_live_class_attendance_user),
@@ -227,7 +259,7 @@ async def api_get_live_class_attendance(
 
 
 @router.post("/{session_id}/recording", response_model=LiveClassRecordingResponse)
-async def api_upload_live_class_recording(
+def api_upload_live_class_recording(
     session_id: str,
     payload: LiveClassRecordingCreate,
     tenant: TenantContext = Depends(get_tenant_context),
