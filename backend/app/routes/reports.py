@@ -49,6 +49,27 @@ def require_reports_scope(
     )
 
 
+def require_exam_reports_scope(
+    school_id: str = Depends(resolve_school_id_from_exam_context),
+    actor: dict[str, str] = Depends(get_authenticated_actor_context),
+    user: User = Depends(
+        require_permissions(
+            "admin_office.reports",
+            "admin_office.seating_generation",
+            "admin_office.seating_plans",
+        )
+    ),
+) -> PermissionScopeContext:
+    """Same check as require_reports_scope, for routes keyed by exam_id. The plan-keyed one asks
+    for a plan_id, which the all-rooms route does not have: every all-rooms export got a 422."""
+    return build_scope_context(
+        user=user,
+        actor=actor,
+        school_id=school_id,
+        permission_key="admin_office.reports",
+    )
+
+
 def parse_plan_batches(plan: SeatingPlan) -> list[str]:
     if not plan.batch_distribution:
         return []
@@ -210,10 +231,12 @@ def _build_supabase_room_plans(school_id: str, exam_id: str, plan_type: str | No
             supabase,
             "exams",
             schema="exam",
-            select="id, name, metadata",
+            select="id, title, metadata",
             filters={"school_id": school_id},
         )
     }
+    for exam_row in exam_lookup.values():
+        exam_row["name"] = exam_row.get("title")  # exam.exams has "title", not "name"
     _log_export_timing(
         step="supabase_fetch_rooms_and_exams",
         started_at=room_fetch_started_at,
@@ -313,10 +336,12 @@ def _build_supabase_single_room_plan(school_id: str, plan_id: str) -> dict:
             supabase,
             "exams",
             schema="exam",
-            select="id, name, metadata",
+            select="id, title, metadata",
             filters={"school_id": school_id},
         )
     }
+    for exam_row in exam_lookup.values():
+        exam_row["name"] = exam_row.get("title")  # exam.exams has "title", not "name"
     room = room_lookup.get(str(row.get("room_id"))) or {}
     exam = exam_lookup.get(str(row.get("exam_id"))) or {}
     return {
@@ -579,7 +604,7 @@ def export_all_rooms_excel(
     plan_type: str | None = None,
     school_id: str = Depends(resolve_school_id_from_exam_context),
     actor: dict = Depends(get_authenticated_actor_context),
-    scope_context: PermissionScopeContext = Depends(require_reports_scope),
+    scope_context: PermissionScopeContext = Depends(require_exam_reports_scope),
     db: Session = Depends(get_db),
 ):
     """Export all seating plans for an exam into one workbook, one sheet per room."""

@@ -40,11 +40,11 @@ def _fetch_exam_lookup(exam_ids: Iterable[str]) -> dict[str, dict[str, Any]]:
         supabase
         .schema("exam")
         .table("exams")
-        .select("id, name, metadata")
+        .select("id, title, metadata")  # exam.exams has "title", not "name"
         .in_("id", ids)
         .execute()
     )
-    return {str(item["id"]): item for item in list(response.data or [])}
+    return {str(item["id"]): {**item, "name": item.get("title")} for item in list(response.data or [])}
 
 
 def _fetch_room_lookup(room_ids: Iterable[str]) -> dict[str, dict[str, Any]]:

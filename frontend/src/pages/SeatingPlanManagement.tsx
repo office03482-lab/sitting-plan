@@ -65,6 +65,8 @@ export default function SeatingPlanManagement() {
   const [batchCount, setBatchCount] = useState(0);
   const [rooms, setRooms] = useState<Room[]>([]);
   const [plans, setPlans] = useState<SeatingPlan[]>([]);
+  // Until the first list arrives, an empty table means "loading", not "no plans".
+  const [plansLoaded, setPlansLoaded] = useState(false);
   const [detailsPlan, setDetailsPlan] = useState<SeatingPlan | null>(null);
   const [detailsAuditResult, setDetailsAuditResult] = useState<AuditResult | null>(null);
   const [detailsLoading, setDetailsLoading] = useState(false);
@@ -140,6 +142,8 @@ export default function SeatingPlanManagement() {
       console.error('Failed to load seating plans:', error);
       // The server explains what is wrong (for example a missing table and the migration to run).
       setMessage(getRequestErrorMessage(error, 'Failed to load generated seating plans'));
+    } finally {
+      setPlansLoaded(true);
     }
   };
 
@@ -154,6 +158,10 @@ export default function SeatingPlanManagement() {
   };
 
   const getPlanRoom = (plan: SeatingPlan) => plan.room_name || `Room ${plan.room_id}`;
+  // "all_in_one" as people read it.
+  const formatPlanType = (value?: string | null) =>
+    ({ all_in_one: 'All-in-One', strict: 'Strict', compact: 'Compact' } as Record<string, string>)[String(value || '')]
+    || String(value || '-');
   const getPlanBatches = (plan: SeatingPlan) => {
     if (plan.batches && plan.batches.length > 0) {
       return plan.batches.join(', ');
@@ -488,7 +496,7 @@ export default function SeatingPlanManagement() {
       <table className="min-w-full divide-y divide-gray-200">
         <thead className="bg-gray-50">
           <tr>
-            <th className="px-4 py-3 text-left text-xs font-medium uppercase text-gray-500">Room</th>
+            <th className="px-4 py-3 text-left text-xs font-medium uppercase text-gray-500">Room / Exam</th>
             <th className="px-4 py-3 text-left text-xs font-medium uppercase text-gray-500">Batch</th>
             <th className="px-4 py-3 text-left text-xs font-medium uppercase text-gray-500">Type</th>
             <th className="px-4 py-3 text-left text-xs font-medium uppercase text-gray-500">Students</th>
@@ -501,15 +509,21 @@ export default function SeatingPlanManagement() {
           {plans.length === 0 ? (
             <tr>
               <td colSpan={7} className="px-4 py-8 text-center text-sm text-gray-500">
-                No plans found.
+                {plansLoaded ? 'No plans found.' : 'Loading plans...'}
               </td>
             </tr>
           ) : (
             plans.map((plan) => (
               <tr key={plan.id} className={detailsPlan?.id === plan.id ? 'bg-blue-50' : ''}>
-                <td className="px-4 py-3 text-sm font-medium text-gray-900">{getPlanRoom(plan)}</td>
+                <td className="px-4 py-3 text-sm">
+                  <div className="font-medium text-gray-900">{getPlanRoom(plan)}</div>
+                  {/* Plans of every exam share this list: show which exam each one is for. */}
+                  {(plan as SeatingPlan & { exam_name?: string }).exam_name ? (
+                    <div className="mt-0.5 text-xs text-gray-500">{(plan as SeatingPlan & { exam_name?: string }).exam_name}</div>
+                  ) : null}
+                </td>
                 <td className="px-4 py-3 text-sm text-gray-600">{getPlanBatches(plan)}</td>
-                <td className="px-4 py-3 text-sm capitalize text-gray-600">{plan.plan_type}</td>
+                <td className="px-4 py-3 text-sm text-gray-600">{formatPlanType(plan.plan_type)}</td>
                 <td className="px-4 py-3 text-sm text-gray-600">{plan.students_assigned}</td>
                 <td className="px-4 py-3 text-sm text-gray-600">{formatGeneratedDate(plan.created_at)}</td>
                 <td className="px-4 py-3 text-sm">
@@ -618,7 +632,7 @@ export default function SeatingPlanManagement() {
           )}
           <div className="rounded-lg bg-white p-5 shadow-md">
             <p className="text-sm text-gray-600">Total Plans</p>
-            <p className="text-2xl font-bold text-gray-900">{plans.length}</p>
+            <p className="text-2xl font-bold text-gray-900">{plansLoaded ? plans.length : "…"}</p>
           </div>
         </div>
 
@@ -818,7 +832,12 @@ export default function SeatingPlanManagement() {
                     <div>
                       <h3 className="text-lg font-semibold text-gray-800">{group.examName}</h3>
                       <p className="text-sm text-gray-500">
-                        {group.plans.length} room{group.plans.length !== 1 ? 's' : ''} | {group.planType}
+                        {(() => {
+                          // A room generated twice has two plans: count rooms and plans separately.
+                          const roomCount = new Set(group.plans.map((item) => String(item.room_id))).size;
+                          const planCount = group.plans.length;
+                          return `${roomCount} room${roomCount !== 1 ? 's' : ''}${planCount !== roomCount ? ` · ${planCount} plans` : ''} | ${formatPlanType(group.planType)}`;
+                        })()}
                       </p>
                     </div>
                     <button
@@ -905,7 +924,7 @@ export default function SeatingPlanManagement() {
                       {auditResult.healthy ? 'Plan is Healthy' : 'Issues Found'}
                     </h3>
                     <p className="text-sm text-gray-500">
-                      {auditResult.plan_type} | {auditResult.status} | {auditResult.is_valid ? 'Valid' : 'Invalid'}
+                      {formatPlanType(auditResult.plan_type)} | {auditResult.status} | {auditResult.is_valid ? 'Valid' : 'Invalid'}
                     </p>
                   </div>
                 </div>
@@ -1020,7 +1039,7 @@ export default function SeatingPlanManagement() {
                           </div>
                           <div>
                             <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">Plan Type</p>
-                            <p className="mt-1 text-sm capitalize text-gray-900">{detailsPlan.plan_type}</p>
+                            <p className="mt-1 text-sm text-gray-900">{formatPlanType(detailsPlan.plan_type)}</p>
                           </div>
                           <div>
                             <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">Generated Date</p>

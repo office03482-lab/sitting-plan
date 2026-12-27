@@ -45,6 +45,24 @@ const buildBatchDisplay = (batch: Batch) => {
   };
 };
 
+// The class a batch belongs to. Most batches carry no class_name; their name is "<class> | <section>"
+// (e.g. "DROPPER NEET | D1"), so the part before the "|" is the class.
+const batchClassOf = (batch: Batch) => {
+  const className = normalizeBatchLabelPart(batch.class_name);
+  if (className) return className;
+  const name = prettifyBatchName(batch.name || '');
+  if (normalizeBatchLabelPart(batch.category).toLowerCase() === 'class') return name;
+  return normalizeBatchLabelPart(name.split('|')[0]);
+};
+
+const formatExamDate = (value?: string | null) => {
+  if (!value) return '';
+  const parsed = new Date(`${String(value).slice(0, 10)}T00:00:00`);
+  return Number.isNaN(parsed.getTime())
+    ? ''
+    : parsed.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+};
+
 const getBatchDisplayByName = (batchName: string, batches: Batch[]) => {
   const matchedBatch = batches.find((item) => item.name === batchName);
   if (!matchedBatch) {
@@ -64,12 +82,12 @@ type GenerationSummary = {
 
 export default function SeatingGeneration() {
   const navigate = useNavigate();
-  const defaultExamDate = new Date().toISOString().slice(0, 10);
+  // Today in local time (toISOString() is UTC: in India it gave yesterday until 5:30 am).
+  const defaultExamDate = toDateTimeLocalValue(new Date()).slice(0, 10);
   const { authReady, sessionReady, schoolContextReady, session } = useAuth();
   const effectiveSchoolId = useEffectiveSchoolId();
   const canRunRequests = authReady && sessionReady && schoolContextReady && !!session;
   const { rooms, setRooms, setSeatingPlans } = useAppStore();
-  const [loading, setLoading] = useState(false);
   const [selectedExam, setSelectedExam] = useState<string | number | null>(null);
   const [selectedBatches, setSelectedBatches] = useState<string[]>([]);
   const [selectedClassFilter, setSelectedClassFilter] = useState('');
@@ -82,7 +100,13 @@ export default function SeatingGeneration() {
   const [selectedConflictBatch, setSelectedConflictBatch] = useState('');
   const [exams, setExams] = useState<Exam[]>([]);
   const [batches, setBatches] = useState<Batch[]>([]);
-  const [message, setMessage] = useState('');
+  // One notice for the whole page, shown at the top where it is seen (it used to sit under the
+  // Generate button, far from the exam form, and success notes were coloured as errors).
+  const [notice, setNotice] = useState<{ text: string; tone: 'success' | 'warning' | 'error' } | null>(null);
+  const setMessage = (text: string, tone: 'success' | 'warning' | 'error' = 'error') => setNotice(text ? { text, tone } : null);
+  const [examFormError, setExamFormError] = useState('');
+  const [generating, setGenerating] = useState(false);
+  const [savingExam, setSavingExam] = useState(false);
   // Until the first load finishes, empty lists mean "still loading", not "nothing exists".
   const [dataLoaded, setDataLoaded] = useState(false);
   const [generationSummary, setGenerationSummary] = useState<GenerationSummary | null>(null);
@@ -99,33 +123,6 @@ export default function SeatingGeneration() {
 
   const selectedExamDetails = exams.find((exam) => exam.id === selectedExam);
 
-  const classOptions = useMemo(() => {
-    const values = new Set<string>();
-    batches.forEach((batch) => {
-      const category = normalizeBatchLabelPart(batch.category).toLowerCase();
-      const className = normalizeBatchLabelPart(batch.class_name);
-      if (className) {
-        values.add(className);
-      } else if (category === 'class') {
-        values.add(prettifyBatchName(batch.name));
-      }
-    });
-    return Array.from(values).sort((a, b) => a.localeCompare(b));
-  }, [batches]);
-
-  const selectableBatches = useMemo(() => {
-    return batches
-      .filter((batch) => normalizeBatchLabelPart(batch.category).toLowerCase() !== 'class')
-      .filter((batch) => {
-        if (!selectedClassFilter) return true;
-        const className = normalizeBatchLabelPart(batch.class_name);
-        return className
-          ? className === selectedClassFilter
-          : prettifyBatchName(batch.name).includes(selectedClassFilter);
-      })
-      .sort((a, b) => prettifyBatchName(a.name).localeCompare(prettifyBatchName(b.name)));
-  }, [batches, selectedClassFilter]);
-
   const studentsGroupedByBatch = useMemo(() => {
     const grouped: Record<string, Student[]> = {};
     allStudents.forEach((student) => {
@@ -139,10 +136,53 @@ export default function SeatingGeneration() {
     return grouped;
   }, [allStudents]);
 
+  const studentCountOf = (batchName: string) => studentsGroupedByBatch[batchName]?.length || 0;
+
+  const seatableBatches = useMemo(
+    () => batches.filter((batch) => normalizeBatchLabelPart(batch.category).toLowerCase() !== 'class'),
+    [batches]
+  );
+
+  // Every class that has at least one batch (before, only the few "class" records counted, so
+  // 11th, 12th and Dropper batches could not be filtered by class at all).
+  const classOptions = useMemo(() => {
+    const values = new Set<string>();
+    seatableBatches.forEach((batch) => {
+      const className = batchClassOf(batch);
+      if (className) values.add(className);
+    });
+    return Array.from(values).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  }, [seatableBatches]);
+
+  // Batches that can still be added: in the chosen class and not added yet.
+  const selectableBatches = useMemo(() => {
+    return seatableBatches
+      .filter((batch) => !selectedBatches.includes(batch.name))
+      .filter((batch) => !selectedClassFilter || batchClassOf(batch) === selectedClassFilter)
+      .sort((a, b) => prettifyBatchName(a.name).localeCompare(prettifyBatchName(b.name), undefined, { numeric: true }));
+  }, [seatableBatches, selectedBatches, selectedClassFilter]);
+
+  // A same-test group is made of batches already chosen for this exam, each in one group only.
+  const groupableBatches = useMemo(() => {
+    const grouped = new Set([...currentConflictGroup, ...batchConflictGroups.flat()]);
+    return selectedBatches.filter((name) => !grouped.has(name));
+  }, [selectedBatches, currentConflictGroup, batchConflictGroups]);
+
   const totalSelectedStudents = useMemo(
     () => selectedBatches.reduce((sum, batchName) => sum + (studentsGroupedByBatch[batchName]?.length || 0), 0),
     [selectedBatches, studentsGroupedByBatch]
   );
+
+  const selectedSeatCount = useMemo(
+    () => rooms.filter((room) => selectedRooms.includes(room.id)).reduce((sum, room) => sum + (Number(room.capacity) || 0), 0),
+    [rooms, selectedRooms]
+  );
+
+  useEffect(() => {
+    if (notice?.tone !== 'success') return;
+    const timer = window.setTimeout(() => setNotice(null), 6000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
 
   useEffect(() => {
     if (!canRunRequests || !effectiveSchoolId) return;
@@ -174,7 +214,6 @@ export default function SeatingGeneration() {
   const loadInitialData = async () => {
     if (!effectiveSchoolId) return;
 
-    setLoading(true);
     try {
       const { getRooms, getBatches, getStudents } = useRefDataStore.getState();
       const dataSources = [
@@ -253,7 +292,6 @@ export default function SeatingGeneration() {
       logIfUnexpectedRequestError('Failed to load data:', error);
       setMessage(getRequestErrorMessage(error, 'Failed to load seating generation data'));
     } finally {
-      setLoading(false);
       setDataLoaded(true);
     }
   };
@@ -272,8 +310,12 @@ export default function SeatingGeneration() {
     }
 
     if (!selectedClassFilter) return;
-    const classBatchNames = selectableBatches.map((batch) => batch.name).filter(Boolean);
-    if (classBatchNames.length === 0) return;
+    // Batches without students add nothing to a seating plan.
+    const classBatchNames = selectableBatches.map((batch) => batch.name).filter((name) => name && studentCountOf(name) > 0);
+    if (classBatchNames.length === 0) {
+      setMessage(`No batch of ${selectedClassFilter} has students to seat.`);
+      return;
+    }
 
     setSelectedBatches((prev) => {
       const merged = new Set(prev);
@@ -285,6 +327,11 @@ export default function SeatingGeneration() {
 
   const handleRemoveSelectedBatch = (batchName: string) => {
     setSelectedBatches((prev) => prev.filter((name) => name !== batchName));
+    // A removed batch leaves its same-test group; a group of fewer than 2 batches means nothing.
+    setCurrentConflictGroup((prev) => prev.filter((name) => name !== batchName));
+    setBatchConflictGroups((prev) =>
+      prev.map((group) => group.filter((name) => name !== batchName)).filter((group) => group.length >= 2)
+    );
   };
 
   const handleGeneratePlans = async () => {
@@ -303,7 +350,7 @@ export default function SeatingGeneration() {
       return;
     }
 
-    setLoading(true);
+    setGenerating(true);
     setMessage('');
     setGenerationSummary(null);
 
@@ -351,8 +398,9 @@ export default function SeatingGeneration() {
       });
       setMessage(
         unassignedCount > 0
-          ? `Generated ${plansForBatches.length} seating plans. Selected students: ${selectedStudentCount || 'N/A'}, not seated: ${unassignedCount}.`
-          : `Successfully generated ${plansForBatches.length} seating plans for ${selectedBatches.length} batches`
+          ? `${plansForBatches.length} seating plans made, but ${unassignedCount} of ${selectedStudentCount} students have no seat. See the list below.`
+          : `${plansForBatches.length} seating plans made. All ${selectedStudentCount} students are seated.`,
+        unassignedCount > 0 ? 'warning' : 'success'
       );
     } catch (error: any) {
       console.error('Failed to generate plans:', error);
@@ -365,17 +413,17 @@ export default function SeatingGeneration() {
       }
       setMessage(getRequestErrorMessage(error, 'Failed to generate seating plans'));
     } finally {
-      setLoading(false);
+      setGenerating(false);
     }
   };
 
   const handleCreateExam = async () => {
     if (!examForm.name.trim()) {
-      setMessage('Exam name is required');
+      setExamFormError('Enter the exam name.');
       return;
     }
     if (!examForm.exam_date) {
-      setMessage('Exam date is required');
+      setExamFormError('Pick the exam date.');
       return;
     }
 
@@ -384,19 +432,22 @@ export default function SeatingGeneration() {
       exam_date: examForm.exam_date,
     };
 
+    if (savingExam) return;
+    setSavingExam(true);
+    setExamFormError('');
     try {
       if (editingExamId) {
         const response = await apiService.updateExam(editingExamId, examPayload);
         const updatedExam = response.data;
         setExams((prev) => prev.map((exam) => (exam.id === editingExamId ? updatedExam : exam)));
         setSelectedExam(updatedExam.id);
-        setMessage('Exam updated successfully');
+        setMessage('Exam updated.', 'success');
       } else {
         const response = await apiService.createExam(examPayload);
         const createdExam = response.data;
         setExams((prev) => [...prev, createdExam]);
         setSelectedExam(createdExam.id);
-        setMessage('Exam created successfully');
+        setMessage('Exam created and selected.', 'success');
       }
       setExamForm({ name: '', exam_date: defaultExamDate });
       setShowExamForm(false);
@@ -410,8 +461,17 @@ export default function SeatingGeneration() {
           console.error('Failed to reload exams after invalid local exam ID:', reloadError);
         }
       }
-      setMessage(getRequestErrorMessage(error, 'Failed to save exam'));
+      setExamFormError(getRequestErrorMessage(error, 'Could not save the exam. Try again.'));
+    } finally {
+      setSavingExam(false);
     }
+  };
+
+  const closeExamForm = () => {
+    setShowExamForm(false);
+    setEditingExamId(null);
+    setExamFormError('');
+    setExamForm({ name: '', exam_date: defaultExamDate });
   };
 
   const handleEditExam = (exam: Exam) => {
@@ -420,6 +480,7 @@ export default function SeatingGeneration() {
       name: exam.name || '',
       exam_date: (exam.exam_date || '').slice(0, 10) || defaultExamDate,
     });
+    setExamFormError('');
     setShowExamForm(true);
     setMessage('');
   };
@@ -451,7 +512,7 @@ export default function SeatingGeneration() {
       setShowExamForm(false);
       setEditingExamId(null);
       setExamForm({ name: '', exam_date: defaultExamDate });
-      setMessage('Exam deleted successfully');
+      setMessage('Exam deleted, with its seating plans.', 'success');
     } catch (error: any) {
       console.error('Failed to delete exam:', error);
       if (selectedExam && !isUuid(String(selectedExam))) {
@@ -498,6 +559,29 @@ export default function SeatingGeneration() {
       <div className="max-w-7xl mx-auto">
         <h1 className="text-3xl font-bold text-gray-800 mb-8">Generate Seating Plans</h1>
 
+        {notice ? (
+          <div
+            role={notice.tone === 'error' ? 'alert' : 'status'}
+            className={`sticky top-2 z-20 -mt-4 mb-6 flex items-start justify-between gap-4 rounded-lg border px-4 py-3 text-sm font-medium shadow-sm ${
+              notice.tone === 'success'
+                ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
+                : notice.tone === 'warning'
+                  ? 'border-amber-300 bg-amber-50 text-amber-900'
+                  : 'border-red-300 bg-red-50 text-red-800'
+            }`}
+          >
+            <span>{notice.text}</span>
+            <button
+              type="button"
+              onClick={() => setNotice(null)}
+              aria-label="Close message"
+              className="shrink-0 rounded px-1 text-lg leading-none opacity-60 hover:opacity-100"
+            >
+              ×
+            </button>
+          </div>
+        ) : null}
+
         {/* Configuration Section */}
         <div className="bg-white rounded-lg shadow p-6 mb-8">
           <h2 className="text-xl font-semibold text-gray-800 mb-6">Plan Configuration</h2>
@@ -514,9 +598,14 @@ export default function SeatingGeneration() {
                   <button
                     type="button"
                     onClick={() => {
+                      if (showExamForm && !editingExamId) {
+                        closeExamForm();
+                        return;
+                      }
                       setEditingExamId(null);
                       setExamForm({ name: '', exam_date: defaultExamDate });
-                      setShowExamForm((prev) => !prev);
+                      setExamFormError('');
+                      setShowExamForm(true);
                     }}
                     className="inline-flex items-center gap-1 text-sm text-blue-600 hover:text-blue-700"
                   >
@@ -551,52 +640,73 @@ export default function SeatingGeneration() {
                 onChange={(e) => setSelectedExam(e.target.value || null)}
                 className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
               >
-                <option value="">-- Choose Exam --</option>
-                {exams.map((exam) => (
-                  <option key={exam.id} value={exam.id}>
-                    {exam.name}
-                  </option>
-                ))}
+                <option value="">
+                  {!dataLoaded ? 'Loading exams...' : exams.length ? '-- Choose Exam --' : '-- No exam yet: click Add Exam --'}
+                </option>
+                {exams.map((exam) => {
+                  const date = formatExamDate(exam.exam_date);
+                  return (
+                    <option key={exam.id} value={exam.id}>
+                      {date ? `${exam.name} (${date})` : exam.name}
+                    </option>
+                  );
+                })}
               </select>
-              {selectedExam && (
-                <p className="text-xs text-gray-500 mt-2">
-                  Selected exam ready for seating generation
-                </p>
-              )}
               {showExamForm && (
-                <div className="mt-3 space-y-2 rounded-lg border border-blue-100 bg-blue-50 p-3">
-                  <input
-                    type="text"
-                    value={examForm.name}
-                    onChange={(e) => setExamForm((prev) => ({ ...prev, name: e.target.value }))}
-                    placeholder="Exam name"
-                    className="w-full rounded-lg border border-gray-300 px-3 py-2"
-                  />
-                  <input
-                    type="date"
-                    value={examForm.exam_date}
-                    onChange={(e) => setExamForm((prev) => ({ ...prev, exam_date: e.target.value }))}
-                    className="w-full rounded-lg border border-gray-300 px-3 py-2"
-                  />
-                  <button
-                    type="button"
-                    onClick={handleCreateExam}
-                    className="rounded-lg bg-blue-600 px-4 py-2 text-white hover:bg-blue-700"
-                  >
-                    {editingExamId ? 'Update Exam' : 'Save Exam'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowExamForm(false);
-                      setEditingExamId(null);
-                      setExamForm({ name: '', exam_date: defaultExamDate });
-                    }}
-                    className="ml-2 rounded-lg bg-gray-200 px-4 py-2 text-gray-800 hover:bg-gray-300"
-                  >
-                    Cancel
-                  </button>
-                </div>
+                <form
+                  className="mt-3 rounded-lg border border-blue-200 bg-blue-50 p-4"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void handleCreateExam();
+                  }}
+                >
+                  <p className="mb-3 text-sm font-semibold text-blue-900">{editingExamId ? 'Edit exam' : 'New exam'}</p>
+                  <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_11rem]">
+                    <label className="block text-xs font-medium text-gray-600">
+                      Exam name
+                      <input
+                        type="text"
+                        autoFocus
+                        maxLength={120}
+                        value={examForm.name}
+                        onChange={(e) => {
+                          setExamForm((prev) => ({ ...prev, name: e.target.value }));
+                          if (examFormError) setExamFormError('');
+                        }}
+                        placeholder="e.g. Unit Test 3"
+                        className="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900"
+                      />
+                    </label>
+                    <label className="block text-xs font-medium text-gray-600">
+                      Exam date
+                      <input
+                        type="date"
+                        value={examForm.exam_date}
+                        onChange={(e) => setExamForm((prev) => ({ ...prev, exam_date: e.target.value }))}
+                        className="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900"
+                      />
+                    </label>
+                  </div>
+                  {examFormError ? (
+                    <p role="alert" className="mt-2 text-sm font-medium text-red-600">{examFormError}</p>
+                  ) : null}
+                  <div className="mt-3 flex gap-2">
+                    <button
+                      type="submit"
+                      disabled={savingExam}
+                      className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:bg-blue-300"
+                    >
+                      {savingExam ? 'Saving...' : editingExamId ? 'Update Exam' : 'Save Exam'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={closeExamForm}
+                      className="rounded-lg bg-white px-4 py-2 text-sm font-semibold text-gray-700 ring-1 ring-gray-300 hover:bg-gray-50"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </form>
               )}
             </div>
             {/* Generated Date */}
@@ -673,9 +783,11 @@ export default function SeatingGeneration() {
                             <option value="">Select Batch</option>
                             {selectableBatches.map((batch) => {
                               const display = buildBatchDisplay(batch);
+                              const count = studentCountOf(batch.name);
                               return (
-                                <option key={batch.id || batch.name} value={batch.name}>
-                                  {display.compact}
+                                // A batch with no students cannot be seated: shown, but not pickable.
+                                <option key={batch.id || batch.name} value={batch.name} disabled={count === 0}>
+                                  {display.compact} · {count === 0 ? 'no students' : `${count} ${count === 1 ? 'student' : 'students'}`}
                                 </option>
                               );
                             })}
@@ -696,7 +808,7 @@ export default function SeatingGeneration() {
                     </p>
                     {selectableBatches.length === 0 ? (
                       <div className="rounded-lg bg-gray-50 px-3 py-2 text-sm text-gray-500">
-                        {selectedClassFilter ? 'No batches left for this class.' : 'No batches left to add.'}
+                        {selectedClassFilter ? 'All batches of this class are added.' : 'All batches are added.'}
                       </div>
                     ) : null}
                   </div>
@@ -708,9 +820,22 @@ export default function SeatingGeneration() {
                     Batch Summary
                   </label>
                   <div className="rounded-2xl border border-blue-200 bg-gradient-to-br from-blue-50 to-indigo-50 p-4 shadow-sm">
-                    <p className="mb-3 text-sm font-semibold text-blue-900">
-                      {selectedBatches.length} selected batch(es)
-                    </p>
+                    <div className="mb-3 flex items-center justify-between gap-3">
+                      <p className="text-sm font-semibold text-blue-900">
+                        {selectedBatches.length} {selectedBatches.length === 1 ? 'batch' : 'batches'} selected
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedBatches([]);
+                          setCurrentConflictGroup([]);
+                          setBatchConflictGroups([]);
+                        }}
+                        className="text-xs font-semibold text-blue-700 hover:text-blue-900 hover:underline"
+                      >
+                        Clear all
+                      </button>
+                    </div>
                     <div className="max-h-72 space-y-2 overflow-y-auto pr-1">
                       {selectedBatches.map((batch) => {
                         const studentCount = generationUnavailable.students ? null : (studentsGroupedByBatch[batch]?.length || 0);
@@ -723,7 +848,7 @@ export default function SeatingGeneration() {
                             </div>
                             <div className="flex shrink-0 items-center gap-3">
                               <span className="font-semibold">
-                                {studentCount == null ? 'Data temporarily unavailable' : `${studentCount} students`}
+                                {studentCount == null ? 'Data temporarily unavailable' : `${studentCount} ${studentCount === 1 ? 'student' : 'students'}`}
                               </span>
                               <button
                                 type="button"
@@ -764,28 +889,33 @@ export default function SeatingGeneration() {
                   onChange={(e) => setSelectedConflictBatch(e.target.value)}
                   className="rounded-lg border border-yellow-300 bg-white px-3 py-2 text-sm text-gray-800 focus:ring-2 focus:ring-yellow-500"
                 >
-                  <option value="">Select batch</option>
-                  {selectableBatches.map((batch) => {
-                    const batchName = batch.name || `Batch ${batch.id}`;
-                    const display = buildBatchDisplay(batch);
-                    return (
-                      <option key={batch.id || batchName} value={batchName}>
-                        {display.compact}
-                      </option>
-                    );
-                  })}
+                  <option value="">
+                    {selectedBatches.length < 2
+                      ? 'Add at least 2 batches above first'
+                      : groupableBatches.length
+                        ? 'Select batch'
+                        : 'Every selected batch is in a group'}
+                  </option>
+                  {/* Only the batches chosen for this exam (it used to list every batch, and change with the Class filter). */}
+                  {groupableBatches.map((batchName) => (
+                    <option key={batchName} value={batchName}>
+                      {getBatchDisplayByName(batchName, batches).compact}
+                    </option>
+                  ))}
                 </select>
                 <button
                   type="button"
                   onClick={handleAddBatchToConflictGroup}
-                  className="rounded-lg bg-yellow-600 px-4 py-2 text-sm font-medium text-white hover:bg-yellow-700"
+                  disabled={!selectedConflictBatch}
+                  className="rounded-lg bg-yellow-600 px-4 py-2 text-sm font-medium text-white hover:bg-yellow-700 disabled:cursor-not-allowed disabled:bg-yellow-300"
                 >
                   Add to Group
                 </button>
                 <button
                   type="button"
                   onClick={handleSaveConflictGroup}
-                  className="rounded-lg bg-gray-800 px-4 py-2 text-sm font-medium text-white hover:bg-gray-900"
+                  disabled={currentConflictGroup.length === 0}
+                  className="rounded-lg bg-gray-800 px-4 py-2 text-sm font-medium text-white hover:bg-gray-900 disabled:cursor-not-allowed disabled:bg-gray-300"
                 >
                   Save Group
                 </button>
@@ -860,9 +990,31 @@ export default function SeatingGeneration() {
 
           {/* Room Selection */}
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-3">
-              Select Rooms for Seating
-            </label>
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <label className="block text-sm font-medium text-gray-700">
+                Select Rooms for Seating <span className="text-red-600">*</span>
+                <span className="ml-1 font-normal text-gray-500">(filled in the order you pick them)</span>
+              </label>
+              {rooms.length > 0 ? (
+                <div className="flex items-center gap-3 text-xs font-semibold">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedRooms(rooms.map((room) => room.id))}
+                    className="text-blue-700 hover:text-blue-900 hover:underline"
+                  >
+                    Select all
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedRooms([])}
+                    disabled={selectedRooms.length === 0}
+                    className="text-gray-600 hover:text-gray-900 hover:underline disabled:text-gray-300 disabled:no-underline"
+                  >
+                    Clear
+                  </button>
+                </div>
+              ) : null}
+            </div>
             {!dataLoaded ? (
               <div className="h-24 animate-pulse rounded-2xl bg-gradient-to-r from-slate-100 via-indigo-50 to-slate-100 p-4 text-sm font-medium text-slate-500">Loading rooms...</div>
             ) : rooms.length === 0 ? (
@@ -872,48 +1024,73 @@ export default function SeatingGeneration() {
                   : 'No rooms configured. Please create rooms first in Room Configuration.'}
               </div>
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                {rooms.map((room) => (
-                  <label
-                    key={room.id}
-                    className="flex items-start gap-3 p-4 border border-gray-300 rounded-lg cursor-pointer hover:bg-blue-50 transition"
+              <>
+                {selectedRooms.length > 0 || totalSelectedStudents > 0 ? (
+                  <div
+                    className={`mb-3 flex flex-wrap items-center gap-x-6 gap-y-1 rounded-lg px-4 py-3 text-sm ${
+                      selectedRooms.length > 0 && selectedSeatCount < totalSelectedStudents
+                        ? 'border border-amber-300 bg-amber-50 text-amber-900'
+                        : 'border border-slate-200 bg-slate-50 text-slate-700'
+                    }`}
                   >
-                    <input
-                      type="checkbox"
-                      checked={selectedRooms.includes(room.id)}
-                      onChange={() => handleRoomToggle(room.id)}
-                      disabled={generationUnavailable.rooms}
-                      className="w-4 h-4 mt-1"
-                    />
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <p className="font-medium text-gray-800">{room.name}</p>
-                        {selectedRooms.includes(room.id) && (
-                          <span className="rounded-full bg-blue-100 px-2 py-0.5 text-xs font-semibold text-blue-700">
-                            #{selectedRooms.indexOf(room.id) + 1}
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-sm text-gray-600">
-                        Capacity: {room.capacity} | {room.length_feet}×{room.width_feet}ft
-                      </p>
-                    </div>
-                  </label>
-                ))}
-              </div>
+                    <span><strong>{selectedRooms.length}</strong> {selectedRooms.length === 1 ? 'room' : 'rooms'} · <strong>{selectedSeatCount}</strong> seats</span>
+                    <span><strong>{totalSelectedStudents}</strong> students to seat</span>
+                    {selectedRooms.length > 0 && selectedSeatCount < totalSelectedStudents ? (
+                      <span className="font-semibold">{totalSelectedStudents - selectedSeatCount} more seats needed: pick another room.</span>
+                    ) : null}
+                  </div>
+                ) : null}
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {rooms.map((room) => {
+                    const order = selectedRooms.indexOf(room.id);
+                    const isSelected = order >= 0;
+                    return (
+                      <label
+                        key={room.id}
+                        className={`flex items-start gap-3 rounded-lg border p-4 cursor-pointer transition ${
+                          isSelected ? 'border-blue-500 bg-blue-50 ring-1 ring-blue-500' : 'border-gray-300 hover:bg-blue-50'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          onChange={() => handleRoomToggle(room.id)}
+                          disabled={generationUnavailable.rooms}
+                          className="w-4 h-4 mt-1"
+                        />
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <p className="font-medium text-gray-800">{room.name}</p>
+                            {isSelected && (
+                              <span className="rounded-full bg-blue-600 px-2 py-0.5 text-xs font-semibold text-white">
+                                #{order + 1}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-sm text-gray-600">
+                            {room.capacity} seats
+                            {room.length_feet && room.width_feet ? ` · ${room.length_feet}×${room.width_feet} ft` : ''}
+                          </p>
+                        </div>
+                      </label>
+                    );
+                  })}
+                </div>
+              </>
             )}
 
           </div>
 
           {/* Generate Button */}
-          <div className="mt-8">
+          <div className="mt-8 flex flex-wrap items-center gap-4">
             <button
               onClick={handleGeneratePlans}
               disabled={
                 !selectedExam
                 || selectedBatches.length === 0
                 || selectedRooms.length === 0
-                || loading
+                || generating
+                || !dataLoaded
                 || generationUnavailable.rooms
                 || generationUnavailable.batches
                 || generationUnavailable.students
@@ -921,18 +1098,17 @@ export default function SeatingGeneration() {
               className="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 disabled:bg-gray-400 text-white px-8 py-3 rounded-lg transition font-semibold"
             >
               <Zap className="w-5 h-5" />
-              {loading ? 'Generating Plans...' : 'Generate Seating Plans'}
+              {generating ? 'Generating Plans...' : 'Generate Seating Plans'}
             </button>
-
-            {message && (
-              <p
-                className={`mt-4 text-sm font-medium ${
-                  message.startsWith('Successfully') || message.startsWith('Generated ') ? 'text-green-600' : 'text-red-600'
-                }`}
-              >
-                {message}
+            {!generating && (!selectedExam || selectedBatches.length === 0 || selectedRooms.length === 0) ? (
+              <p className="text-sm text-gray-500">
+                Still needed:{' '}
+                {[!selectedExam && 'an exam', selectedBatches.length === 0 && 'at least one batch', selectedRooms.length === 0 && 'at least one room']
+                  .filter(Boolean)
+                  .join(', ')}
+                .
               </p>
-            )}
+            ) : null}
           </div>
         </div>
 
@@ -947,12 +1123,16 @@ export default function SeatingGeneration() {
           <div className="px-6 py-6">
             {generationSummary ? (
               <div className="space-y-5">
-                <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-5">
-                  <p className="text-sm font-semibold uppercase tracking-wide text-emerald-700">Latest Run</p>
-                  <h3 className="mt-2 text-2xl font-bold text-emerald-900">
-                    {generationSummary.generatedCount} seating plan{generationSummary.generatedCount === 1 ? '' : 's'} generated successfully.
+                {/* Green only when every student got a seat; otherwise the run is incomplete. */}
+                <div className={`rounded-xl border p-5 ${generationSummary.unassignedCount > 0 ? 'border-amber-200 bg-amber-50/60' : 'border-emerald-200 bg-emerald-50'}`}>
+                  <p className={`text-sm font-semibold uppercase tracking-wide ${generationSummary.unassignedCount > 0 ? 'text-amber-700' : 'text-emerald-700'}`}>Latest Run</p>
+                  <h3 className={`mt-2 text-2xl font-bold ${generationSummary.unassignedCount > 0 ? 'text-amber-900' : 'text-emerald-900'}`}>
+                    {generationSummary.generatedCount} seating plan{generationSummary.generatedCount === 1 ? '' : 's'} generated
+                    {generationSummary.unassignedCount > 0
+                      ? ` · ${generationSummary.selectedStudentCount - generationSummary.unassignedCount} of ${generationSummary.selectedStudentCount} students seated`
+                      : ' · every student seated'}
                   </h3>
-                  <p className="mt-2 text-sm text-emerald-800">
+                  <p className={`mt-2 text-sm ${generationSummary.unassignedCount > 0 ? 'text-amber-800' : 'text-emerald-800'}`}>
                     Exam: {generationSummary.examName} | Students selected: {generationSummary.selectedStudentCount || 'N/A'} | Not seated: {generationSummary.unassignedCount}
                   </p>
                 </div>

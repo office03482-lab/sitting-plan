@@ -87,18 +87,20 @@ def test_exam_name_comes_from_the_title_column():
     assert payload["title"] == "Weekly Test" and "name" not in payload
 
 
-def test_deleting_an_exam_only_marks_it_deleted(monkeypatch):
+def test_deleting_an_exam_marks_it_deleted_and_removes_its_seating_plans(monkeypatch):
     calls = []
 
     class Table:
+        current = ""
+
         def schema(self, _n):
             return self
 
-        def table(self, _n):
+        def table(self, name):
+            self.current = name
             return self
 
         def select(self, *_a):
-            calls.append(("select",))
             return self
 
         def eq(self, *_a):
@@ -108,11 +110,11 @@ def test_deleting_an_exam_only_marks_it_deleted(monkeypatch):
             return self
 
         def update(self, payload):
-            calls.append(("update", payload))
+            calls.append((self.current, "update", payload))
             return self
 
         def delete(self):
-            calls.append(("delete",))
+            calls.append((self.current, "delete", None))
             return self
 
         def execute(self):
@@ -120,9 +122,26 @@ def test_deleting_an_exam_only_marks_it_deleted(monkeypatch):
 
     monkeypatch.setattr(supabase_exams, "get_supabase_admin_client", lambda: Table())
     supabase_exams.delete_exam("school", "e1")
-    assert ("delete",) not in calls
-    update = [c for c in calls if c[0] == "update"][0][1]
+    # The exam row itself is never removed (its marks and results hang off it) ...
+    assert ("exams", "delete", None) not in calls
+    update = [c for c in calls if c[:2] == ("exams", "update")][0][2]
     assert update["is_active"] is False and update["deleted_at"]
+    # ... but its seating plans are, as the confirm message says.
+    assert ("seating_plans", "delete", None) in calls
+
+
+def test_a_new_exam_without_duration_uses_the_table_default():
+    # duration_minutes is NOT NULL (default 120): sending null failed every "Add Exam".
+    payload = supabase_exams.normalize_exam_payload({"name": "Weekly Test", "exam_date": "2026-12-28"})
+    assert "duration_minutes" not in payload
+    assert payload["exam_type"] == "custom" and payload["status"] == "draft"
+
+
+def test_renaming_an_exam_keeps_its_type_status_and_duration():
+    payload = supabase_exams.normalize_exam_payload(
+        {"name": "Weekly Test 2", "exam_date": "2026-12-29"}, for_update=True
+    )
+    assert payload == {"title": "Weekly Test 2", "exam_date": "2026-12-29", "metadata": {}}
 
 
 def test_a_missing_seating_table_gives_a_clear_message_not_offline_seats():

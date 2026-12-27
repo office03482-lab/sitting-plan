@@ -49,7 +49,10 @@ def serialize_exam_response(exam: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def normalize_exam_payload(exam_data: dict[str, Any]) -> dict[str, Any]:
+def normalize_exam_payload(exam_data: dict[str, Any], *, for_update: bool = False) -> dict[str, Any]:
+    """Columns to write. Fields the caller did not send are left out: on create the table's
+    defaults apply (duration_minutes is NOT NULL, default 120), on update the stored values stay
+    (an exam made in Offline Exams keeps its type, duration and subject when renamed here)."""
     name = str(exam_data.get("name") or exam_data.get("exam_name") or "").strip()
     if not name:
         raise HTTPException(status_code=400, detail="Exam name is required")
@@ -58,25 +61,31 @@ def normalize_exam_payload(exam_data: dict[str, Any]) -> dict[str, Any]:
     if not exam_date:
         raise HTTPException(status_code=400, detail="Exam date is required")
 
+    payload: dict[str, Any] = {"title": name, "exam_date": exam_date}
+
     duration_value = exam_data.get("duration_minutes")
-    duration_minutes = None
     if duration_value not in (None, "", False):
         try:
             duration_minutes = int(duration_value)
         except (TypeError, ValueError):
             raise HTTPException(status_code=400, detail="Duration must be a valid number")
+        if duration_minutes <= 0:
+            raise HTTPException(status_code=400, detail="Duration must be more than 0 minutes")
+        payload["duration_minutes"] = duration_minutes
 
-    return {
-        "title": name,
-        "exam_type": str(exam_data.get("exam_type") or "custom").strip() or "custom",
-        "exam_date": exam_date,
-        "duration_minutes": duration_minutes,
-        "status": str(exam_data.get("status") or "draft").strip() or "draft",
-        "metadata": {
-            "subject_text": str(exam_data.get("subject") or "").strip() or None,
-        },
-        "is_active": bool(exam_data.get("is_active", True)),
-    }
+    exam_type = str(exam_data.get("exam_type") or "").strip()
+    if exam_type:
+        payload["exam_type"] = exam_type
+    elif not for_update:
+        payload["exam_type"] = "custom"
+
+    if not for_update:
+        payload["status"] = str(exam_data.get("status") or "draft").strip() or "draft"
+        payload["is_active"] = bool(exam_data.get("is_active", True))
+
+    subject = str(exam_data.get("subject") or "").strip()
+    payload["metadata"] = {"subject_text": subject} if subject else {}
+    return payload
 
 
 def build_exam_code(name: str) -> str:
@@ -148,7 +157,7 @@ def create_exam(school_id: str, exam_data: dict[str, Any]) -> dict[str, Any]:
 
 def update_exam(school_id: str, exam_id: str, exam_data: dict[str, Any]) -> dict[str, Any]:
     supabase = get_supabase_admin_client()
-    payload = normalize_exam_payload(exam_data)
+    payload = normalize_exam_payload(exam_data, for_update=True)
     existing = (
         supabase
         .schema("exam")
@@ -169,7 +178,6 @@ def update_exam(school_id: str, exam_id: str, exam_data: dict[str, Any]) -> dict
     if isinstance(current_metadata, dict):
         # Keep what Offline Exams stored (sections, subjects); only the subject text changes here.
         payload["metadata"] = {**current_metadata, **payload["metadata"]}
-    payload.pop("status", None)  # Offline Exams owns publish / draft
     (
         supabase
         .schema("exam")
@@ -220,6 +228,9 @@ def delete_exam(school_id: str, exam_id: str) -> dict[str, Any]:
         .eq("school_id", school_id)
         .execute()
     )
+    # The exam stays (soft delete) but its seating plans go: they would otherwise stay listed
+    # under an exam nobody can pick any more. They can be generated again.
+    supabase.schema("exam").table("seating_plans").delete().eq("exam_id", exam_id).eq("school_id", school_id).execute()
     return {"message": "Exam deleted successfully"}
 
 
