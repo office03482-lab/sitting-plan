@@ -84,6 +84,14 @@ from app.services.supabase_inventory import (
     update_supplier as svc_update_supplier,
     update_volume as svc_update_volume,
 )
+from app.services.supabase_inventory import (
+    _build_set_category_code,
+    _build_subject_category_code,
+    _build_volume_category_code,
+    _extract_volume_number,
+    _invalidate_dashboard,
+    _is_subject_category,
+)
 from app.utils.excel import (
     create_inventory_material_template,
     parse_inventory_material_excel,
@@ -584,17 +592,41 @@ async def import_materials_from_excel(
         )
         materials_by_signature[signature] = material
 
-    def find_child_category(parent_id: Optional[str], name: str) -> Optional[dict]:
-        normalized = name.strip().lower()
-        for cat in categories_by_parent.get(str(parent_id or ""), []):
-            if str(cat.get("name") or "").strip().lower() == normalized:
-                return cat
-        return None
+    def same_name(cat: dict, name: str) -> bool:
+        return str(cat.get("name") or "").strip().lower() == name.strip().lower()
 
-    def create_category(parent_id: Optional[str], name: str, prefix: str, is_active: bool) -> dict:
+    # Same structure the Material Master screen uses: inventory subjects are top-level
+    # "SUBJ|" categories, sets are top-level "SET|<subject id>|" categories and volumes
+    # are children of a set. Academic subjects (public.subjects) are never touched.
+    def find_subject(name: str) -> Optional[dict]:
+        return next(
+            (cat for cat in categories_by_parent.get("", []) if _is_subject_category(cat) and same_name(cat, name)),
+            None,
+        )
+
+    def find_set(subject_id: str, name: str) -> Optional[dict]:
+        prefix = f"SET|{subject_id}|"
+        return next(
+            (
+                cat for cat in categories_by_parent.get("", [])
+                if str(cat.get("category_code") or "").startswith(prefix) and same_name(cat, name)
+            ),
+            None,
+        )
+
+    def find_volume(set_id: str, volume_number: int, name: str) -> Optional[dict]:
+        return next(
+            (
+                cat for cat in categories_by_parent.get(str(set_id), [])
+                if _extract_volume_number(cat) == volume_number or same_name(cat, name)
+            ),
+            None,
+        )
+
+    def create_category(parent_id: Optional[str], name: str, category_code: str, is_active: bool) -> dict:
         row = {
             "school_id": school_id,
-            "category_code": build_inventory_code(prefix, name),
+            "category_code": category_code,
             "name": name.strip(),
             "parent_category_id": parent_id,
             "is_active": is_active,
@@ -612,21 +644,27 @@ async def import_materials_from_excel(
         return created
 
     def get_or_create_hierarchy(row: dict) -> tuple[dict, dict, Optional[dict]]:
-        subject = find_child_category(None, row["subject_name"])
+        subject_name = str(row["subject_name"]).strip()
+        subject = find_subject(subject_name)
         if not subject:
-            subject = create_category(None, row["subject_name"], "SUB", row.get("is_active", True))
+            subject = create_category(None, subject_name, _build_subject_category_code(subject_name), row.get("is_active", True))
 
-        inventory_set = find_child_category(subject["id"], row["set_name"])
+        set_name = str(row["set_name"]).strip()
+        inventory_set = find_set(str(subject["id"]), set_name)
         if not inventory_set:
-            inventory_set = create_category(subject["id"], row["set_name"], "SET", row.get("is_active", True))
+            inventory_set = create_category(
+                None, set_name, _build_set_category_code(str(subject["id"]), set_name), row.get("is_active", True)
+            )
 
         volume = None
-        volume_number = row.get("volume_number")
-        if volume_number:
+        volume_number = int(row.get("volume_number") or 0)
+        if volume_number > 0:
             volume_name = (row.get("volume_name") or f"Volume {volume_number}").strip()
-            volume = find_child_category(inventory_set["id"], volume_name)
+            volume = find_volume(str(inventory_set["id"]), volume_number, volume_name)
             if not volume:
-                volume = create_category(inventory_set["id"], volume_name, f"VOL{volume_number}", row.get("is_active", True))
+                volume = create_category(
+                    inventory_set["id"], volume_name, _build_volume_category_code(volume_number, volume_name), row.get("is_active", True)
+                )
 
         return subject, inventory_set, volume
 
@@ -648,6 +686,10 @@ async def import_materials_from_excel(
                     raise ValueError(f"Invalid STOCK IN DATE: {value}") from exc
         raise ValueError(f"Invalid STOCK IN DATE: {value}")
 
+    def import_threshold(row_data: dict) -> int:
+        value = row_data.get("low_stock_threshold")
+        return max(int(value), 0) if value not in (None, "") else 10
+
     touched_material_ids: set[str] = set()
 
     for row_data in rows:
@@ -664,8 +706,11 @@ async def import_materials_from_excel(
             normalized_unit_type = normalize_supabase_inventory_unit_type(row_data.get("unit_type"))
             metadata = {
                 "subject_category_id": subject["id"],
+                "subject_text": subject.get("name") or "",
                 "set_category_id": inventory_set["id"],
+                "set_text": inventory_set.get("name") or "",
                 "volume_category_id": volume["id"] if volume else None,
+                "volume_text": (volume or {}).get("name") or "",
                 "batch_names": normalize_batch_names(row_data.get("batch_names")),
                 "original_unit_type": normalize_material_unit_type(row_data.get("unit_type")),
                 "source": "inventory_material_import",
@@ -678,7 +723,7 @@ async def import_materials_from_excel(
                     "unit_type": normalized_unit_type,
                     "class_name": ", ".join(normalize_batch_names(row_data.get("batch_names"))) or None,
                     "description": row_data.get("description") or None,
-                    "low_stock_threshold": int(row_data.get("low_stock_threshold", 10) or 10),
+                    "low_stock_threshold": import_threshold(row_data),
                     "metadata": metadata,
                     "is_active": bool(row_data.get("is_active", True)),
                 }).eq("id", material["id"]).eq("school_id", school_id).execute()
@@ -695,7 +740,7 @@ async def import_materials_from_excel(
                         "unit_type": normalized_unit_type,
                         "class_name": ", ".join(normalize_batch_names(row_data.get("batch_names"))) or None,
                         "description": row_data.get("description") or None,
-                        "low_stock_threshold": int(row_data.get("low_stock_threshold", 10) or 10),
+                        "low_stock_threshold": import_threshold(row_data),
                         "current_stock": 0,
                         "unit_price": float(row_data.get("price", 0.0) or 0.0),
                         "metadata": metadata,
@@ -809,6 +854,8 @@ async def import_materials_from_excel(
             "current_stock": current_stock,
         }).eq("id", material_id).eq("school_id", school_id).execute()
 
+    _invalidate_dashboard(school_id)
+
     return InventoryMaterialImportResponse(
         imported_count=imported_count,
         updated_count=updated_count,
@@ -869,7 +916,7 @@ def create_stock_in(
     actor: Dict[str, str] = Depends(require_inventory_write),
 ):
     school_id = tenant.school_id
-    return svc_create_stock_in(school_id, payload.model_dump())
+    return svc_create_stock_in(school_id, payload.model_dump(), actor=actor)
 
 
 @router.delete("/stock-in/{entry_id}")
@@ -899,7 +946,7 @@ def create_stock_out(
     actor: Dict[str, str] = Depends(require_inventory_write),
 ):
     school_id = tenant.school_id
-    return svc_create_stock_out(school_id, payload.model_dump())
+    return svc_create_stock_out(school_id, payload.model_dump(), actor=actor)
 
 
 @router.delete("/stock-out/{entry_id}")
@@ -930,7 +977,7 @@ def create_student_issues(
     actor: Dict[str, str] = Depends(require_inventory_write),
 ):
     school_id = tenant.school_id
-    return svc_create_student_issue(school_id, payload.model_dump())
+    return svc_create_student_issue(school_id, payload.model_dump(), actor=actor)
 
 
 @router.delete("/student-issues/{entry_id}")

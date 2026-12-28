@@ -115,32 +115,34 @@ const initialSupplierForm = {
   is_active: true,
 };
 
+const todayLocal = () => {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+};
+
 const initialStockInForm = {
-  date: new Date().toISOString().slice(0, 10),
+  date: todayLocal(),
   supplier_id: '',
   material_id: '',
   quantity_received: 1,
   entry_type: 'purchase' as StockInType,
-  added_by: '',
   notes: '',
 };
 
 const initialStockOutForm = {
-  date: new Date().toISOString().slice(0, 10),
+  date: todayLocal(),
   batch_ids: [] as string[],
   material_ids: [] as string[],
   quantity_issued: 1,
-  issued_by: '',
   remarks: '',
 };
 
 const initialStudentIssueForm = {
-  date: new Date().toISOString().slice(0, 10),
+  date: todayLocal(),
   batch_id: '',
   student_ids: [] as string[],
   material_ids: [] as string[],
   quantity_issued: 1,
-  issued_by: '',
   remarks: '',
 };
 
@@ -1107,7 +1109,7 @@ export default function InventoryManagement() {
   };
 
   const handleDeleteSubject = async (subjectId: string | number) => {
-    if (!canManageInventory || !window.confirm('Delete this category?')) return;
+    if (!canManageInventory || !window.confirm('Delete this inventory subject? Academic subjects (timetable, exams) are not affected.')) return;
     try {
       await apiService.deleteInventorySubject(subjectId);
       if (sameId(editingSubjectId, subjectId)) {
@@ -1340,11 +1342,10 @@ export default function InventoryManagement() {
         material_id: stockInForm.material_id,
         quantity_received: Number(stockInForm.quantity_received),
         entry_type: stockInForm.entry_type,
-        added_by: stockInForm.added_by || user?.full_name || 'Administrator',
         notes: stockInForm.notes,
       });
       setStockInEntries((current) => [response.data, ...current]);
-      setStockInForm(initialStockInForm);
+      setStockInForm({ ...initialStockInForm, date: todayLocal() });
       setAlert({ type: 'success', message: 'Stock added successfully' });
       await refreshMaterials();
     } catch (error: any) {
@@ -1363,6 +1364,14 @@ export default function InventoryManagement() {
     }
   };
 
+  // Check every chosen material before saving any, so a short material does not leave
+  // half of the distribution recorded.
+  const findShortMaterials = (materialIds: string[], neededEach: number) =>
+    materialIds
+      .map((id) => materials.find((item) => sameId(item.id, id)))
+      .filter((item): item is MaterialItem => Boolean(item) && Number(item!.current_stock || 0) < neededEach)
+      .map((item) => `${item.name} (in stock ${item.current_stock}, needed ${neededEach})`);
+
   const handleStockOut = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!canManageInventory) return;
@@ -1378,6 +1387,12 @@ export default function InventoryManagement() {
       setAlert({ type: 'warning', message: 'Please select at least one material' });
       return;
     }
+    const shortForBatches = findShortMaterials(selectedMaterialIds, Number(stockOutForm.quantity_issued) * selectedBatches.length);
+    if (shortForBatches.length) {
+      setAlert({ type: 'error', message: `Not enough stock: ${shortForBatches.join(', ')}` });
+      return;
+    }
+    let savedMaterials = 0;
     try {
       for (const materialId of selectedMaterialIds) {
         await apiService.createStockOut({
@@ -1386,15 +1401,20 @@ export default function InventoryManagement() {
           batch_name: selectedBatches[0].name,
           material_id: materialId,
           quantity_issued: Number(stockOutForm.quantity_issued),
-          issued_by: stockOutForm.issued_by || user?.full_name || 'Administrator',
           remarks: stockOutForm.remarks,
         });
+        savedMaterials += 1;
       }
-      setStockOutForm(initialStockOutForm);
+      setStockOutForm({ ...initialStockOutForm, date: todayLocal() });
       setAlert({ type: 'success', message: `Distribution recorded for ${selectedMaterialIds.length} material(s) across ${selectedBatches.length} batch(es)` });
       await refreshMaterials();
     } catch (error: any) {
-      setAlert({ type: 'error', message: getApiErrorMessage(error, 'Failed to distribute stock') });
+      const reason = getApiErrorMessage(error, 'Failed to distribute stock');
+      setAlert({
+        type: 'error',
+        message: savedMaterials ? `${savedMaterials} material(s) were recorded, then: ${reason}` : reason,
+      });
+      if (savedMaterials) void refreshMaterials().catch(() => undefined);
     }
   };
 
@@ -1425,6 +1445,15 @@ export default function InventoryManagement() {
       setAlert({ type: 'warning', message: 'Please select at least one material' });
       return;
     }
+    const shortForStudents = findShortMaterials(
+      selectedMaterialIds,
+      Number(studentIssueForm.quantity_issued) * selectedStudentIssueStudents.length,
+    );
+    if (shortForStudents.length) {
+      setAlert({ type: 'error', message: `Not enough stock: ${shortForStudents.join(', ')}` });
+      return;
+    }
+    let savedMaterials = 0;
     try {
       for (const materialId of selectedMaterialIds) {
         await apiService.createStudentIssues({
@@ -1433,15 +1462,20 @@ export default function InventoryManagement() {
           student_ids: selectedStudentIssueStudents.map((student) => student.id),
           material_id: materialId,
           quantity_issued: Number(studentIssueForm.quantity_issued),
-          issued_by: studentIssueForm.issued_by || user?.full_name || 'Administrator',
           remarks: studentIssueForm.remarks,
         });
+        savedMaterials += 1;
       }
-      setStudentIssueForm(initialStudentIssueForm);
+      setStudentIssueForm({ ...initialStudentIssueForm, date: todayLocal() });
       setAlert({ type: 'success', message: `Student-wise issue recorded for ${selectedMaterialIds.length} material(s) to ${selectedStudentIssueStudents.length} student(s)` });
       await refreshMaterials();
     } catch (error: any) {
-      setAlert({ type: 'error', message: getApiErrorMessage(error, 'Failed to issue stock to students') });
+      const reason = getApiErrorMessage(error, 'Failed to issue stock to students');
+      setAlert({
+        type: 'error',
+        message: savedMaterials ? `${savedMaterials} material(s) were recorded, then: ${reason}` : reason,
+      });
+      if (savedMaterials) void refreshMaterials().catch(() => undefined);
     }
   };
 
@@ -1538,7 +1572,11 @@ export default function InventoryManagement() {
           </div>
         </div>
 
-        {alert && <Alert type={alert.type} message={alert.message} onClose={() => setAlert(null)} />}
+        {alert && (
+          <div className="fixed left-1/2 top-4 z-[90] w-[min(92vw,40rem)] -translate-x-1/2 shadow-2xl" role="status">
+            <Alert type={alert.type} message={alert.message} onClose={() => setAlert(null)} />
+          </div>
+        )}
         {!canManageInventory && (
           <Alert
             type="info"
@@ -1613,6 +1651,9 @@ export default function InventoryManagement() {
                 </div>
               </div>
               <div className="mt-6 space-y-3">
+                {!stockInEntries.length && !stockOutEntries.length && (
+                  <div className="rounded-2xl bg-slate-50 p-5 text-slate-500">No stock movements yet.</div>
+                )}
                 {[
                   ...stockInEntries.map((entry) => ({ ...entry, kind: 'in' as const })),
                   ...stockOutEntries.map((entry) => ({ ...entry, kind: 'out' as const })),
@@ -2731,10 +2772,11 @@ export default function InventoryManagement() {
                   <input required disabled={!canManageInventory} type="number" min="1" value={stockInForm.quantity_received} onChange={(e) => setStockInForm({ ...stockInForm, quantity_received: Number(e.target.value) })} placeholder="Quantity Received" className="rounded-xl border border-slate-200 px-4 py-3" />
                   <select disabled={!canManageInventory} value={stockInForm.entry_type} onChange={(e) => setStockInForm({ ...stockInForm, entry_type: e.target.value as StockInType })} className="rounded-xl border border-slate-200 px-4 py-3">
                     <option value="purchase">Purchase</option>
-                    <option value="incoming_material">Incoming Material</option>
+                    <option value="donation">Donation</option>
+                    <option value="return">Return</option>
+                    <option value="adjustment">Adjustment</option>
                   </select>
                 </div>
-                <input disabled={!canManageInventory} value={stockInForm.added_by} onChange={(e) => setStockInForm({ ...stockInForm, added_by: e.target.value })} placeholder="Added By" className="rounded-xl border border-slate-200 px-4 py-3" />
                 <textarea disabled={!canManageInventory} value={stockInForm.notes} onChange={(e) => setStockInForm({ ...stockInForm, notes: e.target.value })} placeholder="Notes" className="min-h-[100px] rounded-xl border border-slate-200 px-4 py-3" />
                 <button disabled={!canManageInventory} className={successButtonClass}>
                   Record Stock In
@@ -2757,13 +2799,18 @@ export default function InventoryManagement() {
                     </tr>
                   </thead>
                   <tbody>
+                    {!stockInEntries.length && (
+                      <tr>
+                        <td colSpan={6} className="px-4 py-6 text-center text-slate-500">No stock-in entries yet.</td>
+                      </tr>
+                    )}
                     {stockInEntries.map((entry) => (
                       <tr key={entry.id} className="border-b border-slate-100">
                         <td className="px-4 py-4">{new Date(entry.date).toLocaleDateString()}</td>
                         <td className="px-4 py-4">{entry.supplier_name}</td>
                         <td className="px-4 py-4">{entry.material_name}</td>
                         <td className="px-4 py-4 font-semibold text-emerald-600">{entry.quantity_received}</td>
-                        <td className="px-4 py-4">{entry.added_by}</td>
+                        <td className="px-4 py-4">{entry.added_by || '-'}</td>
                         <td className="px-4 py-4">
                           {canManageInventory && (
                             <button type="button" onClick={() => handleDeleteStockIn(entry.id)} className={dangerButtonClass}>
@@ -2925,7 +2972,6 @@ export default function InventoryManagement() {
                       {' '}({stockOutForm.quantity_issued} each x {selectedDistributionBatches.length} batches x {stockOutForm.material_ids.length} materials)
                     </div>
                   )}
-                  <input disabled={!canManageInventory} value={stockOutForm.issued_by} onChange={(e) => setStockOutForm({ ...stockOutForm, issued_by: e.target.value })} placeholder="Issued By" className="rounded-xl border border-slate-200 px-4 py-3" />
                   <textarea disabled={!canManageInventory} value={stockOutForm.remarks} onChange={(e) => setStockOutForm({ ...stockOutForm, remarks: e.target.value })} placeholder="Remarks" className="min-h-[100px] rounded-xl border border-slate-200 px-4 py-3" />
                   <button disabled={!canManageInventory} className={successButtonClass}>
                     Record Batch Distribution
@@ -3035,7 +3081,6 @@ export default function InventoryManagement() {
                       {' '}({studentIssueForm.quantity_issued} each x {selectedStudentIssueStudents.length} students x {studentIssueForm.material_ids.length} materials)
                     </div>
                   )}
-                  <input disabled={!canManageInventory} value={studentIssueForm.issued_by} onChange={(e) => setStudentIssueForm({ ...studentIssueForm, issued_by: e.target.value })} placeholder="Issued By" className="rounded-xl border border-slate-200 px-4 py-3" />
                   <textarea disabled={!canManageInventory} value={studentIssueForm.remarks} onChange={(e) => setStudentIssueForm({ ...studentIssueForm, remarks: e.target.value })} placeholder="Remarks" className="min-h-[100px] rounded-xl border border-slate-200 px-4 py-3" />
                   <button disabled={!canManageInventory} className={successButtonClass}>
                     Record Student-wise Issue
@@ -3071,7 +3116,7 @@ export default function InventoryManagement() {
                             <td className="px-4 py-4">{entry.batch_name}</td>
                             <td className="px-4 py-4">{entry.material_name}</td>
                             <td className="px-4 py-4 font-semibold text-amber-600">{entry.quantity_issued}</td>
-                            <td className="px-4 py-4">{entry.issued_by}</td>
+                            <td className="px-4 py-4">{entry.issued_by || '-'}</td>
                             <td className="px-4 py-4">
                               {canManageInventory && (
                                 <button type="button" onClick={() => handleDeleteStockOut(entry.id)} className={dangerButtonClass}>

@@ -196,17 +196,66 @@ def _select_many_public(table: str, school_id: str, record_ids: set[str] | list[
     return result
 
 
+# Inventory keeps its own subjects (material groups) as top-level rows of
+# inventory.material_categories whose category_code starts with "SUBJ|".
+# They are separate from the academic public.subjects, so adding, renaming or
+# deleting one here never touches timetable, teachers, exams or attendance.
+_SUBJECT_CODE_PREFIX = "SUBJ|"
+
+
+def _is_subject_category(row: dict | None) -> bool:
+    return isinstance(row, dict) and _normalize(row.get("category_code")).startswith(_SUBJECT_CODE_PREFIX)
+
+
+def _build_subject_category_code(name: str) -> str:
+    return f"{_SUBJECT_CODE_PREFIX}{_build_inventory_code('SUBJ', name)}"
+
+
 def _select_subject(school_id: str, subject_id: str) -> dict | None:
-    response = (
-        _public_t("subjects")
-        .select("*")
-        .eq("id", subject_id)
-        .eq("school_id", school_id)
-        .limit(1)
-        .execute()
-    )
-    rows = list(response.data or [])
-    return dict(rows[0]) if rows else None
+    if not _coerce_uuid_or_none(subject_id):
+        return None
+    row = _select_one("material_categories", school_id, str(subject_id))
+    return row if _is_subject_category(row) else None
+
+
+def _material_subject_id(row: dict) -> str:
+    """Inventory subject of a material (kept in metadata, not in the academic subject_id column)."""
+    return _normalize(_get_metadata(row).get("subject_category_id"))
+
+
+def _invalidate_dashboard(school_id: str) -> None:
+    _inventory_dashboard_cache.pop(school_id, None)
+
+
+def _db_unit_type(value: Optional[str]) -> str:
+    """Unit type the database accepts (book/copy/set/unit); same mapping the Excel import uses."""
+    normalized = _normalize_unit_type(value)
+    if normalized == "notebook":
+        return "copy"
+    if normalized in {"book", "copy", "set"}:
+        return normalized
+    return "unit"
+
+
+def _profile_names(profile_ids: set[str] | list[str]) -> dict[str, str]:
+    ids = [pid for pid in {_coerce_uuid_or_none(p) for p in profile_ids} if pid]
+    if not ids:
+        return {}
+    names: dict[str, str] = {}
+    for chunk in _chunked(ids):
+        rows = _public_t("profiles").select("id,full_name,display_name").in_("id", chunk).execute()
+        for row in list(rows.data or []):
+            names[_normalize(row.get("id"))] = _normalize(row.get("full_name") or row.get("display_name"))
+    return names
+
+
+def _actor_profile_id(actor: dict | None) -> str | None:
+    """Profile id of the logged-in user, only if that profile exists (the column has a foreign key)."""
+    candidate = _coerce_uuid_or_none((actor or {}).get("profile_id"))
+    if not candidate:
+        return None
+    rows = _public_t("profiles").select("id").eq("id", candidate).limit(1).execute()
+    return candidate if list(rows.data or []) else None
 
 
 def _select_batch(school_id: str, batch_id: str) -> dict | None:
@@ -254,14 +303,13 @@ def _resolve_student_batch_name(school_id: str, student_row: dict[str, Any]) -> 
 
 
 def _list_subject_rows(school_id: str, is_active: Optional[bool] = None) -> list[dict]:
-    query = _public_t("subjects").select("*").eq("school_id", school_id)
-    if is_active is not None:
-        query = query.eq("is_active", is_active)
-    return [dict(row) for row in list(query.order("name", desc=False).execute().data or [])]
+    return [row for row in _list_category_rows(school_id, is_active=is_active) if _is_subject_category(row)]
 
 
 def _select_category(school_id: str, category_id: str) -> dict | None:
-    return _select_one("material_categories", school_id, category_id)
+    if not _coerce_uuid_or_none(category_id):
+        return None
+    return _select_one("material_categories", school_id, str(category_id))
 
 
 def _list_category_rows(school_id: str, is_active: Optional[bool] = None) -> list[dict]:
@@ -442,6 +490,7 @@ def _sync_material_stock(school_id: str, material_id: str) -> dict:
         updates["total_distributed"] = stock["total_distributed"]
 
     _client().schema(_INVENTORY_SCHEMA).table("material_items").update(updates).eq("id", material_id).eq("school_id", school_id).execute()
+    _invalidate_dashboard(school_id)
     return stock
 
 
@@ -576,28 +625,35 @@ def list_subjects(school_id: str, is_active: Optional[bool] = None) -> list[dict
     return [_serialize_subject(row) for row in _list_subject_rows(school_id, is_active=is_active)]
 
 
+def _materials_of_subject(school_id: str, subject_id: str) -> list[dict]:
+    rows = _t("material_items").select("id,metadata").eq("school_id", school_id).execute()
+    return [dict(row) for row in list(rows.data or []) if _material_subject_id(row) == _normalize(subject_id)]
+
+
+def _subject_name_taken(school_id: str, name: str, exclude_id: str | None = None) -> bool:
+    wanted = name.strip().lower()
+    return any(
+        _normalize(row.get("name")).lower() == wanted and _normalize(row.get("id")) != _normalize(exclude_id)
+        for row in _list_subject_rows(school_id)
+    )
+
+
 def create_subject(school_id: str, payload: dict) -> dict:
     name = (payload.get("name") or "").strip()
     if not name:
         raise HTTPException(status_code=400, detail="Subject name is required")
 
-    dup = _public_t("subjects").select("id").eq("school_id", school_id).ilike("name", name).limit(1).execute()
-    if list(dup.data or []):
+    if _subject_name_taken(school_id, name):
         raise HTTPException(status_code=400, detail="Subject already exists")
 
     row = {
         "school_id": school_id,
-        "subject_code": _build_inventory_code("SUB", name),
+        "category_code": _build_subject_category_code(name),
         "name": name,
-        "class_name": "",
-        "metadata": {},
+        "parent_category_id": None,
         "is_active": bool(payload.get("is_active", True)),
     }
-    response = _public_t("subjects").insert(row).execute()
-    rows = list(response.data or [])
-    if not rows:
-        raise HTTPException(status_code=500, detail="subjects insert returned no data")
-    created = dict(rows[0])
+    created = _insert_and_return("material_categories", row)
     return _serialize_subject(created)
 
 
@@ -610,8 +666,7 @@ def update_subject(school_id: str, subject_id: str, payload: dict) -> dict:
         name = (payload["name"] or "").strip()
         if not name:
             raise HTTPException(status_code=400, detail="Subject name cannot be empty")
-        dup = _public_t("subjects").select("id").eq("school_id", school_id).ilike("name", name).neq("id", subject_id).limit(1).execute()
-        if list(dup.data or []):
+        if _subject_name_taken(school_id, name, exclude_id=subject_id):
             raise HTTPException(status_code=400, detail="Another subject with this name already exists")
         updates = {"name": name}
     else:
@@ -621,13 +676,12 @@ def update_subject(school_id: str, subject_id: str, payload: dict) -> dict:
         updates["is_active"] = bool(payload["is_active"])
 
     if updates:
-        _public_t("subjects").update(updates).eq("id", subject_id).eq("school_id", school_id).execute()
+        _t("material_categories").update(updates).eq("id", subject_id).eq("school_id", school_id).execute()
         if "name" in updates:
-            linked = _t("material_items").select("id,metadata").eq("subject_id", subject_id).eq("school_id", school_id).execute()
-            for item in list(linked.data or []):
+            for item in _materials_of_subject(school_id, subject_id):
                 meta = _get_metadata(item)
                 meta["subject_text"] = updates["name"]
-                _t("material_items").update({"metadata": meta, "subject_id": subject_id}).eq("id", item["id"]).execute()
+                _t("material_items").update({"metadata": meta}).eq("id", item["id"]).eq("school_id", school_id).execute()
 
     updated = _select_subject(school_id, subject_id)
     if not updated:
@@ -640,11 +694,12 @@ def delete_subject(school_id: str, subject_id: str) -> dict:
     if not existing:
         raise HTTPException(status_code=404, detail="Subject not found")
 
-    mats = _t("material_items").select("id").eq("subject_id", subject_id).eq("school_id", school_id).limit(1).execute()
-    if list(mats.data or []):
+    if _materials_of_subject(school_id, subject_id):
         raise HTTPException(status_code=400, detail="Delete linked materials first")
+    if list_sets(school_id, subject_id=str(subject_id)):
+        raise HTTPException(status_code=400, detail="Delete this subject's sets first")
 
-    _public_t("subjects").delete().eq("id", subject_id).eq("school_id", school_id).execute()
+    _delete_row("material_categories", str(subject_id), school_id)
     return {"message": "Subject deleted successfully"}
 
 
@@ -665,7 +720,10 @@ def _serialize_set(row: dict, subject_name: str = "") -> dict:
 
 
 def list_sets(school_id: str, subject_id: Optional[str] = None, is_active: Optional[bool] = None) -> list[dict]:
-    rows = [row for row in _list_category_rows(school_id, is_active=is_active) if not _normalize(row.get("parent_category_id"))]
+    rows = [
+        row for row in _list_category_rows(school_id, is_active=is_active)
+        if not _normalize(row.get("parent_category_id")) and not _is_subject_category(row)
+    ]
     if subject_id:
         rows = [row for row in rows if _extract_set_subject_id(row) == subject_id]
 
@@ -742,9 +800,10 @@ def update_set(school_id: str, set_id: str, payload: dict) -> dict:
         meta = _get_metadata(item)
         meta["set_text"] = next_name
         meta["subject_text"] = subject.get("name", "")
+        meta["subject_category_id"] = next_subject_id
         _t("material_items").update({
             "metadata": meta,
-            "subject_id": next_subject_id,
+            "subject_id": None,
         }).eq("id", item["id"]).execute()
 
     return _serialize_set(updated, subject.get("name", ""))
@@ -841,7 +900,7 @@ def create_volume(school_id: str, payload: dict) -> dict:
         raise HTTPException(status_code=400, detail="volume_number must be > 0")
 
     inventory_set = _select_category(school_id, set_id)
-    if not inventory_set:
+    if not inventory_set or _is_subject_category(inventory_set) or _normalize(inventory_set.get("parent_category_id")):
         raise HTTPException(status_code=404, detail="Set not found")
 
     if any(int(row.get("volume_number") or 0) == volume_number for row in list_volumes(school_id, set_id=set_id)):
@@ -874,7 +933,7 @@ def update_volume(school_id: str, volume_id: str, payload: dict) -> dict:
         raise HTTPException(status_code=400, detail="Volume name cannot be empty")
 
     inventory_set = _select_category(school_id, next_set_id)
-    if not inventory_set:
+    if not inventory_set or _is_subject_category(inventory_set) or _normalize(inventory_set.get("parent_category_id")):
         raise HTTPException(status_code=404, detail="Set not found")
 
     if any(
@@ -1009,7 +1068,7 @@ def _serialize_material(row: dict) -> dict:
     return {
         "id": row.get("id"),
         "name": row.get("name") or "",
-        "subject_id": row.get("subject_id"),
+        "subject_id": _material_subject_id(row) or None,
         "subject": meta.get("subject_text") or "",
         "set_id": category_context.get("set_id"),
         "set_name": category_context.get("set_name") or meta.get("set_text") or "",
@@ -1019,9 +1078,9 @@ def _serialize_material(row: dict) -> dict:
         "set_part_name": category_context.get("set_part_name"),
         "batch_names": _parse_batch_names(meta),
         "description": row.get("description") or "",
-        "unit_type": row.get("unit_type") or "book",
+        "unit_type": meta.get("original_unit_type") or row.get("unit_type") or "book",
         "price": float(row.get("unit_price") or 0),
-        "low_stock_threshold": int(row.get("low_stock_threshold") or 10),
+        "low_stock_threshold": int(row["low_stock_threshold"]) if row.get("low_stock_threshold") is not None else 10,
         "school_id": row.get("school_id"),
         "current_stock": int(row.get("current_stock") or 0),
         "total_distributed": int(distributed or 0),
@@ -1064,7 +1123,7 @@ def list_materials(
     serialized_rows = []
     for row in rows:
         meta = _get_metadata(row)
-        subject_id_value = _normalize(row.get("subject_id"))
+        subject_id_value = _material_subject_id(row)
         if subject_id_value and not meta.get("subject_text"):
             meta["subject_text"] = _normalize((subjects_by_id.get(subject_id_value) or {}).get("name"))
             row = {**row, "metadata": meta}
@@ -1077,7 +1136,7 @@ def list_materials(
         serialized_rows = [
             r for r in serialized_rows
             if p in (r.get("name") or "").lower()
-            or p in _normalize((subjects_by_id.get(_normalize(r.get("subject_id"))) or {}).get("name")).lower()
+            or p in _normalize((subjects_by_id.get(_material_subject_id(r)) or {}).get("name")).lower()
             or p in _normalize(r.get("_category_context", {}).get("set_name")).lower()
             or p in _normalize(r.get("_category_context", {}).get("volume_name")).lower()
         ]
@@ -1153,23 +1212,27 @@ def create_material(school_id: str, payload: dict) -> dict:
         meta["batch_names"] = batch_names
 
     unit_type = _normalize_unit_type(payload.get("unit_type"))
+    meta["original_unit_type"] = unit_type
+    threshold = payload.get("low_stock_threshold")
 
     row = {
         "school_id": school_id,
         "category_id": category_id,
         "item_code": _build_inventory_code("MAT", name),
         "name": name,
-        "subject_id": subject_id,
+        # The academic subject_id column stays empty: inventory subjects live in metadata.
+        "subject_id": None,
         "class_name": ", ".join(batch_names) if batch_names else None,
         "description": (payload.get("description") or "").strip() or None,
-        "unit_type": unit_type,
+        "unit_type": _db_unit_type(unit_type),
         "unit_price": float(payload.get("price") or 0),
-        "low_stock_threshold": int(payload.get("low_stock_threshold") or 10),
+        "low_stock_threshold": max(int(threshold), 0) if threshold is not None else 10,
         "current_stock": 0,
         "is_active": bool(payload.get("is_active", True)),
         "metadata": meta,
     }
     created = _insert_and_return("material_items", row)
+    _invalidate_dashboard(school_id)
     return _serialize_material(created)
 
 
@@ -1194,17 +1257,19 @@ def update_material(school_id: str, material_id: str, payload: dict) -> dict:
 
     if "description" in payload:
         updates["description"] = (payload["description"] or "").strip() or None
-    if "unit_type" in payload:
-        updates["unit_type"] = _normalize_unit_type(payload["unit_type"])
-    if "price" in payload:
+    meta = _get_metadata(existing)
+    if payload.get("unit_type") is not None:
+        unit_type = _normalize_unit_type(payload["unit_type"])
+        meta["original_unit_type"] = unit_type
+        updates["unit_type"] = _db_unit_type(unit_type)
+    if payload.get("price") is not None:
         updates["unit_price"] = float(payload["price"])
-    if "low_stock_threshold" in payload:
-        updates["low_stock_threshold"] = int(payload["low_stock_threshold"])
+    if payload.get("low_stock_threshold") is not None:
+        updates["low_stock_threshold"] = max(int(payload["low_stock_threshold"]), 0)
     if "is_active" in payload:
         updates["is_active"] = bool(payload["is_active"])
 
-    meta = _get_metadata(existing)
-    subject_id = existing.get("subject_id")
+    subject_id = _material_subject_id(existing) or None
     category_id = existing.get("category_id")
 
     if "subject_id" in payload:
@@ -1251,11 +1316,16 @@ def update_material(school_id: str, material_id: str, payload: dict) -> dict:
         meta["batch_names"] = bn
         updates["class_name"] = ", ".join(bn) if bn else None
 
+    if subject_id:
+        meta["subject_category_id"] = str(subject_id)
+    else:
+        meta.pop("subject_category_id", None)
     updates["metadata"] = meta
-    updates["subject_id"] = subject_id
+    updates["subject_id"] = None
     updates["category_id"] = category_id
 
     updated = _update_and_return("material_items", material_id, school_id, updates)
+    _invalidate_dashboard(school_id)
     return _serialize_material(updated)
 
 
@@ -1267,10 +1337,13 @@ def delete_material(school_id: str, material_id: str) -> dict:
 
     stock_in = _t("stock_in_entries", s).select("id").eq("material_item_id", material_id).eq("school_id", school_id).limit(1).execute()
     stock_out = _t("stock_out_entries", s).select("id").eq("material_item_id", material_id).eq("school_id", school_id).limit(1).execute()
-    if list(stock_in.data or []) or list(stock_out.data or []):
+    # Student issues would be erased with the material (ON DELETE CASCADE), so they count as history too.
+    student_issue = _t("student_issue_entries", s).select("id").eq("material_item_id", material_id).eq("school_id", school_id).limit(1).execute()
+    if list(stock_in.data or []) or list(stock_out.data or []) or list(student_issue.data or []):
         raise HTTPException(status_code=400, detail="Material cannot be deleted because stock history exists")
 
     _delete_row("material_items", material_id, school_id)
+    _invalidate_dashboard(school_id)
     return {"message": "Material deleted successfully"}
 
 
@@ -1288,7 +1361,7 @@ def _normalize_date(value: object) -> date | None:
     return None
 
 
-def _serialize_stock_in(entry: dict, supplier_name: str = "", material_name: str = "") -> dict:
+def _serialize_stock_in(entry: dict, supplier_name: str = "", material_name: str = "", recorder_name: str = "") -> dict:
     raw_date = entry.get("entry_date") or entry.get("date")
     return {
         "id": entry.get("id"),
@@ -1299,7 +1372,7 @@ def _serialize_stock_in(entry: dict, supplier_name: str = "", material_name: str
         "material_name": material_name,
         "quantity_received": int(entry.get("quantity_received") or 0),
         "entry_type": entry.get("entry_type") or "purchase",
-        "added_by": entry.get("added_by") or entry.get("added_by_profile_id") or entry.get("created_by") or "",
+        "added_by": recorder_name,
         "notes": entry.get("notes") or None,
         "school_id": entry.get("school_id"),
         "created_at": entry.get("created_at") or entry.get("entry_date"),
@@ -1320,19 +1393,17 @@ def list_stock_in(school_id: str, supplier_id: Optional[str] = None, material_id
 
         supplier_ids = {str(r.get("supplier_id")) for r in rows if r.get("supplier_id")}
         material_ids = {str(r.get("material_item_id")) for r in rows if r.get("material_item_id")}
-        suppliers = {}
-        for sid in supplier_ids:
-            srow = _select_one("suppliers", school_id, sid)
-            if srow:
-                suppliers[sid] = srow.get("name", "")
-        materials = {}
-        for mid in material_ids:
-            mrow = _select_one("material_items", school_id, mid)
-            if mrow:
-                materials[mid] = mrow.get("name", "")
+        suppliers = {sid: row.get("name", "") for sid, row in _select_many("suppliers", school_id, supplier_ids, columns="id,name").items()}
+        materials = {mid: row.get("name", "") for mid, row in _select_many("material_items", school_id, material_ids, columns="id,name").items()}
+        names = _profile_names({str(r.get("added_by_profile_id")) for r in rows if r.get("added_by_profile_id")})
 
         return [
-            _serialize_stock_in(r, suppliers.get(str(r.get("supplier_id")), ""), materials.get(str(r.get("material_item_id")), ""))
+            _serialize_stock_in(
+                r,
+                suppliers.get(str(r.get("supplier_id")), ""),
+                materials.get(str(r.get("material_item_id")), ""),
+                names.get(str(r.get("added_by_profile_id")), ""),
+            )
             for r in rows
         ]
     except HTTPException:
@@ -1342,7 +1413,10 @@ def list_stock_in(school_id: str, supplier_id: Optional[str] = None, material_id
         raise HTTPException(status_code=500, detail=f"Failed to load stock-in entries: {exc}")
 
 
-def create_stock_in(school_id: str, payload: dict) -> dict:
+_STOCK_IN_TYPES = {"purchase", "donation", "return", "adjustment"}
+
+
+def create_stock_in(school_id: str, payload: dict, actor: dict | None = None) -> dict:
     supabase = _client()
     s = _INVENTORY_SCHEMA
     supplier_id = str(payload.get("supplier_id") or "")
@@ -1355,6 +1429,10 @@ def create_stock_in(school_id: str, payload: dict) -> dict:
         raise HTTPException(status_code=400, detail="material_id is required")
     if quantity <= 0:
         raise HTTPException(status_code=400, detail="quantity_received must be > 0")
+
+    entry_type = str(payload.get("entry_type") or "purchase").strip().lower() or "purchase"
+    if entry_type not in _STOCK_IN_TYPES:
+        raise HTTPException(status_code=400, detail="Entry type must be Purchase, Donation, Return or Adjustment")
 
     supplier = _select_one("suppliers", school_id, supplier_id)
     if not supplier:
@@ -1372,14 +1450,15 @@ def create_stock_in(school_id: str, payload: dict) -> dict:
     else:
         entry_date = _now_iso()
 
+    recorder_id = _actor_profile_id(actor)
     row = {
         "school_id": school_id,
         "material_item_id": material_id,
         "supplier_id": supplier_id,
         "entry_date": entry_date,
         "quantity_received": quantity,
-        "entry_type": str(payload.get("entry_type") or "purchase").strip() or "purchase",
-        "added_by_profile_id": _coerce_uuid_or_none(payload.get("added_by")),
+        "entry_type": entry_type,
+        "added_by_profile_id": recorder_id,
         "notes": (payload.get("notes") or "").strip() or None,
         "unit_price": float(payload.get("unit_price") or material.get("unit_price") or 0),
     }
@@ -1387,7 +1466,7 @@ def create_stock_in(school_id: str, payload: dict) -> dict:
 
     _sync_material_stock(school_id, material_id)
 
-    return _serialize_stock_in(created, supplier.get("name", ""), material.get("name", ""))
+    return _serialize_stock_in(created, supplier.get("name", ""), material.get("name", ""), _profile_names([recorder_id or ""]).get(recorder_id or "", ""))
 
 
 def delete_stock_in(school_id: str, entry_id: str) -> dict:
@@ -1417,7 +1496,7 @@ def delete_stock_in(school_id: str, entry_id: str) -> dict:
 # ==================== Stock Out ====================
 
 
-def _serialize_stock_out(entry: dict, material_name: str = "", batch_name: str = "") -> dict:
+def _serialize_stock_out(entry: dict, material_name: str = "", batch_name: str = "", recorder_name: str = "") -> dict:
     raw_date = entry.get("entry_date") or entry.get("date")
     return {
         "id": entry.get("id"),
@@ -1427,7 +1506,7 @@ def _serialize_stock_out(entry: dict, material_name: str = "", batch_name: str =
         "material_id": entry.get("material_item_id") or entry.get("material_id"),
         "material_name": material_name,
         "quantity_issued": int(entry.get("quantity_issued") or 0),
-        "issued_by": entry.get("issued_by") or entry.get("issued_by_profile_id") or "",
+        "issued_by": recorder_name,
         "remarks": entry.get("remarks") or None,
         "school_id": entry.get("school_id"),
         "created_at": entry.get("created_at") or entry.get("entry_date"),
@@ -1448,22 +1527,16 @@ def list_stock_out(school_id: str, batch_id: Optional[str] = None, material_id: 
 
         material_ids = {str(r.get("material_item_id")) for r in rows if r.get("material_item_id")}
         batch_ids = {str(r.get("batch_id")) for r in rows if r.get("batch_id")}
-        materials = {}
-        for mid in material_ids:
-            mrow = _select_one("material_items", school_id, mid)
-            if mrow:
-                materials[mid] = mrow.get("name", "")
-        batches = {}
-        for bid in batch_ids:
-            brow = _select_batch(school_id, bid)
-            if brow:
-                batches[bid] = brow.get("name", "")
+        materials = {mid: row.get("name", "") for mid, row in _select_many("material_items", school_id, material_ids, columns="id,name").items()}
+        batches = {bid: row.get("name", "") for bid, row in _select_many_batches(school_id, batch_ids, columns="id,name").items()}
+        names = _profile_names({str(r.get("issued_by_profile_id")) for r in rows if r.get("issued_by_profile_id")})
 
         return [
             _serialize_stock_out(
                 r,
                 materials.get(str(r.get("material_item_id")), ""),
                 batches.get(str(r.get("batch_id")), ""),
+                names.get(str(r.get("issued_by_profile_id")), ""),
             )
             for r in rows
         ]
@@ -1474,7 +1547,7 @@ def list_stock_out(school_id: str, batch_id: Optional[str] = None, material_id: 
         raise HTTPException(status_code=500, detail=f"Failed to load stock-out entries: {exc}")
 
 
-def create_stock_out(school_id: str, payload: dict) -> dict:
+def create_stock_out(school_id: str, payload: dict, actor: dict | None = None) -> dict:
     supabase = _client()
     s = _INVENTORY_SCHEMA
     material_id = str(payload.get("material_id") or "")
@@ -1532,6 +1605,7 @@ def create_stock_out(school_id: str, payload: dict) -> dict:
     else:
         entry_date = _now_iso()
 
+    recorder_id = _actor_profile_id(actor)
     created_entry = None
     for batch in selected_batches:
         row = {
@@ -1540,7 +1614,7 @@ def create_stock_out(school_id: str, payload: dict) -> dict:
             "batch_id": batch.get("id"),
             "entry_date": entry_date,
             "quantity_issued": quantity,
-            "issued_by_profile_id": _coerce_uuid_or_none(payload.get("issued_by")),
+            "issued_by_profile_id": recorder_id,
             "remarks": (payload.get("remarks") or "").strip() or None,
         }
         created = _insert_and_return("stock_out_entries", row)
@@ -1551,7 +1625,7 @@ def create_stock_out(school_id: str, payload: dict) -> dict:
 
     if not created_entry:
         raise HTTPException(status_code=500, detail="Stock-out entry creation failed")
-    return _serialize_stock_out(created_entry, material.get("name", ""), selected_batches[0].get("name", ""))
+    return _serialize_stock_out(created_entry, material.get("name", ""), selected_batches[0].get("name", ""), _profile_names([recorder_id or ""]).get(recorder_id or "", ""))
 
 
 def delete_stock_out(school_id: str, entry_id: str) -> dict:
@@ -1572,7 +1646,7 @@ def delete_stock_out(school_id: str, entry_id: str) -> dict:
 # ==================== Student Issues ====================
 
 
-def _serialize_student_issue(entry: dict, material_name: str = "") -> dict:
+def _serialize_student_issue(entry: dict, material_name: str = "", recorder_name: str = "") -> dict:
     raw_date = entry.get("issue_date") or entry.get("date") or entry.get("created_at")
     return {
         "id": entry.get("id"),
@@ -1584,7 +1658,7 @@ def _serialize_student_issue(entry: dict, material_name: str = "") -> dict:
         "material_id": entry.get("material_item_id") or entry.get("material_id"),
         "material_name": material_name,
         "quantity_issued": int(entry.get("quantity_issued") or 0),
-        "issued_by": entry.get("issued_by") or entry.get("issued_by_profile_id") or "",
+        "issued_by": recorder_name,
         "remarks": entry.get("remarks") or None,
         "school_id": entry.get("school_id"),
         "created_at": entry.get("created_at") or entry.get("issue_date"),
@@ -1605,16 +1679,16 @@ def list_student_issues(school_id: str, batch_id: Optional[str] = None, student_
     rows = list(resp.data or [])
 
     material_ids = {str(r.get("material_item_id")) for r in rows if r.get("material_item_id")}
-    materials = {}
-    for mid in material_ids:
-        mrow = _select_one("material_items", school_id, mid)
-        if mrow:
-            materials[mid] = mrow.get("name", "")
+    materials = {mid: row.get("name", "") for mid, row in _select_many("material_items", school_id, material_ids, columns="id,name").items()}
+    names = _profile_names({str(r.get("issued_by_profile_id")) for r in rows if r.get("issued_by_profile_id")})
 
-    return [_serialize_student_issue(r, materials.get(str(r.get("material_item_id")), "")) for r in rows]
+    return [
+        _serialize_student_issue(r, materials.get(str(r.get("material_item_id")), ""), names.get(str(r.get("issued_by_profile_id")), ""))
+        for r in rows
+    ]
 
 
-def create_student_issue(school_id: str, payload: dict) -> dict:
+def create_student_issue(school_id: str, payload: dict, actor: dict | None = None) -> dict:
     supabase = _client()
     s = _INVENTORY_SCHEMA
     material_id = str(payload.get("material_id") or "")
@@ -1678,6 +1752,7 @@ def create_student_issue(school_id: str, payload: dict) -> dict:
     else:
         entry_date = _now_iso()
 
+    recorder_id = _actor_profile_id(actor)
     created_entry = None
     for student in students:
         row = {
@@ -1689,7 +1764,7 @@ def create_student_issue(school_id: str, payload: dict) -> dict:
             "batch_name": batch_name,
             "issue_date": entry_date,
             "quantity_issued": quantity,
-            "issued_by_profile_id": _coerce_uuid_or_none(payload.get("issued_by")),
+            "issued_by_profile_id": recorder_id,
             "remarks": (payload.get("remarks") or "").strip() or None,
         }
         created = _insert_and_return("student_issue_entries", row)
@@ -1700,7 +1775,7 @@ def create_student_issue(school_id: str, payload: dict) -> dict:
 
     if not created_entry:
         raise HTTPException(status_code=500, detail="Student issue entry creation failed")
-    return _serialize_student_issue(created_entry, material.get("name", ""))
+    return _serialize_student_issue(created_entry, material.get("name", ""), _profile_names([recorder_id or ""]).get(recorder_id or "", ""))
 
 
 def delete_student_issue(school_id: str, entry_id: str) -> dict:
@@ -1775,7 +1850,7 @@ def get_dashboard(school_id: str) -> dict:
 
     low_stock_items = [
         m for m in materials
-        if bool(m.get("is_active", True)) and int(m.get("current_stock") or 0) <= int(m.get("low_stock_threshold") or 10)
+        if bool(m.get("is_active", True)) and int(m.get("current_stock") or 0) <= int(m["low_stock_threshold"] if m.get("low_stock_threshold") is not None else 10)
     ]
 
     result = {
@@ -1803,6 +1878,14 @@ def get_material_history(school_id: str, material_id: str) -> list[dict]:
 
     history: list[dict] = []
     material_name = material.get("name", "")
+    history_names: dict[str, str] = {}
+    for table, column in (
+        ("stock_in_entries", "added_by_profile_id"),
+        ("stock_out_entries", "issued_by_profile_id"),
+        ("student_issue_entries", "issued_by_profile_id"),
+    ):
+        recorded = _t(table).select(column).eq("material_item_id", material_id).eq("school_id", school_id).execute()
+        history_names.update(_profile_names({str(r.get(column)) for r in list(recorded.data or []) if r.get(column)}))
 
     rows = list((supabase.schema(s).table("stock_in_entries").select("*").eq("material_item_id", material_id).eq("school_id", school_id).execute()).data or [])
     for entry in rows:
@@ -1816,7 +1899,7 @@ def get_material_history(school_id: str, material_id: str) -> list[dict]:
             "material_name": material_name,
             "quantity": int(entry.get("quantity_received") or 0),
             "counterparty": supplier.get("name", "") if supplier else "",
-            "performed_by": entry.get("added_by") or "",
+            "performed_by": history_names.get(str(entry.get("added_by_profile_id")), ""),
             "notes": entry.get("notes") or None,
         })
 
@@ -1834,7 +1917,7 @@ def get_material_history(school_id: str, material_id: str) -> list[dict]:
             "material_name": material_name,
             "quantity": int(entry.get("quantity_issued") or 0),
             "counterparty": batch_name or entry.get("batch_name") or "",
-            "performed_by": entry.get("issued_by") or entry.get("issued_by_profile_id") or "",
+            "performed_by": history_names.get(str(entry.get("issued_by_profile_id")), ""),
             "notes": entry.get("remarks") or None,
         })
 
@@ -1852,7 +1935,7 @@ def get_material_history(school_id: str, material_id: str) -> list[dict]:
             "material_name": material_name,
             "quantity": int(entry.get("quantity_issued") or 0),
             "counterparty": counterparty,
-            "performed_by": entry.get("issued_by") or "",
+            "performed_by": history_names.get(str(entry.get("issued_by_profile_id")), ""),
             "notes": entry.get("remarks") or None,
         })
 
@@ -1906,6 +1989,7 @@ def get_report_data(
             mid: row.get("name", "")
             for mid, row in _select_many("material_items", school_id, material_ids, columns="id,name").items()
         }
+        report_names = _profile_names({str(r.get("added_by_profile_id")) for r in rows if r.get("added_by_profile_id")})
         return [
             {
                 "date": str(r.get("entry_date") or ""),
@@ -1913,7 +1997,7 @@ def get_report_data(
                 "material": materials.get(str(r.get("material_item_id")), ""),
                 "quantity_received": int(r.get("quantity_received") or 0),
                 "entry_type": r.get("entry_type") or "purchase",
-                "added_by": r.get("added_by") or "",
+                "added_by": report_names.get(str(r.get("added_by_profile_id")), ""),
                 "notes": r.get("notes") or "",
             }
             for r in rows
@@ -1982,6 +2066,9 @@ def get_report_data(
             for sid, row in _select_many_public("students", school_id, student_ids, columns="id,full_name").items()
         }
 
+        report_names = _profile_names({
+            str(r.get("issued_by_profile_id")) for r in [*batch_rows, *student_rows] if r.get("issued_by_profile_id")
+        })
         for r in batch_rows:
             result.append({
                 "date": str(r.get("entry_date") or ""),
@@ -1990,7 +2077,7 @@ def get_report_data(
                 "student": "",
                 "material": materials.get(str(r.get("material_item_id")), ""),
                 "quantity_issued": int(r.get("quantity_issued") or 0),
-                "issued_by": r.get("issued_by") or r.get("issued_by_profile_id") or "",
+                "issued_by": report_names.get(str(r.get("issued_by_profile_id")), ""),
                 "remarks": r.get("remarks") or "",
             })
 
@@ -2002,7 +2089,7 @@ def get_report_data(
                 "student": students.get(str(r.get("student_id")), ""),
                 "material": materials.get(str(r.get("material_item_id")), ""),
                 "quantity_issued": int(r.get("quantity_issued") or 0),
-                "issued_by": r.get("issued_by") or r.get("issued_by_profile_id") or "",
+                "issued_by": report_names.get(str(r.get("issued_by_profile_id")), ""),
                 "remarks": r.get("remarks") or "",
             })
 
@@ -2040,7 +2127,7 @@ def get_report_data(
                 "set_name": _get_metadata(r).get("set_text", ""),
                 "set_part_name": _material_category_context(r, categories_by_id).get("set_part_name") or "",
                 "batches": ", ".join(_parse_batch_names(_get_metadata(r))),
-                "unit_type": r.get("unit_type") or "book",
+                "unit_type": _get_metadata(r).get("original_unit_type") or r.get("unit_type") or "book",
                 "price": float(r.get("unit_price") or 0),
                 "current_stock": int(r.get("current_stock") or 0),
                 "distributed": int(r.get("_distributed_total") or r.get("total_distributed") or 0),
@@ -2060,16 +2147,19 @@ def get_report_data(
         if material_id:
             query = query.eq("id", material_id)
         rows = list((query.order("current_stock", desc=False).order("name", desc=False).execute()).data or [])
-        rows = [r for r in rows if int(r.get("current_stock") or 0) <= int(r.get("low_stock_threshold") or 10)]
+        rows = [r for r in rows if int(r.get("current_stock") or 0) <= int(r.get("low_stock_threshold") or 0)]
+        low_categories = {
+            _normalize(row.get("id")): row for row in _list_category_rows(school_id, is_active=None)
+        }
         return [
             {
                 "material": r.get("name") or "",
                 "subject": _get_metadata(r).get("subject_text", ""),
                 "set_name": _get_metadata(r).get("set_text", ""),
-                "set_part_name": _material_category_context(r).get("set_part_name") or "",
+                "set_part_name": _material_category_context(r, low_categories).get("set_part_name") or "",
                 "batches": ", ".join(_parse_batch_names(_get_metadata(r))),
                 "current_stock": int(r.get("current_stock") or 0),
-                "low_stock_threshold": int(r.get("low_stock_threshold") or 10),
+                "low_stock_threshold": int(r.get("low_stock_threshold") or 0),
                 "status": "Low Stock" if int(r.get("current_stock") or 0) > 0 else "Out of Stock",
             }
             for r in rows
