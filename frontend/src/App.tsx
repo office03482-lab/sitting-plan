@@ -3,6 +3,7 @@
  */
 import { Suspense, lazy } from 'react';
 import { BrowserRouter as Router, Navigate, Route, Routes } from 'react-router-dom';
+import { useAuthStore } from '@store/auth';
 
 import { ErrorBoundary } from '@components/ErrorBoundary';
 import Layout from '@components/Layout';
@@ -80,6 +81,12 @@ const SchoolPortalSettingsPage = lazy(() => import('@pages/SchoolPortalSettingsP
 const SchoolPreferencesPage = lazy(() => import('@pages/SchoolPreferencesPage'));
 const SchoolSmsTemplatesPage = lazy(() => import('@pages/SchoolSmsTemplatesPage'));
 const SchoolStorageCenterPage = lazy(() => import('@pages/SchoolStorageCenterPage'));
+
+/** Pages a student does not use: offline exams stay with staff, and "My Learning" is the student's Home. */
+const NotForStudents = ({ children }: { children: JSX.Element }) => {
+  const role = useAuthStore((state) => state.user?.role);
+  return role === 'student' ? <Navigate to="/student/dashboard" replace /> : children;
+};
 
 function RouteFallback() {
   return <LoadingSpinner message="Page load ho rahi hai..." />;
@@ -301,9 +308,11 @@ function AppShell() {
         <Route
           path="/my-learning"
           element={
-            <ProtectedRoute requiredPermissions={['lms.progress', 'lms.manage', 'edupay.parent_portal']}>
-              <MyLearning />
-            </ProtectedRoute>
+            <NotForStudents>
+              <ProtectedRoute requiredPermissions={['lms.progress', 'lms.manage', 'edupay.parent_portal']}>
+                <MyLearning />
+              </ProtectedRoute>
+            </NotForStudents>
           }
         />
         <Route
@@ -373,9 +382,11 @@ function AppShell() {
         <Route
           path="/offline-exams"
           element={
-            <ProtectedRoute requiredPermissions={['offline_exams', 'offline_exams.view', 'offline_exams.manage', 'offline_exams.reports']}>
-              <OfflineExams />
-            </ProtectedRoute>
+            <NotForStudents>
+              <ProtectedRoute requiredPermissions={['offline_exams', 'offline_exams.view', 'offline_exams.manage', 'offline_exams.reports']}>
+                <OfflineExams />
+              </ProtectedRoute>
+            </NotForStudents>
           }
         />
         <Route
@@ -397,9 +408,11 @@ function AppShell() {
         <Route
           path="/offline-exams/details/:examId"
           element={
-            <ProtectedRoute requiredPermissions={['offline_exams', 'offline_exams.view', 'offline_exams.manage', 'offline_exams.reports']}>
-              <OfflineExamDetails />
-            </ProtectedRoute>
+            <NotForStudents>
+              <ProtectedRoute requiredPermissions={['offline_exams', 'offline_exams.view', 'offline_exams.manage', 'offline_exams.reports']}>
+                <OfflineExamDetails />
+              </ProtectedRoute>
+            </NotForStudents>
           }
         />
         <Route

@@ -255,7 +255,7 @@ export default function Courses() {
     <PageShell>
       <Hero
         kicker="Learning Hub"
-        title="Courses"
+        title={canManage ? 'Courses' : 'My Courses'}
         description={
           canManage
             ? 'Build recorded courses with modules, video lessons, notes and assignments for your students.'
@@ -270,9 +270,9 @@ export default function Courses() {
         }
       />
 
-      <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <section className={`grid gap-4 sm:grid-cols-2 ${canManage ? 'xl:grid-cols-4' : 'lg:grid-cols-3'}`}>
         <StatCard label="Courses" value={loading ? '…' : totals.courses} helper={canManage ? `${totals.published} published` : 'Available to you'} icon={BookOpen} tone="indigo" />
-        <StatCard label="Published" value={loading ? '…' : totals.published} helper="Visible to students" icon={PlayCircle} tone="emerald" />
+        {canManage ? <StatCard label="Published" value={loading ? '…' : totals.published} helper="Visible to students" icon={PlayCircle} tone="emerald" /> : null}
         <StatCard label="Lessons" value={loading ? '…' : totals.lessons} helper="Across all courses" icon={Layers} tone="sky" />
         <StatCard label="Assignments" value={loading ? '…' : totals.assignments} helper="Linked to courses" icon={ClipboardList} tone="amber" />
       </section>
@@ -416,7 +416,7 @@ export default function Courses() {
                 {course.thumbnail_url ? <img src={course.thumbnail_url} alt="" className="h-full w-full object-cover" /> : null}
                 <BookOpen size={72} className="absolute -bottom-3 right-3 text-white/20" />
                 <div className="absolute left-4 top-4 flex flex-wrap gap-1.5">
-                  <Pill tone={course.is_published ? 'emerald' : 'amber'}>{course.is_published ? 'Published' : 'Draft'}</Pill>
+                  {canManage ? <Pill tone={course.is_published ? 'emerald' : 'amber'}>{course.is_published ? 'Published' : 'Draft'}</Pill> : null}
                   {course.course_code ? <Pill tone="slate">{course.course_code}</Pill> : null}
                 </div>
               </div>

@@ -460,10 +460,19 @@ export default function Layout({ children }: LayoutProps) {
     },
   ];
 
+  // A student gets four plain stops instead of the staff modules: what to do today, their
+  // courses (lessons and the course's assignments), all their assignments, and their tests.
+  const studentSections: MenuSection[] = [
+    { key: 'student-home', name: 'Home', icon: Home, path: '/student/dashboard' },
+    { key: 'student-courses', name: 'My Courses', icon: BookOpen, path: '/courses', permission: 'lms.view' },
+    { key: 'student-assignments', name: 'Assignments', icon: ClipboardCheck, path: '/assignments', permission: 'lms.assignments' },
+    { key: 'student-tests', name: 'Tests', icon: FileQuestion, path: '/online-tests', permission: ['online_tests.attempt', 'online_tests.view'] },
+  ];
+
   const sections = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
 
-    return rawSections
+    return (user?.role === 'student' ? studentSections : rawSections)
       .map((section) => {
         if (section.key === 'student-portal' && user?.role !== 'student') return null;
         if (section.schoolAdminOnly && !isSchoolAdminUser(user)) return null;

@@ -32,6 +32,7 @@ import type { LmsDashboardCourseSummary, LmsProgressDashboard, LmsRevisionTracke
 import { clampPercent } from '@/utils/lms';
 import LiveClassAlerts from '@components/liveClasses/LiveClassAlerts';
 import TodayClasses from '@components/TodayClasses';
+import StudentNextSteps from '@components/StudentNextSteps';
 
 const formatDate = (value?: string | null, fallback = 'No activity yet') => {
   if (!value) return fallback;
@@ -288,7 +289,12 @@ export default function MyLearning() {
 
       {/* Live classes of the student's own batch: live now (with Join) and today's or tomorrow's. */}
       {!isAdminPreview ? <LiveClassAlerts /> : null}
-      {user?.role === 'student' && !isAdminPreview ? <TodayClasses /> : null}
+      {user?.role === 'student' && !isAdminPreview ? (
+        <>
+          <StudentNextSteps upcomingTests={studentDashboard.upcoming_tests} courseTitles={coursesById} />
+          <TodayClasses />
+        </>
+      ) : null}
 
       <Notice type="error" message={error} onClose={() => setError('')} />
 
@@ -387,6 +393,8 @@ export default function MyLearning() {
         </div>
 
         <div className="grid content-start gap-5">
+          {/* A student already sees upcoming tests in "Do next" at the top of Home. */}
+          {user?.role !== 'student' || isAdminPreview ? (
           <div className={`${cardClass} p-5`}>
             <h2 className="flex items-center gap-2 text-lg font-semibold text-slate-900"><CalendarCheck size={18} className="text-indigo-600" /> Upcoming tests</h2>
             <div className="mt-4 space-y-3">
@@ -403,6 +411,7 @@ export default function MyLearning() {
               )}
             </div>
           </div>
+          ) : null}
 
           <div className={`${cardClass} p-5`}>
             <h2 className="flex items-center gap-2 text-lg font-semibold text-slate-900"><Target size={18} className="text-emerald-600" /> Today's tasks</h2>

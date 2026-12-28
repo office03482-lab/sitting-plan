@@ -259,8 +259,8 @@ export default function OnlineTests() {
   return (
     <PageShell>
       <Hero
-        kicker="Examinations"
-        title="Online Tests"
+        kicker={isStudent ? 'Tests' : 'Examinations'}
+        title={isStudent ? 'My Tests' : 'Online Tests'}
         description={
           isStudent
             ? 'Take the tests assigned to your batch and see your results.'

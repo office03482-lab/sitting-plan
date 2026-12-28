@@ -44,6 +44,7 @@ import { useEffectiveSchoolId } from '@hooks/useEffectiveSchoolId';
 import { apiService, getRequestErrorMessage } from '@services/api';
 import { useRefDataStore } from '@store/referenceData';
 import type { LmsAssignment, LmsCourse, LmsCourseModule, LmsLesson } from '@types';
+import { assignmentDueState } from '@/utils/lms';
 import {
   assignmentDeleteMessage,
   courseDeleteMessage,
@@ -653,12 +654,15 @@ export default function CourseDetail() {
           </>
         }
       >
-        <div className="flex flex-wrap gap-2">
-          <span className={`rounded-full px-3 py-1 text-xs font-semibold ${course.is_published ? 'bg-emerald-400/25 text-white' : 'bg-amber-300/30 text-white'}`}>
-            {course.is_published ? 'Published' : 'Draft - hidden from students'}
-          </span>
-          <span className="rounded-full bg-white/15 px-3 py-1 text-xs font-semibold text-white">{audience}</span>
-        </div>
+        {/* Publish state and audience are for the people who run the course; a student is already in it. */}
+        {canManage ? (
+          <div className="flex flex-wrap gap-2">
+            <span className={`rounded-full px-3 py-1 text-xs font-semibold ${course.is_published ? 'bg-emerald-400/25 text-white' : 'bg-amber-300/30 text-white'}`}>
+              {course.is_published ? 'Published' : 'Draft - hidden from students'}
+            </span>
+            <span className="rounded-full bg-white/15 px-3 py-1 text-xs font-semibold text-white">{audience}</span>
+          </div>
+        ) : null}
       </Hero>
 
       <section className="grid gap-4 sm:grid-cols-3">
@@ -1062,17 +1066,27 @@ export default function CourseDetail() {
             ) : (
               assignments.map((assignment) => {
                 const status = ASSIGNMENT_STATUS[assignment.status] || { label: assignment.status, tone: 'slate' };
+                // A student sees where their own work stands, not whether the teacher published it.
+                const dueState = canManage ? '' : assignmentDueState(assignment.due_at, assignment.submission);
+                const studentState =
+                  dueState === 'graded' ? { label: 'Graded', tone: 'emerald' as const }
+                    : dueState === 'submitted' || dueState === 'late' ? { label: dueState === 'late' ? 'Submitted late' : 'Submitted', tone: 'sky' as const }
+                      : dueState === 'overdue' ? { label: 'Overdue', tone: 'rose' as const }
+                        : { label: 'To do', tone: 'amber' as const };
                 return (
                   <div key={assignment.id} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
                     <div className="flex items-start justify-between gap-2">
                       <p className="font-semibold text-slate-900">{assignment.title}</p>
-                      <Pill tone={status.tone}>{status.label}</Pill>
+                      {canManage ? <Pill tone={status.tone}>{status.label}</Pill> : <Pill tone={studentState.tone}>{studentState.label}</Pill>}
                     </div>
                     {assignment.description ? <p className="mt-1 line-clamp-2 text-sm text-slate-600">{assignment.description}</p> : null}
                     <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500">
                       <span className="inline-flex items-center gap-1"><Clock size={12} /> {formatDateTime(assignment.due_at)}</span>
                       <span>Marks: {assignment.max_score}</span>
                       {canManage ? <span>{assignment.submission_count} submitted</span> : null}
+                      {!canManage && (studentState.label === 'To do' || studentState.label === 'Overdue') ? (
+                        <Link to="/assignments" className="font-semibold text-indigo-700 hover:text-indigo-900">Submit →</Link>
+                      ) : null}
                     </div>
                     {assignment.attachment_url || assignment.reference_files?.length ? (
                       <div className="mt-3 flex flex-wrap gap-2">
