@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Settings, Save, RefreshCw, Building, Mail, Palette, FileText, Shield } from 'lucide-react';
 import { useSettingsStore } from '../store/settings';
-import { apiService } from '../services/api';
+import { apiService, getRequestErrorMessage } from '../services/api';
 import { useEffectiveSchoolId } from '@hooks/useEffectiveSchoolId';
 import { Alert } from '../components/Alert';
 import { LoadingSpinner } from '../components/LoadingSpinner';
@@ -20,50 +20,74 @@ const SettingsPage: React.FC = () => {
 
   const [saving, setSaving] = useState(false);
   const [alert, setAlert] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  // Save and reset stay off until this school's settings have really loaded, so values of
+  // another school (or the blank defaults) can never be written over this school.
+  const [loadFailed, setLoadFailed] = useState(false);
   const diagnostics = getRuntimeDiagnostics();
 
-  useEffect(() => {
-    // Only load from API if backend is available
-    const loadSettingsFromAPI = async () => {
-      try {
-        setLoading(true);
-        const response = await apiService.getSettings();
-        // Update store with API data
-        updateSettings(response.data);
-      } catch (error) {
-        console.warn('Backend not available, using local settings:', error);
-        // Keep default settings, don't show error
-      } finally {
-        setLoading(false);
-      }
-    };
+  const loadSettingsFromAPI = async () => {
+    try {
+      setLoading(true);
+      setLoadFailed(false);
+      resetSettings();
+      const response = await apiService.getSettings();
+      updateSettings(response.data);
+    } catch (error) {
+      setLoadFailed(true);
+      setAlert({ type: 'error', message: getRequestErrorMessage(error, 'Settings could not be loaded. Please try again.') });
+    } finally {
+      setLoading(false);
+    }
+  };
 
-    loadSettingsFromAPI();
+  useEffect(() => {
+    setAlert(null);
+    void loadSettingsFromAPI();
   }, [effectiveSchoolId]);
 
+  useEffect(() => {
+    if (alert?.type !== 'success') return undefined;
+    const timer = window.setTimeout(() => setAlert(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [alert]);
+
   const handleSaveSettings = async () => {
+    if (!settings.name.trim()) {
+      setAlert({ type: 'error', message: 'School name cannot be empty.' });
+      return;
+    }
     try {
       setSaving(true);
-      await apiService.updateSettings(settings);
-      setAlert({ type: 'success', message: 'Settings saved successfully' });
+      const response = await apiService.updateSettings(settings);
+      const saved = (response?.data as { settings?: typeof settings } | undefined)?.settings;
+      if (saved) updateSettings(saved);
+      setAlert({ type: 'success', message: 'Settings saved.' });
     } catch (error) {
-      console.warn('Backend not available, settings saved locally:', error);
-      setAlert({ type: 'success', message: 'Settings saved locally (server not available)' });
+      setAlert({ type: 'error', message: getRequestErrorMessage(error, 'Settings could not be saved. Please try again.') });
     } finally {
       setSaving(false);
     }
   };
 
   const handleResetSettings = async () => {
+    if (!window.confirm(
+      'Reset settings to defaults?\n\nThis clears the school phone, email, address, website, principal name, '
+      + 'established year and batch colours, and sets timezone and date format back to default. '
+      + 'The school name stays. This cannot be undone.',
+    )) {
+      return;
+    }
     try {
-      await apiService.resetSettings();
+      setSaving(true);
+      const response = await apiService.resetSettings();
+      const saved = (response?.data as { settings?: typeof settings } | undefined)?.settings;
       resetSettings();
-      setAlert({ type: 'success', message: 'Settings reset to defaults' });
+      if (saved) updateSettings(saved);
+      setAlert({ type: 'success', message: 'Settings reset to defaults.' });
     } catch (error) {
-      console.warn('Backend not available, settings reset locally:', error);
-      // Fall back to local reset
-      resetSettings();
-      setAlert({ type: 'success', message: 'Settings reset locally (server not available)' });
+      setAlert({ type: 'error', message: getRequestErrorMessage(error, 'Settings could not be reset. Please try again.') });
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -81,14 +105,15 @@ const SettingsPage: React.FC = () => {
         <div className="flex gap-2">
           <button
             onClick={handleResetSettings}
-            className="flex items-center gap-2 px-4 py-2 bg-gray-600 text-white rounded hover:bg-gray-700"
+            disabled={saving || loadFailed}
+            className="flex items-center gap-2 px-4 py-2 bg-gray-600 text-white rounded hover:bg-gray-700 disabled:opacity-50"
           >
             <RefreshCw size={16} />
             Reset to Defaults
           </button>
           <button
             onClick={handleSaveSettings}
-            disabled={saving}
+            disabled={saving || loadFailed}
             className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 disabled:opacity-50"
           >
             <Save size={16} />
@@ -98,12 +123,22 @@ const SettingsPage: React.FC = () => {
       </div>
 
       {alert && (
-        <Alert
-          type={alert.type}
-          message={alert.message}
-          onClose={() => setAlert(null)}
-        />
+        <div className="fixed left-1/2 top-4 z-[90] w-[min(92vw,40rem)] -translate-x-1/2 shadow-2xl" role="status">
+          <Alert
+            type={alert.type}
+            message={alert.message}
+            onClose={() => setAlert(null)}
+          />
+        </div>
       )}
+      {loadFailed ? (
+        <div className="mb-6 flex items-center justify-between gap-3 rounded-lg border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">
+          <span>This school's settings did not load, so saving is turned off.</span>
+          <button type="button" onClick={() => void loadSettingsFromAPI()} className="rounded bg-white px-3 py-1.5 font-semibold text-rose-700 ring-1 ring-rose-200 hover:bg-rose-100">
+            Retry
+          </button>
+        </div>
+      ) : null}
 
       <div className="space-y-8">
         <div className="bg-white rounded-lg shadow p-6">
@@ -179,8 +214,11 @@ const SettingsPage: React.FC = () => {
               </label>
               <input
                 type="number"
-                value={settings.established_year}
-                onChange={(e) => updateSettings({ established_year: parseInt(e.target.value) })}
+                value={settings.established_year || ''}
+                onChange={(e) => {
+                  const year = parseInt(e.target.value, 10);
+                  updateSettings({ established_year: Number.isNaN(year) ? 0 : year });
+                }}
                 className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
                 min="1900"
                 max={new Date().getFullYear()}

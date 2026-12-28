@@ -8,7 +8,8 @@ from typing import Dict, Optional
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
-from app.middleware.auth import get_authenticated_actor_context
+from app.middleware.auth import get_authenticated_actor_context, require_permissions
+from app.models import User
 from app.middleware.tenant_context import TenantContext, get_tenant_context
 from app.services.supabase_admin import get_supabase_admin_client
 
@@ -140,7 +141,10 @@ def _build_school_update_payload(existing_row: dict, settings_data: dict) -> tup
     update_payload: dict = {}
 
     if "name" in settings_data:
-        update_payload["name"] = _normalize_text(settings_data["name"])
+        name = _normalize_text(settings_data["name"])
+        if not name:
+            raise HTTPException(status_code=400, detail="School name cannot be empty")
+        update_payload["name"] = name
     if "phone" in settings_data:
         update_payload["contact_phone"] = _normalize_text(settings_data["phone"]) or None
     if "email" in settings_data:
@@ -198,6 +202,9 @@ def update_settings(
     settings_data: SchoolSettings,
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
+    # Same permission the Settings page needs; without it any signed-in user of the
+    # school could rename the school or change its contact details.
+    _: User = Depends(require_permissions("settings")),
 ):
     school_id = tenant.school_id
     existing_row = _load_school_row(school_id)
@@ -230,6 +237,7 @@ def update_settings(
 def reset_settings(
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
+    _: User = Depends(require_permissions("settings")),
 ):
     school_id = tenant.school_id
     existing_row = _load_school_row(school_id)
