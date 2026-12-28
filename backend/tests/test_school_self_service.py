@@ -86,3 +86,48 @@ def test_portal_settings_show_the_attendance_settings_in_use(monkeypatch):
 
     monkeypatch.setattr(ss, "_schema_table", lambda *_a: _Table(rows=[]))
     assert ss._with_live_attendance_settings("s", {"minimum_attendance_threshold": 75}) == {"minimum_attendance_threshold": 75}
+
+
+def test_the_page_shows_the_school_record_not_an_old_copy():
+    school = {
+        "name": "Aspire IIT",
+        "contact_email": "office@aspire.test",
+        "contact_phone": None,
+        "timezone": "Asia/Kolkata",
+        "metadata": {"app_settings": {"website": "https://new.test", "address": "", "established_year": 2024, "date_format": "YYYY-MM-DD"}},
+    }
+    identity = ss._school_live_identity(school)
+    assert identity["school_name"] == "Aspire IIT"
+    assert identity["website"] == "https://new.test"
+    assert identity["address"] == ""  # cleared on the school record stays cleared
+    assert identity["phone"] == ""
+    assert identity["established_year"] == 2024
+    assert "principal_name" not in identity  # never set there: the profile copy is kept
+    assert ss._school_live_preferences(school) == {"timezone": "Asia/Kolkata", "date_format": "YYYY-MM-DD"}
+
+
+def test_saving_a_new_website_writes_the_new_value_to_the_school(monkeypatch):
+    synced = {}
+    monkeypatch.setattr(ss, "_upsert_profile_row", lambda *_a, **_k: {"branding": {}})
+    monkeypatch.setattr(ss, "_public_table", lambda _name: _Table())
+    monkeypatch.setattr(ss, "_record_audit", lambda *_a, **_k: None)
+    # The profile read still shows the old website from the school record.
+    monkeypatch.setattr(
+        ss,
+        "get_school_self_service_profile",
+        lambda *_a, **_k: {"branding": {"school_name": "Aspire", "website": "https://old.test"}, "preferences": {}},
+    )
+    monkeypatch.setattr(ss, "_sync_school_row", lambda _sid, **kwargs: synced.update(kwargs))
+
+    ss._update_profile_section("s", "branding", {"website": "https://new.test", "established_year": 2023}, actor_profile_id=None, action="x")
+
+    assert synced["branding"]["website"] == "https://new.test"
+    assert synced["branding"]["established_year"] == 2023
+
+
+def test_established_year_is_written_to_the_school(monkeypatch):
+    writes = []
+    monkeypatch.setattr(ss, "_load_school_row", lambda _sid: dict(SCHOOL))
+    monkeypatch.setattr(ss, "_public_table", lambda _name: _Table(sink=writes))
+    ss._sync_school_row("s", branding={"school_name": "Aspire", "established_year": "2019"}, preferences={})
+    assert writes[-1]["metadata"]["app_settings"]["established_year"] == 2019

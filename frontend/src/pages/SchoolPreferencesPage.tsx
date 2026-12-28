@@ -2,10 +2,15 @@ import { useEffect, useState } from 'react';
 
 import { apiService, getRequestErrorMessage } from '@services/api';
 import type { SchoolSelfServiceProfile } from '@types';
+import { useAuth } from '@/contexts/AuthProvider';
+import { getRuntimeDiagnostics } from '../lib/runtimeConfig';
 
 const INPUT = 'w-full rounded-2xl border border-slate-300 px-4 py-3 text-sm outline-none transition focus:border-cyan-500';
 
 export default function SchoolPreferencesPage() {
+  const { user } = useAuth();
+  const isPlatformAdmin = user?.role_key === 'platform_admin';
+  const diagnostics = isPlatformAdmin ? getRuntimeDiagnostics() : null;
   const [profile, setProfile] = useState<SchoolSelfServiceProfile | null>(null);
   const [preferences, setPreferences] = useState<Record<string, unknown>>({});
   const [domainSettings, setDomainSettings] = useState<Record<string, unknown>>({});
@@ -116,6 +121,33 @@ export default function SchoolPreferencesPage() {
         {message ? <p className="mt-4 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">{message}</p> : null}
         {error ? <p className="mt-4 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">{error}</p> : null}
       </section>
+
+      {diagnostics ? (
+        <section className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
+          <h2 className="text-lg font-bold text-slate-900">Runtime Connectivity</h2>
+          <p className="mt-1 text-xs text-slate-500">Shown to the Platform Admin only.</p>
+          <div className="mt-4 grid gap-4 text-sm md:grid-cols-2">
+            <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
+              <p className="font-semibold text-slate-900">API Mode</p>
+              <p className="mt-1 text-slate-700">{diagnostics.apiMode}</p>
+              <p className="mt-2 text-xs text-slate-500">Base: {diagnostics.apiBaseLabel}</p>
+              <p className="mt-1 text-xs text-slate-500">Proxy Target: {diagnostics.proxyTargetLabel}</p>
+            </div>
+            <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
+              <p className="font-semibold text-slate-900">Supabase</p>
+              <p className={`mt-1 ${diagnostics.supabaseConfigured ? 'text-emerald-700' : 'text-rose-700'}`}>
+                {diagnostics.supabaseConfigured ? 'Configured' : 'Missing env configuration'}
+              </p>
+              <p className="mt-2 text-xs text-slate-500">Host: {diagnostics.hostname || 'Unknown host'}</p>
+            </div>
+          </div>
+          {diagnostics.warnings.length > 0 ? (
+            <ul className="mt-4 list-disc rounded-2xl border border-amber-200 bg-amber-50 p-4 pl-8 text-sm text-amber-800">
+              {diagnostics.warnings.map((warning) => <li key={warning}>{warning}</li>)}
+            </ul>
+          ) : null}
+        </section>
+      ) : null}
     </div>
   );
 }

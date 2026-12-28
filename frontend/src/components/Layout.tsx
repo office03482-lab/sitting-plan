@@ -23,7 +23,6 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Search,
-  Settings,
   ShieldCheck,
   SlidersHorizontal,
   UserCheck,
@@ -402,10 +401,11 @@ export default function Layout({ children }: LayoutProps) {
       key: 'school-self-service',
       name: 'School Self-Service',
       icon: SlidersHorizontal,
-      permission: 'school_self_service',
+      // School settings now live here (the old Settings page was merged in).
+      permission: ['school_self_service', 'settings'],
       children: [
-        { name: 'School Branding', path: '/school-self-service/branding', permission: 'school_self_service.branding' },
-        { name: 'School Preferences', path: '/school-self-service/preferences', permission: 'school_self_service.preferences' },
+        { name: 'School Branding', path: '/school-self-service/branding', permission: ['school_self_service.branding', 'settings'] },
+        { name: 'School Preferences', path: '/school-self-service/preferences', permission: ['school_self_service.preferences', 'settings'] },
         { name: 'Portal Settings', path: '/school-self-service/portal-settings', permission: 'school_self_service.portal_settings' },
         { name: 'Email Templates', path: '/school-self-service/email-templates', permission: 'school_self_service.email_templates' },
         { name: 'SMS / WhatsApp', path: '/school-self-service/messaging-templates', permission: 'school_self_service.messaging_templates' },
@@ -441,13 +441,6 @@ export default function Layout({ children }: LayoutProps) {
       icon: FileBarChart2,
       permission: 'admin_office.reports',
       children: [{ name: 'Reports', path: '/reports', permission: 'admin_office.reports' }],
-    },
-    {
-      key: 'settings',
-      name: 'Settings',
-      icon: Settings,
-      permission: 'settings',
-      children: [{ name: 'System Settings', path: '/settings', permission: 'settings' }],
     },
     {
       key: 'security',

@@ -23,6 +23,7 @@ class SchoolBrandingPayload(BaseModel):
     phone: str | None = None
     address: str | None = None
     principal_name: str | None = None
+    established_year: int | None = None
     primary_color: str | None = None
     secondary_color: str | None = None
     accent_color: str | None = None

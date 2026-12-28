@@ -57,7 +57,6 @@ const Reports = lazy(() => import('@pages/Reports'));
 const RoomConfiguration = lazy(() => import('@pages/RoomConfiguration'));
 const SeatingGeneration = lazy(() => import('@pages/SeatingGeneration'));
 const SeatingPlanManagement = lazy(() => import('@pages/SeatingPlanManagement'));
-const Settings = lazy(() => import('@pages/Settings'));
 const SecuritySessionsPage = lazy(() => import('@pages/SecuritySessionsPage'));
 const StaffBulkUpload = lazy(() => import('@pages/StaffBulkUpload'));
 const StaffDirectory = lazy(() => import('@pages/StaffDirectory'));
@@ -461,16 +460,12 @@ function AppShell() {
         />
         <Route
           path="/settings"
-          element={
-            <ProtectedRoute requiredPermissions={['settings']}>
-              <Settings />
-            </ProtectedRoute>
-          }
+          element={<Navigate to="/school-self-service/branding" replace />}
         />
         <Route
           path="/school-self-service/branding"
           element={
-            <SchoolAdminRoute requiredPermissions={['school_self_service', 'school_self_service.branding']}>
+            <SchoolAdminRoute requiredPermissions={['school_self_service', 'school_self_service.branding', 'settings']}>
               <SchoolBrandingPage />
             </SchoolAdminRoute>
           }
@@ -478,7 +473,7 @@ function AppShell() {
         <Route
           path="/school-self-service/preferences"
           element={
-            <SchoolAdminRoute requiredPermissions={['school_self_service', 'school_self_service.preferences']}>
+            <SchoolAdminRoute requiredPermissions={['school_self_service', 'school_self_service.preferences', 'settings']}>
               <SchoolPreferencesPage />
             </SchoolAdminRoute>
           }

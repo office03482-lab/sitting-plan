@@ -53,6 +53,9 @@ def require_school_admin_user(user: User = Depends(get_authenticated_user)) -> U
         or role_key == "school_admin"
         or (getattr(user, "role", None) == UserRole.ADMIN and role_key != "platform_admin")
         or user_has_permission(user, "school_self_service")
+        # The old Settings page was merged into School Self-Service: whoever could edit
+        # school settings keeps access here.
+        or user_has_permission(user, "settings")
     ):
         return user
     raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only School Admin can manage school self-service settings")

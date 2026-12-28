@@ -20,6 +20,7 @@ const BRANDING_FIELDS: Array<{ key: string; label: string; readOnly?: boolean }>
   { key: 'email', label: 'School Email' },
   { key: 'phone', label: 'School Phone' },
   { key: 'principal_name', label: 'Principal Name' },
+  { key: 'established_year', label: 'Established Year' },
   { key: 'address', label: 'School Address' },
   { key: 'welcome_message', label: 'Welcome Message' },
   { key: 'footer_text', label: 'Footer Text' },
@@ -264,7 +265,9 @@ export default function SchoolBrandingPage() {
     if (!selectedSchoolId) return false;
     try {
       setSaving(true);
-      const response = await apiService.updateSchoolBranding(form, selectedSchoolId);
+      const year = Number.parseInt(String(form.established_year ?? ''), 10);
+      const payload = { ...form, established_year: Number.isNaN(year) ? null : year };
+      const response = await apiService.updateSchoolBranding(payload, selectedSchoolId);
       apiService.clearSchoolBrandingCache();
       setProfile(response.data);
       setForm(response.data.branding || {});
@@ -446,6 +449,9 @@ export default function SchoolBrandingPage() {
                     {label}{readOnly ? ' (fixed)' : ''}
                   </span>
                   <input
+                    type={key === 'established_year' ? 'number' : 'text'}
+                    min={key === 'established_year' ? 1800 : undefined}
+                    max={key === 'established_year' ? new Date().getFullYear() : undefined}
                     value={String(form[key] || '')}
                     onChange={(event) => updateField(key, event.target.value)}
                     placeholder={label}

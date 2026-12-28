@@ -406,6 +406,46 @@ def _backup_history(school_id: str) -> dict[str, Any]:
     return {"items": items, "total_count": len(items)}
 
 
+def _year_or_none(value: Any) -> int | None:
+    try:
+        year = int(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+    return year if 1800 <= year <= 2200 else None
+
+
+def _school_live_identity(school: dict[str, Any]) -> dict[str, Any]:
+    """School identity as stored on the school record. Self-Service is the one place these are
+    edited (it writes them back to the school record on save), and the school record is what
+    the rest of the app reads, so the page always shows that live value."""
+    metadata = _json_dict(school.get("metadata"))
+    app_settings = _json_dict(metadata.get("app_settings"))
+    live: dict[str, Any] = {
+        "email": _normalize(school.get("contact_email")),
+        "phone": _normalize(school.get("contact_phone")),
+    }
+    if _normalize(school.get("name")):
+        live["school_name"] = _normalize(school.get("name"))
+    for key in ("address", "website", "principal_name"):
+        if key in app_settings:
+            live[key] = _normalize(app_settings.get(key))
+    year = _year_or_none(app_settings.get("established_year"))
+    if year:
+        live["established_year"] = year
+    return live
+
+
+def _school_live_preferences(school: dict[str, Any]) -> dict[str, Any]:
+    metadata = _json_dict(school.get("metadata"))
+    app_settings = _json_dict(metadata.get("app_settings"))
+    live: dict[str, Any] = {}
+    if _normalize(school.get("timezone")):
+        live["timezone"] = _normalize(school.get("timezone"))
+    if _normalize(app_settings.get("date_format")):
+        live["date_format"] = _normalize(app_settings.get("date_format"))
+    return live
+
+
 def _sync_school_row(
     school_id: str,
     *,
@@ -430,6 +470,7 @@ def _sync_school_row(
             "address": branding.get("address"),
             "website": branding.get("website"),
             "principal_name": branding.get("principal_name"),
+            "established_year": _year_or_none(branding.get("established_year")),
             "timezone": preferences.get("timezone") or school.get("timezone"),
             "date_format": preferences.get("date_format"),
         },
@@ -489,10 +530,12 @@ def get_school_self_service_profile(school_id: str, *, actor_profile_id: str | N
         ),
         _branding_from_assets(assets),
     )
+    branding.update(_school_live_identity(school))
     portal_settings = _merge_dict(deepcopy(DEFAULT_PORTAL_SETTINGS), _json_dict(row.get("portal_settings")))
     portal_settings["attendance_rules"] = _with_live_attendance_settings(school_id, portal_settings.get("attendance_rules"))
     domain_settings = _merge_dict(deepcopy(DEFAULT_DOMAIN_SETTINGS), _json_dict(row.get("domain_settings")))
     preferences = _merge_dict(deepcopy(DEFAULT_PREFERENCES), _json_dict(row.get("preferences")))
+    preferences.update(_school_live_preferences(school))
     email_templates = _merge_dict(deepcopy(DEFAULT_EMAIL_TEMPLATES), _json_dict(row.get("email_templates")))
     messaging_templates = _merge_dict(deepcopy(DEFAULT_MESSAGING_TEMPLATES), _json_dict(row.get("messaging_templates")))
     storage = _storage_overview(school_id)
@@ -539,10 +582,13 @@ def _update_profile_section(
     ).eq("school_id", school_id).execute()
     if column in {"branding", "preferences"}:
         current = get_school_self_service_profile(school_id, actor_profile_id=actor_profile_id)
+        # The profile read shows the school record's (still old) values for the shared fields,
+        # so what the admin just sent goes on top before it is written to the school record.
+        sent = {key: value for key, value in payload.items() if value is not None}
         _sync_school_row(
             school_id,
-            branding=current["branding"],
-            preferences=current["preferences"],
+            branding={**current["branding"], **(sent if column == "branding" else {})},
+            preferences={**current["preferences"], **(sent if column == "preferences" else {})},
             sent=payload if column == "branding" else None,
         )
     elif column == "portal_settings" and isinstance(payload.get("attendance_rules"), dict):

@@ -649,9 +649,9 @@ export default function Dashboard() {
     {
       key: 'settings',
       visible: canViewSettings,
-      title: 'Settings',
-      subtitle: 'System preferences',
-      path: '/settings',
+      title: 'School Settings',
+      subtitle: 'Branding & preferences',
+      path: '/school-self-service/branding',
       icon: Settings,
       tone: 'slate' as Tone,
     },
