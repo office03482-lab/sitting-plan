@@ -421,7 +421,9 @@ function AppShell() {
         <Route
           path="/question-bank"
           element={
-            <ProtectedRoute requiredPermissions={['online_tests', 'online_tests.manage']}>
+            /* The bank holds every answer key: only test builders (online_tests.manage, as the API asks).
+               A plain 'online_tests' would also let a student with online_tests.attempt in. */
+            <ProtectedRoute requiredPermissions={['online_tests.manage']}>
               <QuestionBankList />
             </ProtectedRoute>
           }

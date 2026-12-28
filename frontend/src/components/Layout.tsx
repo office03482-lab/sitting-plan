@@ -217,10 +217,14 @@ export default function Layout({ children }: LayoutProps) {
     }
   }, [setSchoolBranding]);
 
+  // A platform admin's branding follows the school picked for the workspace; everyone else
+  // (school admin, teacher, student, parent) sees their own school's name and logo.
+  const brandingSchoolId = activeSchoolId || (!isPlatformAdmin && user?.school_id ? String(user.school_id) : '');
+
   useEffect(() => {
     const controller = new AbortController();
-    if (activeSchoolId) {
-      void fetchBranding(activeSchoolId, controller.signal);
+    if (brandingSchoolId) {
+      void fetchBranding(brandingSchoolId, controller.signal);
     } else {
       brandingFetchKeyRef.current = null;
       setSchoolBranding(null);
@@ -233,7 +237,7 @@ export default function Layout({ children }: LayoutProps) {
     return () => {
       controller.abort();
     };
-  }, [activeSchoolId, fetchBranding, setSchoolBranding]);
+  }, [brandingSchoolId, fetchBranding, setSchoolBranding]);
 
   const canAccess = (permission?: string | string[], roles?: UserRole[]) =>
     authCanAccess({
@@ -302,7 +306,8 @@ export default function Layout({ children }: LayoutProps) {
         {
           name: 'Question Bank',
           path: '/question-bank',
-          permission: ['online_tests', 'online_tests.manage'],
+          // Only test builders: 'online_tests' alone would match a student's online_tests.attempt.
+          permission: ['online_tests.manage'],
         },
         {
           name: 'Online Tests',
@@ -864,7 +869,11 @@ export default function Layout({ children }: LayoutProps) {
                       ? activeSchoolId
                         ? 'School Workspace'
                         : 'Platform Workspace'
-                      : 'School Workspace'}
+                      : user?.role === 'student'
+                        ? 'Student Portal'
+                        : user?.role_key === 'parent'
+                          ? 'Parent Portal'
+                          : 'School Workspace'}
                   </p>
                 </div>
               )}
