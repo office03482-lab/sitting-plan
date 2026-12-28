@@ -4,6 +4,7 @@ import { CreditCard, IndianRupee, CheckCircle2, AlertCircle, Clock } from 'lucid
 import { Alert } from '@components/Alert';
 import { LoadingSpinner } from '@components/LoadingSpinner';
 import { useAuth } from '@/contexts/AuthProvider';
+import { ParentStudentPicker, PickStudentPrompt, useIsParentPortalAdmin, useParentPortalAdminStudent } from '@components/ParentStudentPicker';
 import { apiService, getRequestErrorMessage } from '@services/api';
 import type { ParentPortalFeesChild } from '@types';
 
@@ -13,6 +14,10 @@ const LOADING_TIMEOUT_MS = 30_000;
 export default function ParentFees() {
   const { authReady, sessionReady, schoolContextReady, session } = useAuth();
   const canRun = authReady && sessionReady && schoolContextReady && !!session;
+
+  const adminMode = useIsParentPortalAdmin();
+  const [adminStudent, setAdminStudent] = useParentPortalAdminStudent();
+  const adminStudentId = adminMode ? adminStudent?.student_id : undefined;
 
   const [children, setChildren] = useState<ParentPortalFeesChild[]>([]);
   const [selectedChildId, setSelectedChildId] = useState('');
@@ -39,13 +44,19 @@ export default function ParentFees() {
     }
     if (timeoutRef.current) clearTimeout(timeoutRef.current);
     void loadData();
-  }, [canRun]);
+  }, [canRun, adminMode, adminStudentId]);
 
   const loadData = async () => {
     try {
       setLoading(true);
       setError('');
-      const res = await apiService.getParentPortalFees();
+      if (adminMode && !adminStudentId) {
+        // Admin: nothing to load until a student is searched and picked.
+        setChildren([]);
+        setLoading(false);
+        return;
+      }
+      const res = await apiService.getParentPortalFees(adminStudentId);
       const data = res.data;
       if (!mountedRef.current) return;
       setChildren(Array.isArray(data.children) ? data.children : []);
@@ -72,7 +83,7 @@ export default function ParentFees() {
           <h1 className="text-2xl font-bold text-slate-900">Fee Status</h1>
           <p className="mt-1 text-sm text-slate-500">Track your child's fee payments</p>
         </div>
-        {children.length > 1 && (
+        {adminMode ? <ParentStudentPicker value={adminStudent} onChange={setAdminStudent} /> : children.length > 1 && (
           <select value={selectedChildId} onChange={(e) => setSelectedChildId(e.target.value)}
             className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-semibold">
             {children.map((c) => (
@@ -84,7 +95,7 @@ export default function ParentFees() {
 
       {error ? <Alert type="error" message={error} onClose={() => setError('')} /> : null}
 
-      {!child || !fee || fee.status === 'unavailable' ? (
+      {adminMode && !adminStudentId ? <PickStudentPrompt /> : !child || !fee || fee.status === 'unavailable' ? (
         <section className={cardClass}>
           <div className="mt-6 flex flex-col items-center py-8 text-center">
             <CreditCard className="h-12 w-12 text-slate-300" />

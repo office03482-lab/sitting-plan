@@ -325,7 +325,12 @@ def get_dashboard(school_id: str, *, profile_id: str | None, user_email: str | N
                 "generated_at": _now().isoformat(),
             }
         raise
+    return get_dashboard_for_students(school_id, linked)
 
+
+def get_dashboard_for_students(school_id: str, linked: list[dict[str, Any]], *, role: str = "parent") -> dict[str, Any]:
+    """Dashboard cards for the given students (a parent's linked children, or the one
+    student an admin picked in the Parent Portal search)."""
     student_ids = [_normalize(s.get("id")) for s in linked if _normalize(s.get("id"))]
 
     attendance_by_student = _batch_load_attendance(school_id, student_ids, days=180)
@@ -349,7 +354,7 @@ def get_dashboard(school_id: str, *, profile_id: str | None, user_email: str | N
         ))
 
     return {
-        "role": "parent",
+        "role": role,
         "academic_health_score": 0,
         "risk_level": "low",
         "children": children,

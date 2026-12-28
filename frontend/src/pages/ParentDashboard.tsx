@@ -4,6 +4,7 @@ import { BookOpen, CalendarCheck, CreditCard, GraduationCap, TrendingUp, Clipboa
 import { Alert } from '@components/Alert';
 import { LoadingSpinner } from '@components/LoadingSpinner';
 import { useAuth } from '@/contexts/AuthProvider';
+import { ParentStudentPicker, PickStudentPrompt, useIsParentPortalAdmin, useParentPortalAdminStudent } from '@components/ParentStudentPicker';
 import {
   apiService,
   getMissingSchoolContextMessage,
@@ -20,6 +21,7 @@ type ParentDashboardViewState =
   | 'unauthorized'
   | 'session_expired'
   | 'school_context_unavailable'
+  | 'pick_student'
   | 'error';
 
 export default function ParentDashboard() {
@@ -34,6 +36,9 @@ export default function ParentDashboard() {
     authError,
   } = useAuth();
   const canRun = authReady && sessionReady && schoolContextReady && !!session;
+  const adminMode = useIsParentPortalAdmin();
+  const [adminStudent, setAdminStudent] = useParentPortalAdminStudent();
+  const adminStudentId = adminMode ? adminStudent?.student_id : undefined;
 
   const [children, setChildren] = useState<ParentPortalChildDashboard[]>([]);
   const [selectedChildId, setSelectedChildId] = useState<string>('');
@@ -63,16 +68,23 @@ export default function ParentDashboard() {
       return;
     }
     void loadDashboard();
-  }, [authError, authLoading, authReady, initialized, schoolContextReady, session, user]);
+  }, [authError, authLoading, authReady, initialized, schoolContextReady, session, user, adminMode, adminStudentId]);
 
   const loadDashboard = async () => {
     if (!canRun) {
       return;
     }
+    if (adminMode && !adminStudentId) {
+      // Admin: the dashboard waits until a student is searched and picked.
+      setChildren([]);
+      setError('');
+      setViewState('pick_student');
+      return;
+    }
     try {
       setViewState('loading');
       setError('');
-      const res = await apiService.getParentPortalDashboard();
+      const res = await apiService.getParentPortalDashboard(adminStudentId);
       const data = res.data;
       const nextChildren = Array.isArray(data.children) ? data.children : [];
       setChildren(nextChildren);
@@ -124,9 +136,29 @@ export default function ParentDashboard() {
     return <LoadingSpinner message="Loading parent dashboard..." />;
   }
 
+  if (viewState === 'pick_student') {
+    return (
+      <div className="space-y-6 p-4 md:p-6">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h1 className="text-2xl font-bold text-slate-900">Parent Dashboard</h1>
+            <p className="mt-1 text-sm text-slate-500">See the Parent Portal the way a student's parent sees it</p>
+          </div>
+          <ParentStudentPicker value={adminStudent} onChange={setAdminStudent} />
+        </div>
+        <PickStudentPrompt />
+      </div>
+    );
+  }
+
   if (viewState !== 'success') {
     return (
       <div className="space-y-6 p-4 md:p-6">
+        {adminMode ? (
+          <div className="flex justify-end">
+            <ParentStudentPicker value={adminStudent} onChange={setAdminStudent} />
+          </div>
+        ) : null}
         <section className={cardClass}>
           <h1 className="text-2xl font-bold text-slate-900">Parent Dashboard</h1>
           <p className="mt-2 text-sm text-slate-500">
@@ -162,7 +194,7 @@ export default function ParentDashboard() {
           <h1 className="text-2xl font-bold text-slate-900">Parent Dashboard</h1>
           <p className="mt-1 text-sm text-slate-500">Your child's progress at a glance</p>
         </div>
-        {children.length > 1 && (
+        {adminMode ? <ParentStudentPicker value={adminStudent} onChange={setAdminStudent} /> : children.length > 1 && (
           <select
             value={selectedChildId}
             onChange={(e) => setSelectedChildId(e.target.value)}
@@ -211,6 +243,10 @@ export default function ParentDashboard() {
               <CreditCard className="h-5 w-5 text-slate-600" />
               <h3 className="text-lg font-semibold text-slate-900">Fee Status</h3>
             </div>
+            {selectedChild.fee_status.status === 'unavailable' || (!selectedChild.fee_status.total_fee && !selectedChild.fee_status.paid_amount) ? (
+              <p className="mt-4 text-sm text-slate-500">No fee information yet. It will appear here once the school adds fees.</p>
+            ) : (
+            <>
             <div className="mt-4 grid gap-4 sm:grid-cols-3">
               <FeeBar label="Total Fee" amount={selectedChild.fee_status.total_fee} />
               <FeeBar label="Paid" amount={selectedChild.fee_status.paid_amount} />
@@ -221,6 +257,8 @@ export default function ParentDashboard() {
                 style={{ width: `${selectedChild.fee_status.payment_percentage}%` }} />
             </div>
             <p className="mt-2 text-xs text-slate-500">{selectedChild.fee_status.payment_percentage}% paid</p>
+            </>
+            )}
           </section>
 
           {/* Upcoming Tests */}

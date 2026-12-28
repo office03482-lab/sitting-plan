@@ -5,6 +5,7 @@ import axios from 'axios';
 import { Alert } from '@components/Alert';
 import { LoadingSpinner } from '@components/LoadingSpinner';
 import { useAuth } from '@/contexts/AuthProvider';
+import { ParentStudentPicker, PickStudentPrompt, useIsParentPortalAdmin, useParentPortalAdminStudent } from '@components/ParentStudentPicker';
 import { apiService, getRequestErrorMessage } from '@services/api';
 import type { ParentPortalAttendanceChild, ParentPortalMonthlyAttendance } from '@types';
 
@@ -14,6 +15,10 @@ const LOADING_TIMEOUT_MS = 30_000;
 export default function ParentAttendance() {
   const { authReady, sessionReady, schoolContextReady, session } = useAuth();
   const canRun = authReady && sessionReady && schoolContextReady && !!session;
+
+  const adminMode = useIsParentPortalAdmin();
+  const [adminStudent, setAdminStudent] = useParentPortalAdminStudent();
+  const adminStudentId = adminMode ? adminStudent?.student_id : undefined;
 
   const [children, setChildren] = useState<ParentPortalAttendanceChild[]>([]);
   const [selectedChildId, setSelectedChildId] = useState('');
@@ -44,13 +49,19 @@ export default function ParentAttendance() {
       if (timeoutRef.current) clearTimeout(timeoutRef.current);
       requestRef.current?.abort();
     };
-  }, [canRun]);
+  }, [canRun, adminMode, adminStudentId]);
 
   const loadData = async () => {
     if (timeoutRef.current) clearTimeout(timeoutRef.current);
     requestRef.current?.abort();
     const controller = new AbortController();
     requestRef.current = controller;
+    if (adminMode && !adminStudentId) {
+      // Admin: nothing to load until a student is searched and picked.
+      setChildren([]);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError('');
     timeoutRef.current = setTimeout(() => {
@@ -61,7 +72,7 @@ export default function ParentAttendance() {
       }
     }, LOADING_TIMEOUT_MS);
     try {
-      const res = await apiService.getParentPortalAttendance(undefined, { signal: controller.signal });
+      const res = await apiService.getParentPortalAttendance(adminStudentId, { signal: controller.signal });
       if (timeoutRef.current) clearTimeout(timeoutRef.current);
       const data = res.data;
       if (!mountedRef.current) return;
@@ -92,7 +103,7 @@ export default function ParentAttendance() {
           <h1 className="text-2xl font-bold text-slate-900">Attendance Center</h1>
           <p className="mt-1 text-sm text-slate-500">Track attendance trends and monthly breakdown</p>
         </div>
-        {children.length > 1 && (
+        {adminMode ? <ParentStudentPicker value={adminStudent} onChange={setAdminStudent} /> : children.length > 1 && (
           <select value={selectedChildId} onChange={(e) => setSelectedChildId(e.target.value)}
             className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-semibold">
             {children.map((c) => (
@@ -114,6 +125,8 @@ export default function ParentAttendance() {
           </button>
         </div>
       ) : null}
+
+      {adminMode && !adminStudentId ? <PickStudentPrompt /> : null}
 
       {child && (
         <>

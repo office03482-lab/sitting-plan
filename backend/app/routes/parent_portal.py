@@ -119,15 +119,40 @@ def _require_visible_student(
 
 # ─── Multi-Child Support (Phase 7) ─────────────────────────────────────
 
+def _is_admin_view(context: PermissionScopeContext, user: User) -> bool:
+    return bool(context.is_school_wide) and (_is_school_admin_user(user) or is_platform_admin_user(user))
+
+
+def _search_school_students(school_id: str, search: str, limit: int) -> list[dict]:
+    """Admin search in the Parent Portal: active students by name, roll or admission number, or class."""
+    # Characters that would break the PostgREST or() filter are dropped from the search text.
+    text = "".join(ch for ch in search.strip() if ch not in ",()*%\\\"")[:60]
+    query = (
+        get_supabase_admin_client()
+        .table("students")
+        .select("id,school_id,profile_id,batch_id,full_name,class_name,section,guardian_name,guardian_phone,roll_number,metadata")
+        .eq("school_id", school_id)
+        .eq("is_active", True)
+    )
+    if text:
+        query = query.or_(f"full_name.ilike.*{text}*,roll_number.ilike.*{text}*,admission_no.ilike.*{text}*,class_name.ilike.*{text}*")
+    return [dict(row) for row in list(query.order("full_name").limit(limit).execute().data or [])]
+
+
 @router.get("/children")
 def api_list_children(
+    search: str | None = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=200),
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
     user: User = Depends(require_parent_view_user),
     scope_context: PermissionScopeContext = Depends(require_parent_scope),
 ):
     school_id = tenant.school_id
-    visible_students = _load_visible_students(school_id, scope_context, actor, user)
+    if search is not None and _is_admin_view(scope_context, user):
+        visible_students = _search_school_students(school_id, search, limit)
+    else:
+        visible_students = _load_visible_students(school_id, scope_context, actor, user)
     return [
         {
             "student_id": _normalize_scope_value(student.get("id")),
@@ -144,12 +169,17 @@ def api_list_children(
 
 @router.get("/dashboard")
 def api_get_dashboard(
+    student_id: str | None = Query(default=None),
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
     user: User = Depends(require_parent_view_user),
     scope_context: PermissionScopeContext = Depends(require_parent_scope),
 ):
     school_id = tenant.school_id
+    if student_id and _is_admin_view(scope_context, user):
+        # Admin looking at one searched student; parents keep their linked-children dashboard.
+        students = _load_visible_students(school_id, scope_context, actor, user, student_id=student_id)
+        return parent_portal_service.get_dashboard_for_students(school_id, students, role="admin")
     profile_id = str(actor.get("profile_id") or "").strip() or None
     user_email = str(getattr(user, "email", "") or actor.get("email") or "").strip() or None
     return parent_portal_service.get_dashboard(school_id, profile_id=profile_id, user_email=user_email)

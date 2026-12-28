@@ -2705,12 +2705,17 @@ class ApiService {
 
   // ─── Parent Portal ─────────────────────────────────────────────────
 
-  async getParentPortalChildren(options?: { signal?: AbortSignal }) {
-    return this.api.get<import('@types').ParentPortalChild[]>('/parent/children', { signal: options?.signal });
+  async getParentPortalChildren(options?: { signal?: AbortSignal; search?: string; limit?: number }) {
+    const params: Record<string, string | number> = {};
+    if (options?.search !== undefined) params.search = options.search;
+    if (options?.limit) params.limit = options.limit;
+    return this.api.get<import('@types').ParentPortalChild[]>('/parent/children', { params, signal: options?.signal });
   }
 
-  async getParentPortalDashboard() {
-    return this.api.get<import('@types').ParentPortalDashboardResponse>('/parent/dashboard');
+  async getParentPortalDashboard(studentId?: string) {
+    return this.api.get<import('@types').ParentPortalDashboardResponse>('/parent/dashboard', {
+      params: studentId ? { student_id: studentId } : {},
+    });
   }
 
   async getParentPortalAcademicProgress(studentId?: string) {

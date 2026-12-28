@@ -4,6 +4,7 @@ import { AlertTriangle, Bell, BookOpen, Calendar, CreditCard, TrendingDown } fro
 import { Alert } from '@components/Alert';
 import { LoadingSpinner } from '@components/LoadingSpinner';
 import { useAuth } from '@/contexts/AuthProvider';
+import { ParentStudentPicker, PickStudentPrompt, useIsParentPortalAdmin, useParentPortalAdminStudent } from '@components/ParentStudentPicker';
 import { apiService, getRequestErrorMessage } from '@services/api';
 import type { ParentPortalAlertChild, ParentPortalAlertItem } from '@types';
 
@@ -13,6 +14,10 @@ const LOADING_TIMEOUT_MS = 30_000;
 export default function ParentAlerts() {
   const { authReady, sessionReady, schoolContextReady, session } = useAuth();
   const canRun = authReady && sessionReady && schoolContextReady && !!session;
+
+  const adminMode = useIsParentPortalAdmin();
+  const [adminStudent, setAdminStudent] = useParentPortalAdminStudent();
+  const adminStudentId = adminMode ? adminStudent?.student_id : undefined;
 
   const [children, setChildren] = useState<ParentPortalAlertChild[]>([]);
   const [selectedChildId, setSelectedChildId] = useState('');
@@ -39,13 +44,19 @@ export default function ParentAlerts() {
     }
     if (timeoutRef.current) clearTimeout(timeoutRef.current);
     void loadData();
-  }, [canRun]);
+  }, [canRun, adminMode, adminStudentId]);
 
   const loadData = async () => {
     try {
       setLoading(true);
       setError('');
-      const res = await apiService.getParentPortalAlerts();
+      if (adminMode && !adminStudentId) {
+        // Admin: nothing to load until a student is searched and picked.
+        setChildren([]);
+        setLoading(false);
+        return;
+      }
+      const res = await apiService.getParentPortalAlerts(adminStudentId);
       const data = res.data;
       if (!mountedRef.current) return;
       setChildren(Array.isArray(data.children) ? data.children : []);
@@ -76,7 +87,7 @@ export default function ParentAlerts() {
           <h1 className="text-2xl font-bold text-slate-900">Parent Alerts</h1>
           <p className="mt-1 text-sm text-slate-500">Stay informed about your child's progress</p>
         </div>
-        {children.length > 1 && (
+        {adminMode ? <ParentStudentPicker value={adminStudent} onChange={setAdminStudent} /> : children.length > 1 && (
           <select value={selectedChildId} onChange={(e) => setSelectedChildId(e.target.value)}
             className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-semibold">
             {children.map((c) => (
@@ -88,6 +99,8 @@ export default function ParentAlerts() {
 
       {error ? <Alert type="error" message={error} onClose={() => setError('')} /> : null}
 
+      {adminMode && !adminStudentId ? <PickStudentPrompt /> : (
+      <>
       <section className="grid gap-4 sm:grid-cols-3">
         <SummaryTile icon={AlertTriangle} label="Critical" value={String(criticalCount)} color="rose" />
         <SummaryTile icon={Bell} label="Warnings" value={String(warningCount)} color="amber" />
@@ -110,6 +123,8 @@ export default function ParentAlerts() {
           </div>
         )}
       </section>
+      </>
+      )}
     </div>
   );
 }

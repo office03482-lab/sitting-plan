@@ -65,3 +65,50 @@ def test_contacting_a_teacher_needs_a_linked_child(monkeypatch):
 
     monkeypatch.setattr(routes, "_load_visible_students", lambda *_a, **_k: [{"id": "mine"}])
     routes._require_visible_student("s", None, {}, None, "mine")  # no error
+
+
+class _StudentQuery:
+    def __init__(self, sink):
+        self.sink = sink
+
+    def table(self, _name):
+        return self
+
+    def select(self, *_a):
+        return self
+
+    def eq(self, *_a):
+        return self
+
+    def or_(self, expression):
+        self.sink["or"] = expression
+        return self
+
+    def order(self, *_a):
+        return self
+
+    def limit(self, value):
+        self.sink["limit"] = value
+        return self
+
+    def execute(self):
+        return _Resp([{"id": "a", "full_name": "Asha"}])
+
+
+def test_admin_search_filters_by_name_roll_admission_and_class(monkeypatch):
+    sink = {}
+    monkeypatch.setattr(routes, "get_supabase_admin_client", lambda: _StudentQuery(sink))
+
+    rows = routes._search_school_students("s", "  Ash,a(1)* ", 50)
+
+    assert rows == [{"id": "a", "full_name": "Asha"}]
+    assert sink["limit"] == 50
+    # characters that would break the or() filter are removed
+    assert sink["or"] == "full_name.ilike.*Asha1*,roll_number.ilike.*Asha1*,admission_no.ilike.*Asha1*,class_name.ilike.*Asha1*"
+
+
+def test_empty_admin_search_lists_students_without_a_filter(monkeypatch):
+    sink = {}
+    monkeypatch.setattr(routes, "get_supabase_admin_client", lambda: _StudentQuery(sink))
+    routes._search_school_students("s", "", 50)
+    assert "or" not in sink
