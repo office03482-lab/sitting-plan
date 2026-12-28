@@ -12,6 +12,7 @@ import {
   Edit,
   FileSpreadsheet,
   Filter,
+  LayoutGrid,
   Layers3,
   Plus,
   Trash2,
@@ -27,6 +28,7 @@ import {
 } from '../services/api';
 import { useAuth } from '@/contexts/AuthProvider';
 import WeekReport from '../components/timetable/WeekReport';
+import TimetableBuilder from '../components/timetable/TimetableBuilder';
 import { useAuthStore } from '@store/auth';
 import { useRefDataStore } from '@store/referenceData';
 import { useEffectiveSchoolId } from '@hooks/useEffectiveSchoolId';
@@ -462,6 +464,7 @@ const TimetableManagement: React.FC = () => {
   const [appliedDateTo, setAppliedDateTo] = useState('');
   const [showBulkForm, setShowBulkForm] = useState(false);
   const [showCopyDay, setShowCopyDay] = useState(false);
+  const [showBuilder, setShowBuilder] = useState(false);
   const [copyDayForm, setCopyDayForm] = useState<{
     source_day: DayOfWeek;
     target_day: DayOfWeek;
@@ -1157,45 +1160,6 @@ const TimetableManagement: React.FC = () => {
                   : 'Plan weekly classes for every batch. Teacher, room and batch clashes are checked when you save.'}
               </p>
             </div>
-            {canManageTimetable ? (
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={openCreateForm}
-                  disabled={hasUnavailableReferences}
-                  className="inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-semibold text-indigo-700 shadow-sm transition hover:bg-indigo-50 disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  <Plus size={18} />
-                  Add Entry
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowBulkForm(true)}
-                  disabled={hasUnavailableReferences}
-                  className="inline-flex items-center gap-2 rounded-xl bg-white/15 px-4 py-2.5 text-sm font-semibold text-white ring-1 ring-white/40 transition hover:bg-white/25 disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  <Upload size={18} />
-                  Bulk Entry
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowCopyDay((current) => !current)}
-                  className="inline-flex items-center gap-2 rounded-xl bg-white/15 px-4 py-2.5 text-sm font-semibold text-white ring-1 ring-white/40 transition hover:bg-white/25"
-                >
-                  <Copy size={18} />
-                  Copy Day
-                </button>
-                <button
-                  type="button"
-                  onClick={handleDeleteAllEntries}
-                  disabled={hasUnavailableReferences || entries.length === 0}
-                  className="inline-flex items-center gap-2 rounded-xl bg-rose-500/90 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-rose-500 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  <Trash2 size={18} />
-                  Delete All
-                </button>
-              </div>
-            ) : null}
           </div>
         </section>
 
@@ -1214,61 +1178,6 @@ const TimetableManagement: React.FC = () => {
             </div>
           ))}
         </div>
-
-        {/* Copy day */}
-        {canManageTimetable && showCopyDay ? (
-          <section className={`${cardClass} p-5`}>
-            <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-              <div>
-                <h2 className="flex items-center gap-2 text-base font-semibold text-slate-900"><Copy size={18} className="text-indigo-600" /> Copy a day's timetable</h2>
-                <p className="mt-1 text-sm text-slate-500">Copy every class of one day to another day, e.g. Monday to Tuesday. Clashes are still checked.</p>
-              </div>
-              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[repeat(4,auto)] lg:items-end">
-                <div>
-                  <label className={labelClass}>From</label>
-                  <select
-                    value={copyDayForm.source_day}
-                    onChange={(e) => setCopyDayForm((current) => ({ ...current, source_day: e.target.value as DayOfWeek }))}
-                    className={compactInputClass}
-                  >
-                    {daysOfWeek.map((day) => (
-                      <option key={day} value={day}>{DAY_LABELS[day]}</option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className={labelClass}>To</label>
-                  <select
-                    value={copyDayForm.target_day}
-                    onChange={(e) => setCopyDayForm((current) => ({ ...current, target_day: e.target.value as DayOfWeek }))}
-                    className={compactInputClass}
-                  >
-                    {daysOfWeek.map((day) => (
-                      <option key={day} value={day}>{DAY_LABELS[day]}</option>
-                    ))}
-                  </select>
-                </div>
-                <label className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700">
-                  <input
-                    type="checkbox"
-                    checked={copyDayForm.replace_target}
-                    onChange={(e) => setCopyDayForm((current) => ({ ...current, replace_target: e.target.checked }))}
-                    className="rounded"
-                  />
-                  Replace the target day's entries
-                </label>
-                <button
-                  type="button"
-                  onClick={handleCopyDayTimetable}
-                  disabled={copyingDay}
-                  className="rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-indigo-500 disabled:opacity-60"
-                >
-                  {copyingDay ? 'Copying...' : 'Copy Timetable'}
-                </button>
-              </div>
-            </div>
-          </section>
-        ) : null}
 
         {/* Week + filters + export */}
         <section className={`${cardClass} space-y-4 p-4 md:p-5`}>
@@ -1463,6 +1372,130 @@ const TimetableManagement: React.FC = () => {
           </div>
         </section>
 
+        {/* Actions, right above the timetable so they never need a scroll to the top */}
+        {canManageTimetable ? (
+          <section className="sticky top-0 z-20 -mx-1 rounded-2xl border border-slate-200/80 bg-white/95 px-3 py-2.5 shadow-sm backdrop-blur">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={openCreateForm}
+                disabled={hasUnavailableReferences}
+                className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <Plus size={17} />
+                Add Entry
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowBulkForm(true)}
+                disabled={hasUnavailableReferences}
+                className="inline-flex items-center gap-2 rounded-xl bg-indigo-50 px-4 py-2 text-sm font-semibold text-indigo-700 ring-1 ring-indigo-200 transition hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <Upload size={17} />
+                Bulk Entry
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowCopyDay((current) => !current)}
+                className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold ring-1 transition ${showCopyDay ? 'bg-indigo-600 text-white ring-indigo-600' : 'bg-indigo-50 text-indigo-700 ring-indigo-200 hover:bg-indigo-100'}`}
+              >
+                <Copy size={17} />
+                Copy Day
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowBuilder((current) => !current)}
+                disabled={hasUnavailableReferences}
+                className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold ring-1 transition disabled:cursor-not-allowed disabled:opacity-60 ${showBuilder ? 'bg-emerald-600 text-white ring-emerald-600 hover:bg-emerald-500' : 'bg-emerald-50 text-emerald-700 ring-emerald-200 hover:bg-emerald-100'}`}
+              >
+                <LayoutGrid size={17} />
+                {showBuilder ? 'Back to Timetable' : 'Drag & Drop Builder'}
+              </button>
+              <button
+                type="button"
+                onClick={handleDeleteAllEntries}
+                disabled={hasUnavailableReferences || entries.length === 0}
+                className="ml-auto inline-flex items-center gap-2 rounded-xl bg-rose-50 px-4 py-2 text-sm font-semibold text-rose-700 ring-1 ring-rose-200 transition hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <Trash2 size={17} />
+                Delete All
+              </button>
+            </div>
+          </section>
+        ) : null}
+
+        {/* Copy day */}
+        {canManageTimetable && showCopyDay ? (
+          <section className={`${cardClass} p-5`}>
+            <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+              <div>
+                <h2 className="flex items-center gap-2 text-base font-semibold text-slate-900"><Copy size={18} className="text-indigo-600" /> Copy a day's timetable</h2>
+                <p className="mt-1 text-sm text-slate-500">Copy every class of one day to another day, e.g. Monday to Tuesday. Clashes are still checked.</p>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[repeat(4,auto)] lg:items-end">
+                <div>
+                  <label className={labelClass}>From</label>
+                  <select
+                    value={copyDayForm.source_day}
+                    onChange={(e) => setCopyDayForm((current) => ({ ...current, source_day: e.target.value as DayOfWeek }))}
+                    className={compactInputClass}
+                  >
+                    {daysOfWeek.map((day) => (
+                      <option key={day} value={day}>{DAY_LABELS[day]}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className={labelClass}>To</label>
+                  <select
+                    value={copyDayForm.target_day}
+                    onChange={(e) => setCopyDayForm((current) => ({ ...current, target_day: e.target.value as DayOfWeek }))}
+                    className={compactInputClass}
+                  >
+                    {daysOfWeek.map((day) => (
+                      <option key={day} value={day}>{DAY_LABELS[day]}</option>
+                    ))}
+                  </select>
+                </div>
+                <label className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={copyDayForm.replace_target}
+                    onChange={(e) => setCopyDayForm((current) => ({ ...current, replace_target: e.target.checked }))}
+                    className="rounded"
+                  />
+                  Replace the target day's entries
+                </label>
+                <button
+                  type="button"
+                  onClick={handleCopyDayTimetable}
+                  disabled={copyingDay}
+                  className="rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-indigo-500 disabled:opacity-60"
+                >
+                  {copyingDay ? 'Copying...' : 'Copy Timetable'}
+                </button>
+              </div>
+            </div>
+          </section>
+        ) : null}
+
+        {canManageTimetable && showBuilder && !loading ? (
+          <TimetableBuilder
+            entries={normalizedEntries}
+            weekDateKeyByDay={weekDateKeyByDay}
+            batchOptions={batchNamesWithEntries}
+            subjectSuggestions={subjectSuggestions}
+            teachers={ensureArray<Teacher>(teachers)}
+            rooms={normalizedRooms}
+            schoolId={effectiveSchoolId}
+            dayLabels={DAY_LABELS}
+            apiService={apiService as any}
+            onChanged={() => refreshEntries()}
+            onEdit={handleEdit}
+            onDelete={handleDelete}
+          />
+        ) : null}
+
         {loading ? (
           <div className={`${cardClass} space-y-3 p-5`}>
             {Array.from({ length: 6 }).map((_, index) => (
@@ -1472,7 +1505,7 @@ const TimetableManagement: React.FC = () => {
         ) : null}
 
         {/* Grid View */}
-        {!loading && viewMode === 'grid' && (
+        {!loading && !showBuilder && viewMode === 'grid' && (
           weekEntries.length === 0 ? noEntriesState : (
             <div className={`${cardClass} overflow-hidden`}>
               <div className="overflow-x-auto">
@@ -1577,7 +1610,7 @@ const TimetableManagement: React.FC = () => {
         )}
 
         {/* List View */}
-        {!loading && viewMode === 'list' && (
+        {!loading && !showBuilder && viewMode === 'list' && (
           filteredEntries.length === 0 ? noEntriesState : (
             <div className={`${cardClass} overflow-hidden`}>
               {renderListTable(filteredEntries, { showClass: true, showTeacher: true })}
@@ -1586,7 +1619,7 @@ const TimetableManagement: React.FC = () => {
         )}
 
         {/* Teacher View */}
-        {!loading && viewMode === 'teacher' && (
+        {!loading && !showBuilder && viewMode === 'teacher' && (
           teacherEntries.length === 0 ? noEntriesState : (
             <div className="space-y-5">
               {teacherEntries.map(({ teacher, entries: rows }) => (
@@ -1615,7 +1648,7 @@ const TimetableManagement: React.FC = () => {
         )}
 
         {/* Room View */}
-        {!loading && viewMode === 'room' && (
+        {!loading && !showBuilder && viewMode === 'room' && (
           roomEntries.length === 0 ? (
             <EmptyState icon={<Building2 size={26} />} title="No room bookings" text="No timetable entry with a room matches these filters." />
           ) : (
@@ -1641,7 +1674,7 @@ const TimetableManagement: React.FC = () => {
         )}
 
         {/* Batch View */}
-        {!loading && viewMode === 'batch' && (
+        {!loading && !showBuilder && viewMode === 'batch' && (
           batchEntries.length === 0 ? (
             <EmptyState icon={<Layers3 size={26} />} title="No batch timetable" text="No timetable entry matches these batch filters." />
           ) : (
@@ -1663,7 +1696,7 @@ const TimetableManagement: React.FC = () => {
         )}
 
         {/* Week report */}
-        {!loading && canManageTimetable ? (
+        {!loading && !showBuilder && canManageTimetable ? (
           <WeekReport
             entries={weekEntries}
             freeSlotsByDay={freeSlotsByDay}

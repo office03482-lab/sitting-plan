@@ -394,7 +394,6 @@ def update_plan_status(school_id: str, plan_id: str, status: str) -> dict[str, A
             .update({"status": status})
             .eq("id", plan_id)
             .eq("school_id", school_id)
-            .select("id")
         ),
     )
     if not list(updated.data or []):

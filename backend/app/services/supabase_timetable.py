@@ -741,8 +741,16 @@ def check_batch_conflicts(
     ]
 
 
+def _day_value(value: Any) -> Any:
+    """Plain day name ("monday"). The request model gives a DayOfWeek enum, and on
+    Python 3.11 str() of it is "DayOfWeek.MONDAY", which made every clash query miss."""
+    raw = getattr(value, "value", value)
+    return str(raw).strip().lower() if raw is not None else raw
+
+
 def create_timetable_entry(school_id: str, entry_data: dict[str, Any]) -> dict[str, Any]:
     entry_data = dict(entry_data)
+    entry_data["day_of_week"] = _day_value(entry_data.get("day_of_week"))
     entry_data["start_time"], entry_data["end_time"] = _ensure_time_order(entry_data.get("start_time"), entry_data.get("end_time"))
     ui_session_type = str(entry_data.get("session_type") or "regular_class").strip().lower()
     room_id = _check_room_exists(school_id, entry_data.get("room_id"))
@@ -872,7 +880,7 @@ def update_timetable_entry(school_id: str, entry_id: str, entry_data: dict[str, 
     next_session_type = str(entry_data.get("session_type") or existing.get("session_type") or "regular_class").strip().lower()
     next_teacher_id = entry_data.get("teacher_id", existing.get("teacher_id"))
     next_room_id = entry_data.get("room_id", existing.get("room_id"))
-    next_day = entry_data.get("day_of_week", existing.get("day_of_week"))
+    next_day = _day_value(entry_data.get("day_of_week", existing.get("day_of_week")))
     next_start, next_end = _ensure_time_order(
         entry_data.get("start_time") or existing.get("start_time"),
         entry_data.get("end_time") or existing.get("end_time"),
@@ -1001,7 +1009,6 @@ def delete_timetable_entry(school_id: str, entry_id: str) -> dict[str, Any]:
         .update({"is_active": False})
         .eq("id", entry_id)
         .eq("school_id", school_id)
-        .select("id")
         .execute()
     )
     if not list(updated.data or []):
