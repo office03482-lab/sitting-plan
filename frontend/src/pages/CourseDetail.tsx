@@ -540,7 +540,13 @@ export default function CourseDetail() {
           .map((item) => ({ title: item.title.trim() || 'Reference file', url: item.url.trim(), file_type: item.file_type })),
         status: assignmentForm.status,
       });
-      notify(assignmentForm.status === 'published' ? 'Assignment published.' : 'Assignment saved as draft.');
+      notify(
+        assignmentForm.status !== 'published'
+          ? 'Assignment saved as draft.'
+          : course.is_published
+            ? 'Assignment published.'
+            : 'Assignment saved, but this course is still a draft, so students cannot see it. Use "Publish Course" to send it to them.',
+      );
       setAssignmentForm(emptyAssignmentForm());
       await loadPage();
     } catch (requestError) {
@@ -554,7 +560,11 @@ export default function CourseDetail() {
     try {
       setSaving(true);
       await apiService.updateLmsAssignment(assignment.id, { status });
-      notify(status === 'published' ? 'Assignment published.' : status === 'closed' ? 'Assignment closed.' : 'Assignment moved to draft.');
+      notify(
+        status === 'published'
+          ? (course?.is_published ? 'Assignment published.' : 'Assignment published, but this course is still a draft, so students cannot see it. Use "Publish Course" to send it to them.')
+          : status === 'closed' ? 'Assignment closed.' : 'Assignment moved to draft.',
+      );
       await loadPage();
     } catch (requestError) {
       fail(requestError, 'Could not change the assignment status.');
@@ -813,6 +823,11 @@ export default function CourseDetail() {
 
           {panel === 'assignment' ? (
             <div className="space-y-4 p-5">
+              {!course.is_published ? (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+                  This course is a <strong>draft</strong>. Students do not see it or its assignments until you press <strong>Publish Course</strong> above.
+                </div>
+              ) : null}
               <div className="grid gap-4 md:grid-cols-2">
                 <div>
                   <label className={labelClass}>Assignment title *</label>

@@ -786,6 +786,14 @@ def _course_targets_student(course: dict[str, Any], student: dict[str, Any]) -> 
     return False
 
 
+def _assignment_reaches_student(item: dict[str, Any], student: dict[str, Any]) -> bool:
+    """An assignment sent to chosen batches reaches only students of those batches; with no batch chosen it reaches the whole course."""
+    batch_ids = {_normalize(value) for value in list(item.get("batch_assignment_ids") or []) if _normalize(value)}
+    if not batch_ids:
+        return True
+    return _normalize(student.get("batch_id")) in batch_ids
+
+
 def _course_counts(modules: list[dict[str, Any]], assignments: list[dict[str, Any]]) -> tuple[int, int, int]:
     module_count = len(modules)
     lesson_count = sum(len(module.get("lessons") or []) for module in modules)
@@ -807,8 +815,11 @@ def list_courses(
     module_map = _load_module_map(school_id, [_normalize(row.get("id")) for row in rows])
     assignment_rows = _load_assignment_rows(school_id, include_inactive=include_inactive)
     if student is not None:
-        # A student only ever sees published/closed assignments; drafts must not be counted on their cards.
-        assignment_rows = [item for item in assignment_rows if item.get("status") in {"published", "closed"}]
+        # A student only ever sees published/closed assignments of their own batch; others must not be counted on their cards.
+        assignment_rows = [
+            item for item in assignment_rows
+            if item.get("status") in {"published", "closed"} and _assignment_reaches_student(item, student)
+        ]
     assignment_count_map: dict[str, int] = {}
     for item in assignment_rows:
         assignment_count_map[_normalize(item.get("course_id"))] = assignment_count_map.get(_normalize(item.get("course_id")), 0) + 1
@@ -840,7 +851,10 @@ def get_course(school_id: str, course_id: str, *, student: dict[str, Any] | None
         include_inactive=student is None,
     )
     if student is not None:
-        assignments = [item for item in assignments if item.get("status") in {"published", "closed"}]
+        assignments = [
+            item for item in assignments
+            if item.get("status") in {"published", "closed"} and _assignment_reaches_student(item, student)
+        ]
     module_count, lesson_count, assignment_count = _course_counts(modules, assignments)
     return _serialize_course(row, modules=modules, module_count=module_count, lesson_count=lesson_count, assignment_count=assignment_count)
 
@@ -1115,7 +1129,12 @@ def list_assignments(
     )
     if student is not None:
         visible_course_ids = {item.get("id") for item in list_courses(school_id, student=student)}
-        items = [item for item in items if item.get("course_id") in visible_course_ids and item.get("status") in {"published", "closed"}]
+        items = [
+            item for item in items
+            if item.get("course_id") in visible_course_ids
+            and item.get("status") in {"published", "closed"}
+            and _assignment_reaches_student(item, student)
+        ]
     return items
 
 
@@ -1859,9 +1878,22 @@ def _build_student_success_dashboard(
     if not course_progress_values and not assignments and not test_summary["tests_taken"]:
         overall_learning_score = attendance_percentage or 0.0
 
+    # Who the student is in the school, for the dashboard header: institute, batch and roll number.
+    batch_id = _normalize(student.get("batch_id"))
+    batch_name = ""
+    if batch_id:
+        batch_name = _normalize(_rows_by_id("batches", school_id, [batch_id], "id,name").get(batch_id, {}).get("name"))
+    school_rows = _public_table("schools").select("id,name").eq("id", school_id).limit(1).execute().data or []
+    school_name = _normalize(school_rows[0].get("name")) if school_rows else ""
+
     return {
         "student_id": student_id,
         "student_name": _normalize(student.get("full_name")) or "Student",
+        "school_name": school_name,
+        "batch_name": batch_name,
+        "class_name": _normalize(student.get("class_name")),
+        "section": _normalize(student.get("section")),
+        "roll_number": _normalize(student.get("roll_number")),
         "overall_learning_score": overall_learning_score,
         "attendance_percentage": attendance_percentage,
         "course_summaries": course_summaries,

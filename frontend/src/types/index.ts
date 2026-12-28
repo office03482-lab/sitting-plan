@@ -2343,6 +2343,11 @@ export interface LmsRevisionTrackerItem {
 export interface LmsStudentSuccessDashboard {
   student_id: string;
   student_name: string;
+  school_name?: string;
+  batch_name?: string;
+  class_name?: string;
+  section?: string;
+  roll_number?: string;
   overall_learning_score: number;
   attendance_percentage: number;
   course_summaries: LmsDashboardCourseSummary[];

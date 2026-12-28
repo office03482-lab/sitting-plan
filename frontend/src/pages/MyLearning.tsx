@@ -77,7 +77,7 @@ function PreviewBanner({ studentName, onExit }: { studentName: string; onExit: (
   );
 }
 
-function LearningHero({ kicker, title, description, children }: { kicker: string; title: string; description: string; children?: ReactNode }) {
+function LearningHero({ kicker, title, description, meta, children }: { kicker: string; title: string; description: string; meta?: ReactNode; children?: ReactNode }) {
   return (
     <section className="relative overflow-hidden rounded-[1.75rem] bg-gradient-to-r from-indigo-700 via-sky-700 to-cyan-600 p-6 text-white shadow-lg md:p-8">
       <div className="pointer-events-none absolute -right-16 -top-20 h-56 w-56 rounded-full bg-white/10 blur-2xl" />
@@ -86,6 +86,7 @@ function LearningHero({ kicker, title, description, children }: { kicker: string
           <p className="text-xs font-semibold uppercase tracking-[0.22em] text-white/75">{kicker}</p>
           <h1 className="mt-2 text-2xl font-bold md:text-3xl">{title}</h1>
           <p className="mt-2 max-w-2xl text-sm text-white/85">{description}</p>
+          {meta ? <div className="mt-3 flex flex-wrap gap-2">{meta}</div> : null}
         </div>
         {children}
       </div>
@@ -256,9 +257,22 @@ export default function MyLearning() {
       {isAdminPreview ? <PreviewBanner studentName={studentDashboard.student_name} onExit={() => navigate('/students')} /> : null}
 
       <LearningHero
-        kicker="Student Success Center"
+        kicker={studentDashboard.school_name || 'Student Success Center'}
         title={studentDashboard.student_name}
         description="Course progress, assignments, upcoming tests, weak topics and today's plan in one view."
+        meta={<>
+          {[
+            studentDashboard.school_name ? ['Institute', studentDashboard.school_name] : null,
+            studentDashboard.batch_name || studentDashboard.class_name
+              ? ['Batch', studentDashboard.batch_name || [studentDashboard.class_name, studentDashboard.section].filter(Boolean).join(' ')]
+              : null,
+            studentDashboard.roll_number ? ['Roll No.', studentDashboard.roll_number] : null,
+          ].filter((item): item is string[] => Boolean(item)).map(([label, value]) => (
+            <span key={label} className="rounded-full bg-white/15 px-3 py-1 text-xs font-semibold backdrop-blur">
+              <span className="text-white/70">{label}:</span> {value}
+            </span>
+          ))}
+        </>}
       >
         <div className="grid grid-cols-2 gap-3">
           <div className="rounded-2xl bg-white/15 p-4 backdrop-blur">
