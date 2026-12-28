@@ -19,6 +19,20 @@ import type { Student, Teacher } from '../types';
 const getRequestErrorMessage = (error: any, fallback: string) =>
   getSharedRequestErrorMessage(error, fallback);
 
+/** Empty instead of "undefined" / "null" in the exported files. */
+const cell = (value: unknown) => (value === undefined || value === null ? '' : String(value).trim());
+
+/** One CSV field: quotes doubled so a name with a comma or quote stays in its column. */
+const csvField = (value: unknown) => `"${cell(value).replace(/"/g, '""')}"`;
+
+const todayStamp = () => {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+};
+
+const generatedOn = () =>
+  new Date().toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+
 const Reports: React.FC = () => {
   const navigate = useNavigate();
   const { authReady, sessionReady, schoolContextReady, session } = useAuth();
@@ -38,6 +52,9 @@ const Reports: React.FC = () => {
 
   useEffect(() => {
     if (!canRunRequests) return;
+    // Another school: forget the rows fetched for the previous one.
+    setTeachers([]);
+    setStudents([]);
     loadData();
   }, [canRunRequests, effectiveSchoolId]);
 
@@ -97,8 +114,7 @@ const Reports: React.FC = () => {
     if (availability.teachers) {
       throw new Error('Teachers report data is temporarily unavailable.');
     }
-    const data = await useRefDataStore.getState().getTeachers(1);
-    console.log('[Reports][Teachers]', 'API_ROWS', data?.length, data);
+    const data = await useRefDataStore.getState().getTeachers(effectiveSchoolId);
     setTeachers(data);
     return data;
   };
@@ -108,8 +124,7 @@ const Reports: React.FC = () => {
     if (availability.students) {
       throw new Error('Students report data is temporarily unavailable.');
     }
-    const data = await useRefDataStore.getState().getStudents(1);
-    console.log('[Reports][Students]', 'API_ROWS', data?.length, data);
+    const data = await useRefDataStore.getState().getStudents(effectiveSchoolId);
     setStudents(data);
     return data;
   };
@@ -125,52 +140,53 @@ const Reports: React.FC = () => {
     window.URL.revokeObjectURL(url);
   };
 
-  const downloadFile = (content: string, filename: string, mimeType: string) => {
-    downloadBlob(new Blob([content], { type: mimeType }), filename);
-    setAlert({ type: 'success', message: 'Report exported successfully' });
+  const downloadFile = (content: string, filename: string, mimeType: string, rows: number) => {
+    // The byte-order mark lets Excel open Hindi names and the rupee sign correctly.
+    downloadBlob(new Blob(['\uFEFF', content], { type: `${mimeType};charset=utf-8` }), filename);
+    setAlert({ type: 'success', message: `${filename} downloaded (${rows} ${rows === 1 ? 'row' : 'rows'}).` });
   };
 
   const exportTextReport = async (type: 'teachers' | 'students') => {
     if (type === 'teachers') {
       const teacherRows = await ensureTeachersLoaded();
       const content = `TEACHERS REPORT
-Generated: ${new Date().toLocaleDateString()}
+Generated: ${generatedOn()}
 
 Total Teachers: ${teacherRows.length}
 
 ${teacherRows
   .map(
-    (teacher) => `Name: ${teacher.name}
-Subject: ${teacher.subject}
-Email: ${teacher.email || 'N/A'}
-Phone: ${teacher.phone || 'N/A'}
+    (teacher) => `Name: ${cell(teacher.name) || '-'}
+Subject: ${cell(teacher.subject) || '-'}
+Email: ${cell(teacher.email) || 'N/A'}
+Phone: ${cell(teacher.phone) || 'N/A'}
 ---
 `
   )
   .join('\n')}`;
-      downloadFile(content, 'teachers-report.txt', 'text/plain');
+      downloadFile(content, `teachers-report-${todayStamp()}.txt`, 'text/plain', teacherRows.length);
       return;
   }
 
   const studentRows = await ensureStudentsLoaded();
   const content = `STUDENTS REPORT
-Generated: ${new Date().toLocaleDateString()}
+Generated: ${generatedOn()}
 
 Total Students: ${studentRows.length}
 
 ${studentRows
   .map(
-    (student) => `Name: ${student.name}
-Roll Number: ${student.roll_number}
-Batch: ${student.batch}
-Class: ${[student.class_name, student.section].filter(Boolean).join(' | ') || 'N/A'}
-Email: ${student.email || 'N/A'}
-Phone: ${student.phone || 'N/A'}
+    (student) => `Name: ${cell(student.name) || '-'}
+Roll Number: ${cell(student.roll_number) || '-'}
+Batch: ${cell(student.batch) || '-'}
+Class: ${[student.class_name, student.section].map(cell).filter(Boolean).join(' | ') || 'N/A'}
+Email: ${cell(student.email) || 'N/A'}
+Phone: ${cell(student.phone) || 'N/A'}
 ---
 `
   )
   .join('\n')}`;
-    downloadFile(content, 'students-report.txt', 'text/plain');
+    downloadFile(content, `students-report-${todayStamp()}.txt`, 'text/plain', studentRows.length);
   };
 
   const exportCsvReport = async (type: 'teachers' | 'students') => {
@@ -178,24 +194,26 @@ Phone: ${student.phone || 'N/A'}
       const teacherRows = await ensureTeachersLoaded();
       const csv = `Name,Subject,Email,Phone
 ${teacherRows
-  .map(
-    (teacher) =>
-      `"${teacher.name}","${teacher.subject}","${teacher.email || ''}","${teacher.phone || ''}"`
-  )
+  .map((teacher) => [teacher.name, teacher.subject, teacher.email, teacher.phone].map(csvField).join(','))
   .join('\n')}`;
-      downloadFile(csv, 'teachers-report.csv', 'text/csv');
+      downloadFile(csv, `teachers-report-${todayStamp()}.csv`, 'text/csv', teacherRows.length);
       return;
     }
 
     const studentRows = await ensureStudentsLoaded();
     const csv = `Name,Roll Number,Batch,Class,Email,Phone
 ${studentRows
-  .map(
-    (student) =>
-      `"${student.name}","${student.roll_number}","${student.batch}","${[student.class_name, student.section].filter(Boolean).join(' | ')}","${student.email || ''}","${student.phone || ''}"`
-  )
+  .map((student) =>
+    [
+      student.name,
+      student.roll_number,
+      student.batch,
+      [student.class_name, student.section].map(cell).filter(Boolean).join(' | '),
+      student.email,
+      student.phone,
+    ].map(csvField).join(','))
   .join('\n')}`;
-    downloadFile(csv, 'students-report.csv', 'text/csv');
+    downloadFile(csv, `students-report-${todayStamp()}.csv`, 'text/csv', studentRows.length);
   };
 
   const handleExportPDF = async (type: string) => {
@@ -210,7 +228,7 @@ ${studentRows
       throw new Error('Unknown export type');
     } catch (error) {
       console.error('Export error:', error);
-      setAlert({ type: 'error', message: 'Failed to export report' });
+      setAlert({ type: 'error', message: getRequestErrorMessage(error, 'Report could not be exported. Please try again.') });
     } finally {
       setExporting(null);
     }
@@ -228,7 +246,7 @@ ${studentRows
       throw new Error('Unknown export type');
     } catch (error) {
       console.error('Export error:', error);
-      setAlert({ type: 'error', message: 'Failed to export report' });
+      setAlert({ type: 'error', message: getRequestErrorMessage(error, 'Report could not be exported. Please try again.') });
     } finally {
       setExporting(null);
     }
