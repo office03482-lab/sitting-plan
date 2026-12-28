@@ -31,10 +31,10 @@ export default function SchoolPreferencesPage() {
   const save = async () => {
     try {
       setSaving(true);
-      const [preferencesResponse, domainResponse] = await Promise.all([
-        apiService.updateSchoolPreferences(preferences),
-        apiService.updateSchoolDomainSettings(domainSettings),
-      ]);
+      // One after the other: both saves rewrite the same school record, so running them
+      // together could let one undo the other.
+      const preferencesResponse = await apiService.updateSchoolPreferences(preferences);
+      const domainResponse = await apiService.updateSchoolDomainSettings(domainSettings);
       setProfile(domainResponse.data);
       setPreferences(preferencesResponse.data.preferences || {});
       setDomainSettings(domainResponse.data.domain_settings || {});
@@ -68,13 +68,16 @@ export default function SchoolPreferencesPage() {
               ['session_start', 'Session Start'],
               ['session_end', 'Session End'],
             ].map(([key, label]) => (
-              <input
-                key={key}
-                value={String(preferences[key] || '')}
-                onChange={(event) => setPreferences((current) => ({ ...current, [key]: event.target.value }))}
-                placeholder={label}
-                className={INPUT}
-              />
+              <label key={key} className="block">
+                <span className="mb-1.5 block text-xs font-semibold text-slate-600">{label}</span>
+                <input
+                  type={key === 'session_start' || key === 'session_end' ? 'date' : 'text'}
+                  value={String(preferences[key] || '')}
+                  onChange={(event) => setPreferences((current) => ({ ...current, [key]: event.target.value }))}
+                  placeholder={label}
+                  className={INPUT}
+                />
+              </label>
             ))}
           </div>
         </div>
@@ -88,13 +91,15 @@ export default function SchoolPreferencesPage() {
               ['ssl_status', 'SSL Status'],
               ['verification_status', 'Verification Status'],
             ].map(([key, label]) => (
-              <input
-                key={key}
-                value={String(domainSettings[key] || '')}
-                onChange={(event) => setDomainSettings((current) => ({ ...current, [key]: event.target.value }))}
-                placeholder={label}
-                className={INPUT}
-              />
+              <label key={key} className="block">
+                <span className="mb-1.5 block text-xs font-semibold text-slate-600">{label}</span>
+                <input
+                  value={String(domainSettings[key] || '')}
+                  onChange={(event) => setDomainSettings((current) => ({ ...current, [key]: event.target.value }))}
+                  placeholder={label}
+                  className={INPUT}
+                />
+              </label>
             ))}
           </div>
           <p className="mt-4 text-sm text-slate-500">Examples: `portal.schoolname.com` or `school.yourdomain.com`.</p>

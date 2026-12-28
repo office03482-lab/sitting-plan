@@ -406,7 +406,21 @@ def _backup_history(school_id: str) -> dict[str, Any]:
     return {"items": items, "total_count": len(items)}
 
 
-def _sync_school_row(school_id: str, *, branding: dict[str, Any], preferences: dict[str, Any]) -> None:
+def _sync_school_row(
+    school_id: str,
+    *,
+    branding: dict[str, Any],
+    preferences: dict[str, Any],
+    sent: dict[str, Any] | None = None,
+) -> None:
+    """Copy branding / preferences onto the school row. `sent` is what the admin just saved:
+    a field sent empty is cleared here too, otherwise the school row would hand the old
+    value back the next time the profile is read."""
+    sent = dict(sent or {})
+    branding = dict(branding)
+    for key in ("address", "website", "principal_name", "email", "phone", "logo_url", "banner_url", "favicon_url"):
+        if key in sent and isinstance(sent[key], str) and not sent[key].strip():
+            branding[key] = ""
     school = _load_school_row(school_id)
     metadata = _json_dict(school.get("metadata"))
     app_settings = _json_dict(metadata.get("app_settings"))
@@ -429,12 +443,39 @@ def _sync_school_row(school_id: str, *, branding: dict[str, Any], preferences: d
     _public_table("schools").update(
         {
             "name": branding.get("school_name") or school.get("name"),
-            "contact_email": branding.get("email") or school.get("contact_email"),
-            "contact_phone": branding.get("phone") or school.get("contact_phone"),
+            "contact_email": (branding.get("email") or None) if "email" in sent else (branding.get("email") or school.get("contact_email")),
+            "contact_phone": (branding.get("phone") or None) if "phone" in sent else (branding.get("phone") or school.get("contact_phone")),
             "timezone": preferences.get("timezone") or school.get("timezone"),
             "metadata": metadata,
         }
     ).eq("id", school_id).execute()
+
+
+def _with_live_attendance_settings(school_id: str, rules: Any) -> dict[str, Any]:
+    """Attendance rules as the attendance module uses them (they can also be changed from
+    Teacher / Non-Teaching Management), so this page never shows or re-saves an old copy."""
+    merged = _json_dict(rules)
+    try:
+        rows = list(
+            _schema_table("attendance", "settings")
+            .select("minimum_attendance_threshold,working_hours_start,working_hours_end")
+            .eq("school_id", school_id)
+            .limit(1)
+            .execute()
+            .data
+            or []
+        )
+    except Exception:
+        rows = []
+    if rows:
+        live = dict(rows[0])
+        if live.get("minimum_attendance_threshold") is not None:
+            value = float(live["minimum_attendance_threshold"])
+            merged["minimum_attendance_threshold"] = int(value) if value.is_integer() else value
+        for key in ("working_hours_start", "working_hours_end"):
+            if live.get(key):
+                merged[key] = str(live[key])[:5]
+    return merged
 
 
 def get_school_self_service_profile(school_id: str, *, actor_profile_id: str | None = None) -> dict[str, Any]:
@@ -449,6 +490,7 @@ def get_school_self_service_profile(school_id: str, *, actor_profile_id: str | N
         _branding_from_assets(assets),
     )
     portal_settings = _merge_dict(deepcopy(DEFAULT_PORTAL_SETTINGS), _json_dict(row.get("portal_settings")))
+    portal_settings["attendance_rules"] = _with_live_attendance_settings(school_id, portal_settings.get("attendance_rules"))
     domain_settings = _merge_dict(deepcopy(DEFAULT_DOMAIN_SETTINGS), _json_dict(row.get("domain_settings")))
     preferences = _merge_dict(deepcopy(DEFAULT_PREFERENCES), _json_dict(row.get("preferences")))
     email_templates = _merge_dict(deepcopy(DEFAULT_EMAIL_TEMPLATES), _json_dict(row.get("email_templates")))
@@ -497,14 +539,22 @@ def _update_profile_section(
     ).eq("school_id", school_id).execute()
     if column in {"branding", "preferences"}:
         current = get_school_self_service_profile(school_id, actor_profile_id=actor_profile_id)
-        _sync_school_row(school_id, branding=current["branding"], preferences=current["preferences"])
-    elif column == "portal_settings":
+        _sync_school_row(
+            school_id,
+            branding=current["branding"],
+            preferences=current["preferences"],
+            sent=payload if column == "branding" else None,
+        )
+    elif column == "portal_settings" and isinstance(payload.get("attendance_rules"), dict):
+        # Only when the attendance rules were sent: saving other portal settings must not
+        # reset the attendance settings to defaults.
         working_hours = _json_dict(payload.get("attendance_rules"))
+        threshold = working_hours.get("minimum_attendance_threshold")
         try:
             _schema_table("attendance", "settings").upsert(
                 {
                     "school_id": school_id,
-                    "minimum_attendance_threshold": working_hours.get("minimum_attendance_threshold") or 75,
+                    "minimum_attendance_threshold": threshold if threshold is not None else 75,
                     "working_hours_start": working_hours.get("working_hours_start") or "09:00",
                     "working_hours_end": working_hours.get("working_hours_end") or "17:00",
                     "metadata": {"source": MODULE_KEY},
@@ -542,7 +592,8 @@ def update_school_domain_settings(school_id: str, payload: dict[str, Any], *, ac
     )
     school = _load_school_row(school_id)
     metadata = _json_dict(school.get("metadata"))
-    metadata["school_domain"] = payload.get("custom_domain") or payload.get("subdomain") or metadata.get("school_domain")
+    if "custom_domain" in payload or "subdomain" in payload:
+        metadata["school_domain"] = _normalize(payload.get("custom_domain")) or _normalize(payload.get("subdomain")) or None
     _public_table("schools").update({"metadata": metadata}).eq("id", school_id).execute()
     invalidate_branding_cache()
     return get_school_self_service_profile(school_id, actor_profile_id=actor_profile_id)

@@ -95,6 +95,7 @@ export default function SchoolBrandingPage() {
   const [error, setError] = useState<string | null>(null);
   const [loadedSnapshot, setLoadedSnapshot] = useState(toSnapshot({}));
   const [pendingSwitch, setPendingSwitch] = useState<PendingSwitchAction>(null);
+  const [uploadingAsset, setUploadingAsset] = useState<string | null>(null);
   const selectorRef = useRef<HTMLDivElement | null>(null);
   const profileRequestRef = useRef(0);
 
@@ -280,16 +281,29 @@ export default function SchoolBrandingPage() {
     }
   };
 
-  const uploadAsset = async (assetType: string, file?: File | null) => {
+  const uploadAsset = async (assetType: string, label: string, input: HTMLInputElement) => {
+    const file = input.files?.[0];
     if (!file || !selectedSchoolId) return;
+    if (!file.type.startsWith('image/')) {
+      setError(`${label}: please choose an image file (PNG, JPG, WEBP or GIF).`);
+      setMessage(null);
+      input.value = '';
+      return;
+    }
     try {
+      setUploadingAsset(assetType);
       await apiService.uploadSchoolBrandAsset(assetType, file, selectedSchoolId);
       apiService.clearSchoolBrandingCache();
       await refreshProfile(selectedSchoolId);
-      setMessage(`${assetType.replace(/_/g, ' ')} uploaded.`);
+      setMessage(`${label} uploaded.`);
       setError(null);
     } catch (requestError: any) {
-      setError(getRequestErrorMessage(requestError, `Asset upload failed for ${assetType}.`));
+      setError(getRequestErrorMessage(requestError, `${label} upload nahi ho paaya.`));
+      setMessage(null);
+    } finally {
+      setUploadingAsset(null);
+      // Same file can be chosen again after a failed or repeated upload.
+      input.value = '';
     }
   };
 
@@ -427,54 +441,62 @@ export default function SchoolBrandingPage() {
 
             <div className="grid gap-4 md:grid-cols-2">
               {BRANDING_FIELDS.map(({ key, label, readOnly }) => (
-                <input
-                  key={key}
-                  value={String(form[key] || '')}
-                  onChange={(event) => updateField(key, event.target.value)}
-                  placeholder={label}
-                  readOnly={readOnly}
-                  className={readOnly ? READ_ONLY_INPUT : INPUT}
-                />
+                <label key={key} className="block">
+                  <span className="mb-1.5 block text-xs font-semibold text-slate-600">
+                    {label}{readOnly ? ' (fixed)' : ''}
+                  </span>
+                  <input
+                    value={String(form[key] || '')}
+                    onChange={(event) => updateField(key, event.target.value)}
+                    placeholder={label}
+                    readOnly={readOnly}
+                    className={readOnly ? READ_ONLY_INPUT : INPUT}
+                  />
+                </label>
               ))}
 
-              <input
-                type="color"
-                value={String(form.primary_color || '#0f766e')}
-                onChange={(event) => updateField('primary_color', event.target.value)}
-                className={`${INPUT} h-14`}
-              />
-              <input
-                type="color"
-                value={String(form.secondary_color || '#1d4ed8')}
-                onChange={(event) => updateField('secondary_color', event.target.value)}
-                className={`${INPUT} h-14`}
-              />
-              <input
-                type="color"
-                value={String(form.accent_color || '#f59e0b')}
-                onChange={(event) => updateField('accent_color', event.target.value)}
-                className={`${INPUT} h-14`}
-              />
-              <select
-                value={String(form.theme || 'auto')}
-                onChange={(event) => updateField('theme', event.target.value)}
-                className={INPUT}
-              >
-                <option value="light">Light</option>
-                <option value="dark">Dark</option>
-                <option value="auto">Auto</option>
-              </select>
+              {([
+                ['primary_color', 'Primary Colour', '#0f766e'],
+                ['secondary_color', 'Secondary Colour', '#1d4ed8'],
+                ['accent_color', 'Accent Colour', '#f59e0b'],
+              ] as const).map(([key, label, fallback]) => (
+                <label key={key} className="block">
+                  <span className="mb-1.5 block text-xs font-semibold text-slate-600">{label}</span>
+                  <span className="flex items-center gap-3">
+                    <input
+                      type="color"
+                      value={String(form[key] || fallback)}
+                      onChange={(event) => updateField(key, event.target.value)}
+                      className="h-12 w-20 cursor-pointer rounded-xl border border-slate-300 bg-white p-1"
+                    />
+                    <span className="font-mono text-sm text-slate-600">{String(form[key] || fallback)}</span>
+                  </span>
+                </label>
+              ))}
+              <label className="block">
+                <span className="mb-1.5 block text-xs font-semibold text-slate-600">Theme</span>
+                <select
+                  value={String(form.theme || 'auto')}
+                  onChange={(event) => updateField('theme', event.target.value)}
+                  className={INPUT}
+                >
+                  <option value="light">Light</option>
+                  <option value="dark">Dark</option>
+                  <option value="auto">Auto</option>
+                </select>
+              </label>
             </div>
 
             <div className="mt-6 flex flex-wrap gap-3">
               <button
                 type="button"
                 onClick={() => void saveBranding()}
-                disabled={formDisabled}
+                disabled={formDisabled || !isDirty}
                 className="rounded-full bg-slate-900 px-5 py-3 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
               >
                 {saving ? 'Saving...' : 'Save Branding'}
               </button>
+              {isDirty && !saving ? <span className="self-center text-sm font-medium text-amber-700">Unsaved changes</span> : null}
             </div>
 
             {message ? <p className="mt-4 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">{message}</p> : null}
@@ -487,12 +509,16 @@ export default function SchoolBrandingPage() {
               <div className="mt-4 grid gap-4">
                 {ASSET_FIELDS.map(([assetType, label]) => (
                   <label key={assetType} className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700">
-                    <span className="font-semibold text-slate-900">{label}</span>
+                    <span className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-slate-900">{label}</span>
+                      {uploadingAsset === assetType ? <span className="text-xs font-semibold text-emerald-700">Uploading…</span> : null}
+                    </span>
                     <input
                       type="file"
-                      disabled={formDisabled}
+                      accept="image/png,image/jpeg,image/webp,image/gif"
+                      disabled={formDisabled || uploadingAsset !== null}
                       className="mt-3 block w-full text-sm"
-                      onChange={(event) => void uploadAsset(assetType, event.target.files?.[0] || null)}
+                      onChange={(event) => void uploadAsset(assetType, label, event.currentTarget)}
                     />
                   </label>
                 ))}
@@ -508,7 +534,7 @@ export default function SchoolBrandingPage() {
                     <div key={formKey} className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
                       <p className="text-sm font-semibold text-slate-900">{label}</p>
                       {previewUrl ? (
-                        <img src={previewUrl} alt={label} className="mt-3 h-24 w-full rounded-2xl object-cover" />
+                        <img src={previewUrl} alt={label} className="mt-3 h-24 w-full rounded-2xl bg-white object-contain" />
                       ) : (
                         <p className="mt-3 text-sm text-slate-500">Not uploaded yet.</p>
                       )}

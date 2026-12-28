@@ -3,6 +3,24 @@ import { useEffect, useState } from 'react';
 import { apiService, getRequestErrorMessage } from '@services/api';
 import type { SchoolStorageOverview } from '@types';
 
+const formatSize = (bytes: number) => {
+  if (!bytes) return '0 KB';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+};
+
+const ASSET_LABELS: Record<string, string> = {
+  logo: 'School Logo',
+  banner: 'School Banner',
+  favicon: 'School Icon',
+  background_image: 'Login Background',
+  principal_signature: 'Principal Signature',
+  official_seal: 'Official Seal',
+  report_card_header: 'Report Card Header',
+  certificate_header: 'Certificate Header',
+};
+
 export default function SchoolStorageCenterPage() {
   const [storage, setStorage] = useState<SchoolStorageOverview | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -52,15 +70,17 @@ export default function SchoolStorageCenterPage() {
                 <th className="px-3 py-2">Type</th>
                 <th className="px-3 py-2">File</th>
                 <th className="px-3 py-2">Size</th>
+                <th className="px-3 py-2">Uploaded</th>
                 <th className="px-3 py-2">Preview</th>
               </tr>
             </thead>
             <tbody>
               {(storage?.assets || []).map((asset) => (
                 <tr key={asset.id} className="border-b border-slate-100">
-                  <td className="px-3 py-3">{asset.asset_type}</td>
+                  <td className="px-3 py-3">{ASSET_LABELS[asset.asset_type] || asset.asset_type}</td>
                   <td className="px-3 py-3">{asset.file_name}</td>
-                  <td className="px-3 py-3">{Math.round(asset.size_bytes / 1024)} KB</td>
+                  <td className="px-3 py-3">{formatSize(asset.size_bytes)}</td>
+                  <td className="px-3 py-3">{asset.created_at ? new Date(asset.created_at).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : '-'}</td>
                   <td className="px-3 py-3">
                     <a href={asset.public_url} target="_blank" rel="noreferrer" className="font-semibold text-emerald-700 hover:underline">
                       Open

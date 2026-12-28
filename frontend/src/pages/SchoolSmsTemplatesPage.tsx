@@ -9,6 +9,8 @@ const TEMPLATE_LABELS: Record<string, string> = {
   emergency_notice: 'Emergency Notice',
 };
 
+const TEMPLATE_VARIABLES = ['{{school_name}}', '{{student_name}}', '{{message}}'];
+
 export default function SchoolSmsTemplatesPage() {
   const [templates, setTemplates] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
@@ -60,6 +62,11 @@ export default function SchoolSmsTemplatesPage() {
                 className="w-full rounded-2xl border border-slate-300 px-4 py-3 text-sm outline-none transition focus:border-violet-500"
                 placeholder={`Template for ${label}`}
               />
+              <p className="mt-1.5 text-xs text-slate-500">
+                Can use: {TEMPLATE_VARIABLES.map((variable) => (
+                  <code key={variable} className="mr-1.5 rounded bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-700">{variable}</code>
+                ))}
+              </p>
             </div>
           ))}
         </div>

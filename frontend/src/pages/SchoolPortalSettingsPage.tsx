@@ -3,6 +3,8 @@ import { useEffect, useState } from 'react';
 import { apiService, getRequestErrorMessage } from '@services/api';
 
 const INPUT = 'w-full rounded-2xl border border-slate-300 px-4 py-3 text-sm outline-none transition focus:border-blue-500';
+const LABEL = 'mb-1.5 block text-xs font-semibold text-slate-600';
+const WEEK_DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 
 export default function SchoolPortalSettingsPage() {
   const [form, setForm] = useState<Record<string, unknown>>({});
@@ -13,7 +15,7 @@ export default function SchoolPortalSettingsPage() {
   const normalizePortalSettings = (portalSettings: Record<string, any>) => ({
     ...portalSettings,
     working_days: Array.isArray(portalSettings.working_days) ? portalSettings.working_days.join(', ') : '',
-    minimum_attendance_threshold: portalSettings.attendance_rules?.minimum_attendance_threshold || 75,
+    minimum_attendance_threshold: portalSettings.attendance_rules?.minimum_attendance_threshold ?? 75,
     working_hours_start: portalSettings.attendance_rules?.working_hours_start || '09:00',
     working_hours_end: portalSettings.attendance_rules?.working_hours_end || '17:00',
     notification_email: Boolean(portalSettings.notification_preferences?.email),
@@ -43,7 +45,9 @@ export default function SchoolPortalSettingsPage() {
           .map((item) => item.trim())
           .filter(Boolean),
         attendance_rules: {
-          minimum_attendance_threshold: Number(form.minimum_attendance_threshold || 75),
+          minimum_attendance_threshold: form.minimum_attendance_threshold === '' || form.minimum_attendance_threshold == null
+            ? 75
+            : Number(form.minimum_attendance_threshold),
           working_hours_start: String(form.working_hours_start || '09:00'),
           working_hours_end: String(form.working_hours_end || '17:00'),
         },
@@ -78,22 +82,49 @@ export default function SchoolPortalSettingsPage() {
           <h2 className="text-lg font-bold text-slate-900">Academic & Scheduling</h2>
           <div className="mt-4 grid gap-4">
             {[
-              ['academic_year', 'Academic Year'],
-              ['working_days', 'Working Days (comma separated)'],
-              ['periods_per_day', 'Periods Per Day'],
-              ['exam_pattern', 'Exam Pattern'],
-              ['grade_system', 'Grade System'],
-              ['language', 'Language'],
-              ['timezone', 'Timezone'],
-            ].map(([key, label]) => (
-              <input
-                key={key}
-                value={String(form[key] || '')}
-                onChange={(event) => setForm((current) => ({ ...current, [key]: event.target.value }))}
-                placeholder={label}
-                className={INPUT}
-              />
+              ['academic_year', 'Academic Year', 'text'],
+              ['periods_per_day', 'Periods Per Day', 'number'],
+              ['exam_pattern', 'Exam Pattern', 'text'],
+              ['grade_system', 'Grade System', 'text'],
+              ['language', 'Language', 'text'],
+              ['timezone', 'Timezone', 'text'],
+            ].map(([key, label, type]) => (
+              <label key={key} className="block">
+                <span className={LABEL}>{label}</span>
+                <input
+                  type={type}
+                  min={type === 'number' ? 0 : undefined}
+                  value={String(form[key] ?? '')}
+                  onChange={(event) => setForm((current) => ({ ...current, [key]: event.target.value }))}
+                  placeholder={label}
+                  className={INPUT}
+                />
+              </label>
             ))}
+            <div>
+              <span className={LABEL}>Working Days</span>
+              <div className="flex flex-wrap gap-2">
+                {WEEK_DAYS.map((day) => {
+                  const chosen = String(form.working_days || '').split(',').map((item) => item.trim()).filter(Boolean);
+                  const checked = chosen.includes(day);
+                  return (
+                    <label key={day} className={`cursor-pointer rounded-xl border px-3 py-2 text-sm transition ${checked ? 'border-blue-500 bg-blue-50 font-semibold text-blue-800' : 'border-slate-300 text-slate-600 hover:bg-slate-50'}`}>
+                      <input
+                        type="checkbox"
+                        className="sr-only"
+                        checked={checked}
+                        onChange={() => {
+                          const next = checked ? chosen.filter((item) => item !== day) : [...chosen, day];
+                          const ordered = WEEK_DAYS.filter((item) => next.includes(item));
+                          setForm((current) => ({ ...current, working_days: ordered.join(', ') }));
+                        }}
+                      />
+                      {day.slice(0, 3)}
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
           </div>
         </div>
 
@@ -101,18 +132,24 @@ export default function SchoolPortalSettingsPage() {
           <h2 className="text-lg font-bold text-slate-900">Attendance & Notifications</h2>
           <div className="mt-4 grid gap-4">
             {[
-              ['minimum_attendance_threshold', 'Minimum Attendance Threshold'],
-              ['working_hours_start', 'Working Hours Start'],
-              ['working_hours_end', 'Working Hours End'],
-            ].map(([key, label]) => (
-              <input
-                key={key}
-                value={String(form[key] || '')}
-                onChange={(event) => setForm((current) => ({ ...current, [key]: event.target.value }))}
-                placeholder={label}
-                className={INPUT}
-              />
+              ['minimum_attendance_threshold', 'Minimum Attendance (%)', 'number'],
+              ['working_hours_start', 'Working Hours Start', 'time'],
+              ['working_hours_end', 'Working Hours End', 'time'],
+            ].map(([key, label, type]) => (
+              <label key={key} className="block">
+                <span className={LABEL}>{label}</span>
+                <input
+                  type={type}
+                  min={type === 'number' ? 0 : undefined}
+                  max={type === 'number' ? 100 : undefined}
+                  value={String(form[key] ?? '')}
+                  onChange={(event) => setForm((current) => ({ ...current, [key]: event.target.value }))}
+                  placeholder={label}
+                  className={INPUT}
+                />
+              </label>
             ))}
+            <p className="text-xs text-slate-500">These attendance rules are the same ones set in Teacher and Non-Teaching Management.</p>
             <label className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700">
               <input type="checkbox" checked={Boolean(form.notification_email)} onChange={(event) => setForm((current) => ({ ...current, notification_email: event.target.checked }))} className="mr-2" />
               Email Notifications
