@@ -122,34 +122,54 @@ def _batch_load_attendance(school_id: str, student_ids: list[str], *, days: int 
 
 
 def _batch_load_fees(school_id: str, student_ids: list[str]) -> dict[str, dict[str, Any]]:
+    """Fee status per student from EduPay (finance.fee_assignments), the same records and the
+    same outstanding / status rules Fee Management uses, so both screens show one number."""
     if not student_ids:
         return {}
+    from app.services.supabase_edupay import _calculate_assignment_status, _outstanding_amount
+
     try:
-        rows = list(
-            _public_table("student_fees")
-            .select("student_id,id,total_fee,paid_amount,due_amount,due_date,status")
-            .eq("school_id", school_id)
-            .in_("student_id", student_ids)
-            .execute()
-            .data or []
-        )
-        result: dict[str, dict[str, Any]] = {}
-        for r in rows:
-            sid = _normalize(r.get("student_id"))
-            if sid and sid not in result:
-                total = _safe_float(r.get("total_fee") or 0)
-                paid = _safe_float(r.get("paid_amount") or 0)
-                result[sid] = {
-                    "total_fee": total,
-                    "paid_amount": paid,
-                    "due_amount": _safe_float(r.get("due_amount") or 0),
-                    "status": _normalize(r.get("status")) or "unknown",
-                    "due_date": _normalize(r.get("due_date")),
-                    "payment_percentage": _safe_percentage(paid, max(total, 1)),
-                }
-        return result
+        rows: list[dict[str, Any]] = []
+        for start in range(0, len(student_ids), 200):
+            rows.extend(
+                dict(row)
+                for row in list(
+                    _schema_table("finance", "fee_assignments")
+                    .select("student_id,due_date,amount_due,amount_paid,discount_amount,late_fee_applied,status,is_active")
+                    .eq("school_id", school_id)
+                    .eq("is_active", True)
+                    .in_("student_id", student_ids[start:start + 200])
+                    .execute()
+                    .data or []
+                )
+            )
     except Exception:
         return {}
+
+    by_student: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for row in rows:
+        sid = _normalize(row.get("student_id"))
+        if sid:
+            by_student[sid].append(row)
+
+    result: dict[str, dict[str, Any]] = {}
+    for sid, items in by_student.items():
+        due = round(sum(float(_outstanding_amount(item)) for item in items), 2)
+        paid = round(sum(_safe_float(item.get("amount_paid")) for item in items), 2)
+        total = round(due + paid, 2)
+        open_items = sorted(
+            [item for item in items if _calculate_assignment_status(item) != "paid"],
+            key=lambda item: _normalize(item.get("due_date")) or "9999-12-31",
+        )
+        result[sid] = {
+            "total_fee": total,
+            "paid_amount": paid,
+            "due_amount": due,
+            "status": _calculate_assignment_status(open_items[0]) if open_items else "paid",
+            "due_date": _normalize(open_items[0].get("due_date")) if open_items else "",
+            "payment_percentage": _safe_percentage(paid, total) if total > 0 else 0.0,
+        }
+    return result
 
 
 def _batch_load_test_results(school_id: str, student_ids: list[str], limit: int = 50) -> dict[str, list[dict[str, Any]]]:

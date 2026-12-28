@@ -141,7 +141,7 @@ export default function ParentAttendance() {
               {child.trend.trend === 'improving' ? <TrendingUp className="h-5 w-5 text-emerald-600" /> :
                child.trend.trend === 'declining' ? <TrendingDown className="h-5 w-5 text-rose-600" /> :
                <Minus className="h-5 w-5 text-slate-600" />}
-              <h3 className="text-lg font-semibold text-slate-900">Trend: {child.trend.trend}</h3>
+              <h3 className="text-lg font-semibold text-slate-900">Trend: {TREND_LABELS[child.trend.trend] || child.trend.trend}</h3>
             </div>
             {child.trend.monthly_percentages.length > 0 && (
               <div className="mt-4 flex items-end gap-2">
@@ -174,6 +174,13 @@ export default function ParentAttendance() {
     </div>
   );
 }
+
+const TREND_LABELS: Record<string, string> = {
+  improving: 'Improving',
+  declining: 'Declining',
+  stable: 'Stable',
+  insufficient_data: 'Not enough data yet',
+};
 
 function MetricCard({ icon: Icon, label, value, sub, color }: {
   icon: typeof CalendarCheck; label: string; value: string; sub: string; color: string;

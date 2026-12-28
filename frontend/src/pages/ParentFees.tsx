@@ -84,7 +84,7 @@ export default function ParentFees() {
 
       {error ? <Alert type="error" message={error} onClose={() => setError('')} /> : null}
 
-      {!child || !fee ? (
+      {!child || !fee || fee.status === 'unavailable' ? (
         <section className={cardClass}>
           <div className="mt-6 flex flex-col items-center py-8 text-center">
             <CreditCard className="h-12 w-12 text-slate-300" />
@@ -113,7 +113,7 @@ export default function ParentFees() {
                 fee.status === 'unavailable' ? 'bg-slate-100 text-slate-600' :
                 fee.due_amount > 0 ? 'bg-rose-100 text-rose-800' : 'bg-amber-100 text-amber-800'
               }`}>
-                {fee.status === 'unavailable' ? 'Unavailable' : fee.status}
+                {FEE_STATUS_LABELS[fee.status] || fee.status}
               </span>
             </div>
 
@@ -146,7 +146,7 @@ export default function ParentFees() {
             {fee.due_date && (
               <div className="mt-4 flex items-center gap-2 text-sm text-slate-600">
                 <Clock className="h-4 w-4 text-slate-400" />
-                <span>Due date: {new Date(fee.due_date).toLocaleDateString()}</span>
+                <span>Next due date: {new Date(fee.due_date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</span>
               </div>
             )}
           </section>
@@ -155,6 +155,14 @@ export default function ParentFees() {
     </div>
   );
 }
+
+const FEE_STATUS_LABELS: Record<string, string> = {
+  paid: 'Paid',
+  pending: 'Pending',
+  overdue: 'Overdue',
+  partial: 'Partly paid',
+  unavailable: 'Unavailable',
+};
 
 function StatTile({ icon: Icon, label, value, accent, due }: {
   icon: typeof IndianRupee; label: string; value: string; accent?: boolean; due?: boolean;

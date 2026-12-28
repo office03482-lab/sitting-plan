@@ -100,6 +100,23 @@ def _load_visible_students(
     return linked
 
 
+def _require_visible_student(
+    school_id: str,
+    context: PermissionScopeContext,
+    actor: dict,
+    user: User,
+    student_id: str,
+) -> None:
+    """A parent may write to teachers only about their own linked child."""
+    if not _normalize_scope_value(student_id) or not _load_visible_students(
+        school_id, context, actor, user, student_id=student_id
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You can contact the school only about your own linked child",
+        )
+
+
 # ─── Multi-Child Support (Phase 7) ─────────────────────────────────────
 
 @router.get("/children")
@@ -420,7 +437,7 @@ def api_contact_teacher(
     scope_context: PermissionScopeContext = Depends(require_parent_scope),
 ):
     school_id = tenant.school_id
-    _load_visible_students(school_id, scope_context, actor, user, student_id=payload.student_id)
+    _require_visible_student(school_id, scope_context, actor, user, payload.student_id)
     return contact_teacher(
         school_id,
         profile_id=str(actor.get("profile_id") or "").strip() or None,
@@ -438,7 +455,7 @@ def api_request_parent_meeting(
     scope_context: PermissionScopeContext = Depends(require_parent_scope),
 ):
     school_id = tenant.school_id
-    _load_visible_students(school_id, scope_context, actor, user, student_id=payload.student_id)
+    _require_visible_student(school_id, scope_context, actor, user, payload.student_id)
     return request_parent_meeting(
         school_id,
         profile_id=str(actor.get("profile_id") or "").strip() or None,
