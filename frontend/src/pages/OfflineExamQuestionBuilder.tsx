@@ -295,7 +295,7 @@ export default function OfflineExamQuestionBuilder() {
     <div className="flex h-screen flex-col bg-slate-50">
 
       {/* TOP BAR */}
-      <header className="flex shrink-0 items-center justify-between border-b border-slate-200 bg-white px-4 py-2">
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-4 py-2">
         <div className="flex items-center gap-3">
           <button type="button" onClick={() => navigate(examId ? `/offline-exams/details/${examId}` : '/offline-exams')} className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-500 hover:text-slate-800">
             <ArrowLeft className="h-3.5 w-3.5" /> Back
@@ -354,10 +354,10 @@ export default function OfflineExamQuestionBuilder() {
       {banner ? <div className="shrink-0 px-4 pt-1.5"><Alert type={banner.type} message={banner.message} onClose={() => setBanner(null)} /></div> : null}
 
       {/* MAIN 3-COLUMN */}
-      <div className="flex min-h-0 flex-1">
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto xl:flex-row xl:overflow-hidden">
 
         {/* LEFT PANEL: Metadata */}
-        <aside className="w-[340px] shrink-0 overflow-y-auto border-r border-slate-200 bg-white">
+        <aside className="max-h-80 w-full shrink-0 overflow-y-auto border-b border-slate-200 bg-white xl:max-h-none xl:w-[340px] xl:border-b-0 xl:border-r">
           <div className="sticky top-0 z-10 border-b border-slate-100 bg-white px-4 py-2.5">
             <div className="flex items-center justify-between">
               <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Question Metadata</h3>
@@ -569,7 +569,7 @@ export default function OfflineExamQuestionBuilder() {
         </aside>
 
         {/* CENTER PANEL: Question Editor */}
-        <main className="flex min-w-0 flex-1 flex-col overflow-y-auto p-5">
+        <main className="flex min-w-0 flex-col p-3 sm:p-5 xl:flex-1 xl:overflow-y-auto">
           <div className="mx-auto w-full max-w-4xl space-y-4">
             {/* Question Type Strip */}
             <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 shadow-sm">
@@ -707,7 +707,7 @@ export default function OfflineExamQuestionBuilder() {
         </main>
 
         {/* RIGHT PANEL */}
-        <aside className="w-[320px] shrink-0 overflow-y-auto border-l border-slate-200 bg-white">
+        <aside className="w-full shrink-0 border-t border-slate-200 bg-white xl:w-[320px] xl:overflow-y-auto xl:border-l xl:border-t-0">
           {rightView === 'preview' ? (
             <div className="p-4">
               <h3 className="mb-3 text-[11px] font-bold uppercase tracking-wider text-slate-500">Live Preview</h3>
@@ -823,8 +823,8 @@ export default function OfflineExamQuestionBuilder() {
       </div>
 
       {/* BOTTOM ACTION BAR */}
-      <footer className="flex shrink-0 items-center justify-between border-t border-slate-200 bg-white px-5 py-2.5">
-        <div className="flex items-center gap-2">
+      <footer className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-white px-3 py-2.5 sm:px-5">
+        <div className="flex flex-wrap items-center gap-2">
           <button type="button" onClick={() => navigate(examId ? `/offline-exams/details/${examId}` : '/offline-exams')}
             className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-[11px] font-semibold text-slate-700 hover:bg-slate-50">Cancel</button>
           <button type="button" onClick={() => void saveQuestions()} disabled={saving}
@@ -832,7 +832,7 @@ export default function OfflineExamQuestionBuilder() {
             <Save className="h-3.5 w-3.5" /> {saving ? 'Saving...' : 'Save Draft'}
           </button>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button type="button" onClick={addQuestion}
             className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-[11px] font-semibold text-slate-700 hover:bg-slate-50">
             <Plus className="h-3.5 w-3.5" /> Add Question

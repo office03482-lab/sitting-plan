@@ -19,7 +19,7 @@ export default function PlatformHealthDashboardPage() {
   }, []);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 p-4 md:p-6">
       <section className="rounded-[2rem] bg-gradient-to-br from-slate-950 via-rose-900 to-orange-700 p-8 text-white shadow-xl">
         <p className="text-sm font-semibold uppercase tracking-[0.28em] text-rose-100/80">School Health</p>
         <h1 className="mt-3 text-3xl font-bold">Tenant Health Dashboard</h1>

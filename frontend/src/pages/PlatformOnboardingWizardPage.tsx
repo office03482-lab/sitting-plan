@@ -175,7 +175,7 @@ export default function PlatformOnboardingWizardPage() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 p-4 md:p-6">
       <section className="rounded-[2rem] bg-[radial-gradient(circle_at_top_left,_rgba(52,211,153,0.35),_transparent_35%),linear-gradient(135deg,_#020617,_#14532d_45%,_#0f766e)] p-8 text-white shadow-xl">
         <p className="text-sm font-semibold uppercase tracking-[0.28em] text-lime-100/80">School Onboarding Wizard</p>
         <h1 className="mt-3 text-3xl font-bold">Launch a new school with first-login readiness</h1>

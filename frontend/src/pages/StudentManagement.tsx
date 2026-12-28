@@ -2360,10 +2360,10 @@ export default function StudentManagement() {
         </div>
 
         {/* Student List */}
-        <div ref={directorySectionRef} className="bg-white rounded-lg shadow-md p-6">
-          <div className="flex items-center justify-between mb-6">
+        <div ref={directorySectionRef} className="rounded-lg bg-white p-4 shadow-md sm:p-6">
+          <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-xl font-semibold text-gray-800">Student List ({filteredStudents.length})</h2>
-            <div className="flex space-x-2">
+            <div className="flex flex-wrap gap-2">
               <button
                 onClick={openAddModal}
                 disabled={uploading || deletingAll || studentsLoading}
@@ -2392,8 +2392,8 @@ export default function StudentManagement() {
           </div>
 
           {/* Filters */}
-          <div className="flex gap-4 mb-6">
-            <div className="flex-1">
+          <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:gap-4">
+            <div className="min-w-0 flex-1">
               <input
                 type="text"
                 placeholder="Search by name or roll number..."
@@ -2402,7 +2402,7 @@ export default function StudentManagement() {
                 className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
               />
             </div>
-            <div className="w-48">
+            <div className="w-full sm:w-48">
               <select
                 value={selectedBatch}
                 onChange={(e) => {
@@ -2441,7 +2441,7 @@ export default function StudentManagement() {
                   <select
                     value={transferTargetBatch}
                     onChange={(e) => setTransferTargetBatch(e.target.value)}
-                    className="min-w-56 rounded-lg border border-blue-200 bg-white px-4 py-2 focus:border-blue-500 focus:outline-none"
+                    className="w-full rounded-lg border border-blue-200 bg-white px-4 py-2 focus:border-blue-500 focus:outline-none sm:w-auto sm:min-w-56"
                   >
                     <option value="">Select target batch</option>
                     {batchTransferOptions.map((batch) => (

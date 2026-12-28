@@ -39,7 +39,7 @@ export default function PlatformSchoolsPage() {
   }, []);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 p-4 md:p-6">
       <section className="rounded-[2rem] bg-gradient-to-br from-slate-950 via-emerald-900 to-cyan-700 p-8 text-white shadow-xl">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>

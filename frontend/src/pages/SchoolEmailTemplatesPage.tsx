@@ -45,7 +45,7 @@ export default function SchoolEmailTemplatesPage() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 p-4 md:p-6">
       <section className="rounded-[2rem] bg-[radial-gradient(circle_at_top_left,_rgba(251,191,36,0.25),_transparent_28%),linear-gradient(135deg,_#451a03,_#92400e_45%,_#78350f)] p-8 text-white shadow-xl">
         <p className="text-sm font-semibold uppercase tracking-[0.28em] text-amber-100/80">School Self-Service</p>
         <h1 className="mt-3 text-3xl font-bold">Email Templates</h1>

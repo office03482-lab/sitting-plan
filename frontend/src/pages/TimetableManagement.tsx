@@ -17,6 +17,7 @@ import {
   Plus,
   Trash2,
   Upload,
+  UserRound,
   Users,
   Wifi,
   X,
@@ -29,6 +30,7 @@ import {
 import { useAuth } from '@/contexts/AuthProvider';
 import WeekReport from '../components/timetable/WeekReport';
 import TimetableBuilder from '../components/timetable/TimetableBuilder';
+import TeacherSchedule from '../components/timetable/TeacherSchedule';
 import { useAuthStore } from '@store/auth';
 import { useRefDataStore } from '@store/referenceData';
 import { useEffectiveSchoolId } from '@hooks/useEffectiveSchoolId';
@@ -467,6 +469,18 @@ const TimetableManagement: React.FC = () => {
   const [showBulkForm, setShowBulkForm] = useState(false);
   const [showCopyDay, setShowCopyDay] = useState(false);
   const [showBuilder, setShowBuilder] = useState(false);
+  const [showTeacherSchedule, setShowTeacherSchedule] = useState(false);
+  const [scheduleTeacherId, setScheduleTeacherId] = useState('');
+  /** A click on a teacher's name opens their week; a second click on the same name closes it. */
+  const openTeacherSchedule = (teacherId?: string | number | null) => {
+    const nextId = teacherId === undefined || teacherId === null ? '' : String(teacherId);
+    if (showTeacherSchedule && nextId && nextId === scheduleTeacherId) {
+      setShowTeacherSchedule(false);
+      return;
+    }
+    if (nextId) setScheduleTeacherId(nextId);
+    setShowTeacherSchedule(true);
+  };
   const [copyDayForm, setCopyDayForm] = useState<{
     source_day: DayOfWeek;
     target_day: DayOfWeek;
@@ -1065,6 +1079,14 @@ const TimetableManagement: React.FC = () => {
     setDateRangeTo('');
     setAppliedDateFrom('');
     setAppliedDateTo('');
+    // "Apply" on a date range loads every entry of the school; clearing goes back to the
+    // week on screen, so load that week again instead of keeping the old list.
+    setLoading(true);
+    void refreshEntries()
+      .catch((error) => {
+        setAlert({ type: 'error', message: getRequestErrorMessage(error, 'Could not load the timetable for this week.') });
+      })
+      .finally(() => setLoading(false));
   };
 
   const viewTabs: Array<{ key: typeof viewMode; label: string; show: boolean }> = [
@@ -1185,6 +1207,7 @@ const TimetableManagement: React.FC = () => {
         <section className={`${cardClass} space-y-4 p-4 md:p-5`}>
           <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
             <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => setReferenceDate((current) => shiftDateKey(current, -7) || current)}
@@ -1194,8 +1217,8 @@ const TimetableManagement: React.FC = () => {
               >
                 <ChevronLeft size={18} />
               </button>
-              <div className="rounded-xl bg-indigo-50 px-3 py-2 text-sm font-semibold text-indigo-800">
-                Week: {weekStartLabel} – {weekEndLabel}
+              <div className="whitespace-nowrap rounded-xl bg-indigo-50 px-3 py-2 text-sm font-semibold text-indigo-800">
+                <span className="hidden sm:inline">Week: </span>{weekStartLabel} – {weekEndLabel}
               </div>
               <button
                 type="button"
@@ -1206,6 +1229,7 @@ const TimetableManagement: React.FC = () => {
               >
                 <ChevronRight size={18} />
               </button>
+              </div>
               <input
                 type="date"
                 value={referenceDate}
@@ -1415,6 +1439,16 @@ const TimetableManagement: React.FC = () => {
               </button>
               <button
                 type="button"
+                onClick={() => setShowTeacherSchedule((current) => !current)}
+                disabled={referenceUnavailable.teachers}
+                className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold ring-1 transition disabled:cursor-not-allowed disabled:opacity-60 ${showTeacherSchedule ? 'bg-sky-600 text-white ring-sky-600 hover:bg-sky-500' : 'bg-sky-50 text-sky-700 ring-sky-200 hover:bg-sky-100'}`}
+                title="See one teacher's busy and free periods this week"
+              >
+                <UserRound size={17} />
+                Teacher Schedule
+              </button>
+              <button
+                type="button"
                 onClick={handleDeleteAllEntries}
                 disabled={hasUnavailableReferences || entries.length === 0}
                 className="ml-auto inline-flex items-center gap-2 rounded-xl bg-rose-50 px-4 py-2 text-sm font-semibold text-rose-700 ring-1 ring-rose-200 transition hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-50"
@@ -1481,6 +1515,18 @@ const TimetableManagement: React.FC = () => {
           </section>
         ) : null}
 
+        {canManageTimetable && showTeacherSchedule && !loading ? (
+          <TeacherSchedule
+            entries={normalizedEntries}
+            teachers={ensureArray<Teacher>(teachers)}
+            weekDateKeyByDay={weekDateKeyByDay}
+            dayLabels={DAY_LABELS}
+            initialTeacherId={scheduleTeacherId}
+            onTeacherChange={setScheduleTeacherId}
+            onClose={() => setShowTeacherSchedule(false)}
+          />
+        ) : null}
+
         {canManageTimetable && showBuilder && !loading ? (
           <TimetableBuilder
             entries={normalizedEntries}
@@ -1495,6 +1541,7 @@ const TimetableManagement: React.FC = () => {
             onChanged={() => refreshEntries()}
             onEdit={handleEdit}
             onDelete={handleDelete}
+            onTeacherClick={openTeacherSchedule}
           />
         ) : null}
 
@@ -1510,17 +1557,17 @@ const TimetableManagement: React.FC = () => {
         {!loading && !showBuilder && viewMode === 'grid' && (
           weekEntries.length === 0 ? noEntriesState : (
             <div className={`${cardClass} overflow-hidden`}>
-              <div className="overflow-x-auto">
+              <div className="max-h-[calc(100vh-11rem)] overflow-auto">
                 <table className="min-w-full border-separate border-spacing-0 text-sm">
-                  <thead>
+                  <thead className="sticky top-0 z-20">
                     <tr>
-                      <th className="sticky left-0 z-10 border-b border-slate-200 bg-slate-50 px-3 py-3 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
+                      <th className="sticky left-0 z-30 border-b border-slate-200 bg-slate-50 px-3 py-3 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
                         Time
                       </th>
                       {gridDays.map(day => {
                         const isToday = weekDateKeyByDay[day] === todayKey;
                         return (
-                          <th key={day} className={`min-w-[230px] border-b border-l border-slate-200 px-3 py-3 text-left ${isToday ? 'bg-indigo-50' : 'bg-slate-50'}`}>
+                          <th key={day} className={`min-w-[190px] border-b border-l border-slate-200 px-3 py-2 text-left ${isToday ? 'bg-indigo-50' : 'bg-slate-50'}`}>
                             <div className={`text-xs font-bold uppercase tracking-wide ${isToday ? 'text-indigo-700' : 'text-slate-600'}`}>{DAY_LABELS[day]}</div>
                             <div className="mt-0.5 text-[11px] font-medium text-slate-400">
                               {formatDateBadge(weekDateByDay[day])}{isToday ? ' · Today' : ''}
@@ -1567,34 +1614,43 @@ const TimetableManagement: React.FC = () => {
                                     );
                                   }
                                   return (
-                                    <div key={entry.id} className={`group rounded-xl border border-l-[6px] border-slate-300 px-3 py-2.5 shadow-sm ${subjectSolid(entry.subject).bar} ${subjectSolid(entry.subject).bg}`}>
-                                      <div className="flex items-start justify-between gap-1">
-                                        <div className="text-[15px] font-extrabold leading-tight text-slate-950">{entry.class_name}</div>
-                                        {entry.session_mode === 'online' ? (
-                                          <span className="shrink-0 rounded-full bg-sky-600 px-1.5 py-0.5 text-[9px] font-semibold text-white">Online</span>
+                                    <div key={entry.id} className={`group rounded-lg border border-l-[5px] border-slate-300 px-2 py-1.5 shadow-sm ${subjectSolid(entry.subject).bar} ${subjectSolid(entry.subject).bg}`}>
+                                      <div className="flex items-center justify-between gap-1">
+                                        <div className="truncate text-[13px] font-extrabold leading-tight text-slate-950" title={entry.class_name}>{entry.class_name}</div>
+                                        {canManageTimetable ? (
+                                          <span className="flex shrink-0">
+                                            <IconButton title="Edit entry" tone="edit" size={11} onClick={() => handleEdit(entry)} />
+                                            <IconButton title="Delete entry" tone="delete" size={11} onClick={() => handleDelete(entry.id)} />
+                                          </span>
                                         ) : null}
                                       </div>
-                                      <div className="mt-1.5 flex flex-wrap items-center gap-1">
-                                        <span className={`rounded-md px-2 py-0.5 text-[13px] font-bold ${subjectSolid(entry.subject).pill}`}>
+                                      <div className="mt-1 flex min-w-0 items-center gap-1">
+                                        <span className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] font-bold ${subjectSolid(entry.subject).pill}`}>
                                           {entry.subject || getSessionTypeLabel(entry.session_type)}
                                         </span>
                                         {entry.session_type && entry.session_type !== 'regular_class' ? (
-                                          <span className="rounded-md bg-violet-100 px-1.5 py-0.5 text-[10px] font-semibold text-violet-700">{getSessionTypeLabel(entry.session_type)}</span>
+                                          <span className="shrink-0 rounded bg-violet-100 px-1.5 py-0.5 text-[10px] font-semibold text-violet-700">{getSessionTypeLabel(entry.session_type)}</span>
                                         ) : null}
+                                        {entry.session_mode === 'online' ? (
+                                          <span className="shrink-0 rounded-full bg-sky-600 px-1.5 py-0.5 text-[9px] font-semibold text-white">Online</span>
+                                        ) : null}
+                                        <span className="truncate text-[14px] font-bold text-slate-900" title={[entry.teacher_name || 'No teacher', entry.room_name ? `Room ${entry.room_name}` : ''].filter(Boolean).join(' · ')}>
+                                          {canManageTimetable && entry.teacher_id ? (
+                                            <button
+                                              type="button"
+                                              onClick={() => openTeacherSchedule(entry.teacher_id)}
+                                              className="font-bold underline decoration-dotted underline-offset-2 hover:text-indigo-700"
+                                              title={`See ${entry.teacher_name || 'this teacher'}'s free periods`}
+                                            >
+                                              {entry.teacher_name || 'Teacher'}
+                                            </button>
+                                          ) : (entry.teacher_name || 'No teacher')}
+                                          {entry.room_name ? <span className="text-[12px] font-semibold text-slate-600"> · {entry.room_name}</span> : null}
+                                        </span>
                                       </div>
-                                      <div className="mt-2 text-[15px] font-bold leading-tight text-slate-950">{entry.teacher_name || 'No teacher'}</div>
-                                      {entry.room_name ? (
-                                        <div className="mt-1.5 inline-block rounded-md bg-slate-900 px-2 py-0.5 text-[13px] font-bold text-white">Room {entry.room_name}</div>
-                                      ) : null}
-                                      <div className="mt-1.5 text-[14px] font-bold text-slate-800">
+                                      <div className="text-[11px] font-semibold text-slate-600">
                                         {[`${formatTime(entry.start_time)} - ${formatTime(entry.end_time)}`, entry.online_platform || null].filter(Boolean).join(' · ')}
                                       </div>
-                                      {canManageTimetable ? (
-                                        <div className="mt-1 flex justify-end">
-                                          <IconButton title="Edit entry" tone="edit" size={12} onClick={() => handleEdit(entry)} />
-                                          <IconButton title="Delete entry" tone="delete" size={12} onClick={() => handleDelete(entry.id)} />
-                                        </div>
-                                      ) : null}
                                     </div>
                                   );
                                 })}

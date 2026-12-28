@@ -329,7 +329,7 @@ export default function SchoolBrandingPage() {
   const formDisabled = !selectedSchoolId || loading || saving;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 p-4 md:p-6">
       <section className="rounded-[2rem] bg-[radial-gradient(circle_at_top_left,_rgba(74,222,128,0.22),_transparent_30%),linear-gradient(135deg,_#022c22,_#14532d_45%,_#064e3b)] p-8 text-white shadow-xl">
         <p className="text-sm font-semibold uppercase tracking-[0.28em] text-emerald-100/80">School Self-Service</p>
         <h1 className="mt-3 text-3xl font-bold">School Branding</h1>

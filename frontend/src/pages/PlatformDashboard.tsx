@@ -89,7 +89,7 @@ export default function PlatformDashboard() {
   }, [summary]);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 p-4 md:p-6">
       <div className="rounded-[2rem] bg-gradient-to-br from-slate-900 via-sky-900 to-cyan-700 p-8 text-white shadow-xl">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
@@ -104,7 +104,7 @@ export default function PlatformDashboard() {
               Open Workflow Queue
             </Link>
             <Link to="/admin/portal-access" className="rounded-full border border-white/30 px-5 py-2 text-sm font-semibold text-white hover:bg-white/10">
-              Open Access Control
+              Open Users &amp; Access
             </Link>
           </div>
         </div>

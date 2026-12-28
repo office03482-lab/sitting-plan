@@ -123,6 +123,8 @@ export interface TimetableBuilderProps {
   onChanged: () => Promise<unknown> | void;
   onEdit: (entry: TimetableView) => void;
   onDelete: (entryId: string | number) => void;
+  /** Opens the teacher's week (busy / free periods). */
+  onTeacherClick?: (teacherId: string) => void;
 }
 
 const TimetableBuilder: React.FC<TimetableBuilderProps> = ({
@@ -138,6 +140,7 @@ const TimetableBuilder: React.FC<TimetableBuilderProps> = ({
   onChanged,
   onEdit,
   onDelete,
+  onTeacherClick,
 }) => {
   const [batch, setBatch] = useState('');
   const [periods, setPeriods] = useState<Period[]>(DEFAULT_PERIODS);
@@ -764,7 +767,18 @@ const TimetableBuilder: React.FC<TimetableBuilderProps> = ({
                                       <span className="shrink-0 rounded-full bg-sky-600 px-1.5 text-[9px] font-semibold text-white">Online</span>
                                     ) : null}
                                   </div>
-                                  <div className="mt-0.5 truncate text-xs font-semibold text-slate-700">{entry.teacher_name || 'No teacher'}</div>
+                                  {entry.teacher_id && onTeacherClick ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => onTeacherClick(String(entry.teacher_id))}
+                                      className="mt-0.5 block max-w-full truncate text-left text-[13px] font-bold text-slate-800 underline decoration-dotted underline-offset-2 hover:text-indigo-700"
+                                      title={`See ${entry.teacher_name || 'this teacher'}'s free periods`}
+                                    >
+                                      {entry.teacher_name || 'Teacher'}
+                                    </button>
+                                  ) : (
+                                    <div className="mt-0.5 truncate text-[13px] font-bold text-slate-800">{entry.teacher_name || 'No teacher'}</div>
+                                  )}
                                   {entry.room_name ? <div className="truncate text-[11px] text-slate-500">Room {entry.room_name}</div> : null}
                                   <div className="mt-1 flex justify-end gap-1">
                                     <button type="button" onClick={() => onEdit(entry)} className="rounded p-1 text-indigo-600 hover:bg-white" title="Edit" aria-label="Edit class">

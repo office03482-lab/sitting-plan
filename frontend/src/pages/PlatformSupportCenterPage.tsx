@@ -42,7 +42,7 @@ export default function PlatformSupportCenterPage() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 p-4 md:p-6">
       <section className="rounded-[2rem] bg-gradient-to-br from-slate-950 via-red-900 to-amber-700 p-8 text-white shadow-xl">
         <p className="text-sm font-semibold uppercase tracking-[0.28em] text-red-100/80">Support Center</p>
         <h1 className="mt-3 text-3xl font-bold">Platform Support Actions</h1>

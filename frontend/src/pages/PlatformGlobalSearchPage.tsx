@@ -18,7 +18,7 @@ export default function PlatformGlobalSearchPage() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 p-4 md:p-6">
       <section className="rounded-[2rem] bg-gradient-to-br from-slate-950 via-violet-900 to-fuchsia-700 p-8 text-white shadow-xl">
         <p className="text-sm font-semibold uppercase tracking-[0.28em] text-violet-100/80">Global Search</p>
         <h1 className="mt-3 text-3xl font-bold">Cross-School Search</h1>

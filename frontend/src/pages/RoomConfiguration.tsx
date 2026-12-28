@@ -209,9 +209,9 @@ export default function RoomConfiguration() {
   return (
     <div className="min-h-screen bg-gray-100 p-4">
       <div className="max-w-7xl mx-auto">
-        <div className="flex justify-between items-center mb-8">
-          <h1 className="text-3xl font-bold text-gray-800">Room Configuration</h1>
-          <div className="flex items-center gap-6">
+        <div className="mb-8 flex flex-wrap items-center justify-between gap-3">
+          <h1 className="text-2xl font-bold text-gray-800 sm:text-3xl">Room Configuration</h1>
+          <div className="flex flex-wrap items-center gap-3 sm:gap-6">
             {/* Kept apart from Add Room and hidden while the form is open, so it never takes Add Room's place. */}
             {!showForm && rooms.length > 0 ? (
               <button

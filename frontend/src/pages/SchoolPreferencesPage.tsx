@@ -53,7 +53,7 @@ export default function SchoolPreferencesPage() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 p-4 md:p-6">
       <section className="rounded-[2rem] bg-[radial-gradient(circle_at_top_left,_rgba(34,211,238,0.28),_transparent_28%),linear-gradient(135deg,_#082f49,_#0f766e_45%,_#164e63)] p-8 text-white shadow-xl">
         <p className="text-sm font-semibold uppercase tracking-[0.28em] text-cyan-100/80">School Self-Service</p>
         <h1 className="mt-3 text-3xl font-bold">School Preferences</h1>

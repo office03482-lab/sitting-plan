@@ -144,7 +144,7 @@ export default function OfflineExamCreate() {
           {STEPS.map((step, index) => (
             <div key={step.id} className="flex items-center">
               <div
-                className={`flex h-10 w-10 items-center justify-center rounded-full text-sm font-bold ${
+                className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm font-bold sm:h-10 sm:w-10 ${
                   currentStep >= step.id
                     ? 'bg-[#d58a17] text-white'
                     : 'bg-slate-200 text-slate-500'
@@ -162,7 +162,7 @@ export default function OfflineExamCreate() {
                 {step.name}
               </span>
               {index < STEPS.length - 1 && (
-                <div className={`mx-3 h-0.5 w-8 md:w-16 ${
+                <div className={`mx-1.5 h-0.5 w-4 sm:mx-3 sm:w-8 md:w-16 ${
                   currentStep > step.id ? 'bg-[#d58a17]' : 'bg-slate-200'
                 }`} />
               )}

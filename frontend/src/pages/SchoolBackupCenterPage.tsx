@@ -43,7 +43,7 @@ export default function SchoolBackupCenterPage() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 p-4 md:p-6">
       <section className="rounded-[2rem] bg-[radial-gradient(circle_at_top_left,_rgba(236,72,153,0.22),_transparent_28%),linear-gradient(135deg,_#4a044e,_#831843_45%,_#1d4ed8)] p-8 text-white shadow-xl">
         <p className="text-sm font-semibold uppercase tracking-[0.28em] text-fuchsia-100/80">School Self-Service</p>
         <h1 className="mt-3 text-3xl font-bold">Backup Center</h1>
@@ -51,7 +51,7 @@ export default function SchoolBackupCenterPage() {
       </section>
 
       <section className="grid gap-6 xl:grid-cols-[0.95fr_1.05fr]">
-        <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
+        <div className="min-w-0 rounded-3xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
           <h2 className="text-lg font-bold text-slate-900">Request Action</h2>
           <textarea
             value={notes}
@@ -82,7 +82,7 @@ export default function SchoolBackupCenterPage() {
           {error ? <p className="mt-4 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">{error}</p> : null}
         </div>
 
-        <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
+        <div className="min-w-0 rounded-3xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
           <h2 className="text-lg font-bold text-slate-900">Backup History</h2>
           <div className="mt-4 overflow-auto">
             <table className="min-w-full text-left text-sm">
