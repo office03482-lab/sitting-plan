@@ -31,6 +31,7 @@ import { apiService, getRequestErrorMessage } from '@services/api';
 import type { LmsDashboardCourseSummary, LmsProgressDashboard, LmsRevisionTrackerItem } from '@types';
 import { clampPercent } from '@/utils/lms';
 import LiveClassAlerts from '@components/liveClasses/LiveClassAlerts';
+import TodayClasses from '@components/TodayClasses';
 
 const formatDate = (value?: string | null, fallback = 'No activity yet') => {
   if (!value) return fallback;
@@ -239,6 +240,7 @@ export default function MyLearning() {
       <PageShell>
         {isAdminPreview ? <PreviewBanner studentName="" onExit={() => navigate('/students')} /> : null}
         <LearningHero kicker="Student Success Center" title="My Learning" description="Your courses, assignments, tests and revision plan in one place." />
+        {user?.role === 'student' && !isAdminPreview ? <TodayClasses /> : null}
         <Notice type="error" message={error} onClose={() => setError('')} />
         <EmptyState icon={BookOpen} title="No learning activity yet" text="Open a course, watch lessons and attempt tests; your progress will start showing here." action={<Link to="/courses" className={primaryButton}>Browse Courses</Link>} />
       </PageShell>
@@ -272,6 +274,7 @@ export default function MyLearning() {
 
       {/* Live classes of the student's own batch: live now (with Join) and today's or tomorrow's. */}
       {!isAdminPreview ? <LiveClassAlerts /> : null}
+      {user?.role === 'student' && !isAdminPreview ? <TodayClasses /> : null}
 
       <Notice type="error" message={error} onClose={() => setError('')} />
 

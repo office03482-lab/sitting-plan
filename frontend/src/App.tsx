@@ -14,7 +14,6 @@ import { StudentRoute } from '@components/StudentRoute';
 import { DEFAULT_HOME_ROUTE, PLATFORM_HOME_ROUTE, isSchoolAdminUser, useAuth } from '@/contexts/AuthProvider';
 import RegistrationError from '@components/RegistrationError';
 
-const AccessControl = lazy(() => import('@pages/AccessControl'));
 const AddStaff = lazy(() => import('@pages/AddStaff'));
 const AdminOffice = lazy(() => import('@pages/AdminOffice'));
 const AttendanceManagement = lazy(() => import('@pages/AttendanceManagement'));
@@ -54,10 +53,10 @@ const Courses = lazy(() => import('@pages/Courses'));
 const LessonPlayer = lazy(() => import('@pages/LessonPlayer'));
 const MyLearning = lazy(() => import('@pages/MyLearning'));
 const Reports = lazy(() => import('@pages/Reports'));
+const MyDashboard = lazy(() => import('@pages/MyDashboard'));
 const RoomConfiguration = lazy(() => import('@pages/RoomConfiguration'));
 const SeatingGeneration = lazy(() => import('@pages/SeatingGeneration'));
 const SeatingPlanManagement = lazy(() => import('@pages/SeatingPlanManagement'));
-const SecuritySessionsPage = lazy(() => import('@pages/SecuritySessionsPage'));
 const StaffBulkUpload = lazy(() => import('@pages/StaffBulkUpload'));
 const StaffDirectory = lazy(() => import('@pages/StaffDirectory'));
 const StudentDirectory = lazy(() => import('@pages/StudentDirectory'));
@@ -138,6 +137,7 @@ function AppShell() {
         <Routes>
           <Route path="/" element={<Navigate to={getDefaultRoute(user)} replace />} />
         <Route path={DEFAULT_HOME_ROUTE} element={schoolDashboardElement} />
+        <Route path="/my-dashboard" element={<MyDashboard />} />
         <Route
           path="/admin-office"
           element={
@@ -253,7 +253,7 @@ function AppShell() {
         <Route
           path="/timetable"
           element={
-            <ProtectedRoute requiredPermissions={['timetable']}>
+            <ProtectedRoute requiredPermissions={['timetable', 'timetable.view']}>
               <TimetableManagement />
             </ProtectedRoute>
           }
@@ -520,11 +520,7 @@ function AppShell() {
         />
         <Route
           path="/admin/access-control"
-          element={
-            <ProtectedRoute requiredPermissions={['admin_office.access_control']}>
-              <AccessControl />
-            </ProtectedRoute>
-          }
+          element={<Navigate to="/admin/portal-access" replace />}
         />
         <Route
           path="/admin/portal-access"
@@ -536,11 +532,7 @@ function AppShell() {
         />
         <Route
           path="/admin/security-sessions"
-          element={
-            <ProtectedRoute requiredPermissions={['admin_office.access_control']}>
-              <SecuritySessionsPage />
-            </ProtectedRoute>
-          }
+          element={<Navigate to="/admin/portal-access?tab=sessions" replace />}
         />
         <Route
           path="/platform/dashboard"

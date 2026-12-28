@@ -47,7 +47,9 @@ DEFAULT_PARENT_PERMISSIONS = [
 ]
 DEFAULT_TEACHER_PERMISSIONS = [
     "attendance",
-    "timetable",
+    # Teachers see their own classes; making or changing the timetable is for the admin or an
+    # academic coordinator ("timetable" would also let a teacher add and edit classes).
+    "timetable.view",
     "lms.view",
     "lms.manage",
     "lms.assignments",
@@ -93,7 +95,7 @@ PORTAL_PERMISSION_TEMPLATES = {
             "attendance",
             "attendance.student",
             "attendance.reports",
-            "timetable",
+            "timetable.view",
             "lms.view",
             "lms.manage",
             "lms.progress",
@@ -1362,6 +1364,10 @@ def _portal_metadata(profile: dict[str, Any]) -> dict[str, Any]:
     return _json_object(profile.get("metadata")).get("portal_access") if isinstance(_json_object(profile.get("metadata")).get("portal_access"), dict) else {}
 
 
+# "Not looked up yet" for the latest session; None means "looked up, there is none".
+_NOT_LOADED: Any = object()
+
+
 def _serialize_portal_status(
     *,
     entity_type: str,
@@ -1369,11 +1375,14 @@ def _serialize_portal_status(
     profile: dict[str, Any] | None,
     membership: dict[str, Any] | None,
     permissions_by_role: dict[str, list[str]] | None = None,
-    _latest_session: dict[str, Any] | None = None,
+    _latest_session: Any = _NOT_LOADED,
     _active_count: int | None = None,
 ) -> dict[str, Any]:
-    if profile and _latest_session is None:
-        _latest_session = _latest_session_for_profile(_normalize(profile.get("id")))
+    # The overview passes the sessions it loaded in one batch; a person with no session gets
+    # None and must not cost one more query each (that made a 50-row page take a minute and
+    # overloaded the shared HTTP/2 connection).
+    if _latest_session is _NOT_LOADED:
+        _latest_session = _latest_session_for_profile(_normalize(profile.get("id"))) if profile else None
     if profile and _active_count is None:
         _active_count = _active_session_count(_normalize(profile.get("id")))
     elif _active_count is None:
@@ -2086,17 +2095,38 @@ def list_active_sessions(school_id: str) -> list[dict[str, Any]]:
             or []
         )
         profiles = {_normalize(row.get("id")): dict(row) for row in profile_rows}
+    # Per-user "managed_*" role keys mean nothing to a reader: look up the
+    # role row once to show the real role (and a name if the profile is gone).
+    role_keys = sorted({_normalize_role_key(row.get("role_key")) for row in rows if _normalize_role_key(row.get("role_key"))})
+    roles: dict[str, dict[str, Any]] = {}
+    if role_keys:
+        role_rows = list(
+            _public_table("roles")
+            .select("role_key,role_name,base_role_key")
+            .eq("school_id", school_id)
+            .in_("role_key", role_keys)
+            .execute()
+            .data
+            or []
+        )
+        roles = {_normalize(item.get("role_key")): dict(item) for item in role_rows}
     sessions: list[dict[str, Any]] = []
     for row in rows:
         profile = profiles.get(_normalize(row.get("profile_id")), {})
+        role_key = _normalize_role_key(row.get("role_key"))
+        role_row = roles.get(role_key, {})
+        role_name = _normalize(role_row.get("role_name"))
+        name_from_role = role_name.split(" - ", 1)[1].strip() if " - " in role_name else ""
         sessions.append(
             {
                 "id": _normalize(row.get("id")),
                 "profile_id": _normalize(row.get("profile_id")),
                 "username": _normalize(profile.get("display_name")) or _normalize(profile.get("email")).split("@")[0],
-                "full_name": _normalize(profile.get("full_name")),
+                "full_name": _normalize(profile.get("full_name")) or name_from_role,
                 "email": _normalize_optional(profile.get("email")),
-                "role_key": _normalize_role_key(row.get("role_key")),
+                "role_key": role_key,
+                "base_role_key": _normalize(role_row.get("base_role_key")) or role_key,
+                "profile_exists": bool(profile),
                 "device_id": _normalize(row.get("device_id")),
                 "device_name": _normalize_optional(row.get("device_name")),
                 "browser": _normalize_optional(row.get("browser")),

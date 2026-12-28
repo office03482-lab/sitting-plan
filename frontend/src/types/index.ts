@@ -274,6 +274,8 @@ export interface ActiveSessionRecord {
   full_name: string;
   email?: string | null;
   role_key: string;
+  base_role_key?: string;
+  profile_exists?: boolean;
   device_id: string;
   device_name?: string | null;
   browser?: string | null;

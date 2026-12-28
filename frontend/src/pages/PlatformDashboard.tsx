@@ -103,7 +103,7 @@ export default function PlatformDashboard() {
             <Link to="/platform/workflow" className="rounded-full bg-white px-5 py-2 text-sm font-semibold text-slate-900 shadow-sm hover:bg-slate-100">
               Open Workflow Queue
             </Link>
-            <Link to="/admin/access-control" className="rounded-full border border-white/30 px-5 py-2 text-sm font-semibold text-white hover:bg-white/10">
+            <Link to="/admin/portal-access" className="rounded-full border border-white/30 px-5 py-2 text-sm font-semibold text-white hover:bg-white/10">
               Open Access Control
             </Link>
           </div>

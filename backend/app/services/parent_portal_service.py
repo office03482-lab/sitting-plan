@@ -309,6 +309,19 @@ def _load_shared_tests(school_id: str) -> list[dict[str, Any]]:
             return []
 
 
+def _assignments_for_student(student: dict[str, Any], school_id: str | None = None) -> list[dict[str, Any]]:
+    """The child's own assignments: only courses meant for the child (batch / class / picked),
+    each with the child's submission and grade, exactly as the student's dashboard counts them.
+    The school-wide list counted every assignment of the school as pending for every child."""
+    school_id = _normalize(school_id) or _normalize(student.get("school_id"))
+    if not school_id:
+        return []
+    try:
+        return list_assignments(school_id, student=student)
+    except Exception:
+        return []
+
+
 # ─── Dashboard (Phase 1) ───────────────────────────────────────────────
 
 def get_dashboard(school_id: str, *, profile_id: str | None, user_email: str | None) -> dict[str, Any]:
@@ -386,7 +399,7 @@ def _build_child_dashboard_from_batch(
 
     fee_status = fee_data or {"total_fee": 0, "paid_amount": 0, "due_amount": 0, "status": "unavailable", "due_date": None, "payment_percentage": 0}
 
-    student_assignments = all_assignments
+    student_assignments = _assignments_for_student(student, school_id)
     pending_assignments = len([
         a for a in student_assignments
         if not a.get("submission") and _normalize(a.get("status")).lower() != "closed"
@@ -565,7 +578,7 @@ def _build_academic_progress_from_batch(
         for p in progress_items
     ]
 
-    student_assignments = all_assignments
+    student_assignments = _assignments_for_student(student, school_id)
     total_assignments = len(student_assignments)
     completed = len([a for a in student_assignments if a.get("submission")])
     graded = len([a for a in student_assignments if a.get("grade") is not None])
@@ -793,7 +806,7 @@ def _build_assignments_from_batch(student: dict[str, Any], all_assignments: list
     sid = _normalize(student.get("id"))
     sname = _normalize(student.get("full_name")) or "Student"
 
-    student_assignments = all_assignments
+    student_assignments = _assignments_for_student(student)
 
     now = _now()
     items = []
@@ -913,7 +926,7 @@ def _build_alerts_from_batch(
                 "value": avg,
             })
 
-    student_assignments = assignments
+    student_assignments = _assignments_for_student(student, school_id)
     missed = [a for a in student_assignments if not a.get("submission")]
     if missed:
         alerts.append({

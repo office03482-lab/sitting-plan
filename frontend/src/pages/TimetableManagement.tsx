@@ -424,12 +424,14 @@ const EntryCard: React.FC<{
 );
 
 const TimetableManagement: React.FC = () => {
-  const { authReady, sessionReady, schoolContextReady, session } = useAuth();
+  const { authReady, sessionReady, schoolContextReady, session, canAccess } = useAuth();
   const canRunRequests = authReady && sessionReady && schoolContextReady && !!session;
   const user = useAuthStore((state) => state.user);
   const effectiveSchoolId = useEffectiveSchoolId();
   const isTeacherSelfView = user?.role === 'teacher' && user?.user_type === 'teaching';
-  const canManageTimetable = !isTeacherSelfView;
+  // Adding, changing and deleting classes needs the timetable module or timetable.manage;
+  // with timetable.view a login only reads the timetable.
+  const canManageTimetable = !isTeacherSelfView && canAccess({ permissions: ['timetable', 'timetable.manage'] });
   const [entries, setEntries] = useState<TimetableView[]>([]);
   const [teachers, setTeachers] = useState<Teacher[]>([]);
   const [rooms, setRooms] = useState<Room[]>([]);

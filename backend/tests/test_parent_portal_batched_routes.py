@@ -41,7 +41,7 @@ def _assignment_rows():
 
 
 def _student():
-    return {"id": "stu-1", "full_name": "Alice", "class_name": "10", "section": "A", "batch_id": "batch-1"}
+    return {"id": "stu-1", "school_id": "school-1", "full_name": "Alice", "class_name": "10", "section": "A", "batch_id": "batch-1"}
 
 
 class TestBatchedBuilderEquivalence:

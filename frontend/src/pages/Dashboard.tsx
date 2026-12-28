@@ -640,9 +640,9 @@ export default function Dashboard() {
     {
       key: 'access_control',
       visible: canViewAccessControl,
-      title: 'Admin Panel',
-      subtitle: 'Role and powers',
-      path: '/admin/access-control',
+      title: 'Users & Access',
+      subtitle: 'Logins, roles & security',
+      path: '/admin/portal-access',
       icon: ShieldCheck,
       tone: 'slate' as Tone,
     },

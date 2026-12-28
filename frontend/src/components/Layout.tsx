@@ -278,8 +278,10 @@ export default function Layout({ children }: LayoutProps) {
       key: 'timetable',
       name: 'Time Table',
       icon: CalendarDays,
-      permission: 'timetable',
-      children: [{ name: 'Timetable Management', path: '/timetable', permission: 'timetable' }],
+      permission: ['timetable', 'timetable.view'],
+      // Students and parents see their classes on their own dashboards.
+      roles: ['admin', 'teacher', 'staff', 'viewer', 'store_manager'],
+      children: [{ name: 'Timetable', path: '/timetable', permission: ['timetable', 'timetable.view'] }],
     },
     {
       key: 'lms',
@@ -448,9 +450,7 @@ export default function Layout({ children }: LayoutProps) {
       icon: ShieldCheck,
       permission: 'admin_office.access_control',
       children: [
-        { name: 'Access Control', path: '/admin/access-control', permission: 'admin_office.access_control' },
-        { name: 'Portal Access Manager', path: '/admin/portal-access', permission: 'admin_office.access_control' },
-        { name: 'Security & Sessions', path: '/admin/security-sessions', permission: 'admin_office.access_control' },
+        { name: 'Users & Access', path: '/admin/portal-access', permission: 'admin_office.access_control' },
       ],
     },
   ];

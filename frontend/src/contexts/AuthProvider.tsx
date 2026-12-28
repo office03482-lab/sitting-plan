@@ -150,6 +150,7 @@ const createAuthInitializationRegistry = () => {
 
 const AuthInitializationRegistry = createAuthInitializationRegistry();
 export const DEFAULT_HOME_ROUTE = '/overview';
+export const MY_DASHBOARD_ROUTE = '/my-dashboard';
 export const PLATFORM_HOME_ROUTE = '/platform/dashboard';
 
 function clearPersistedAuthArtifacts() {
@@ -285,19 +286,16 @@ export function getDefaultRouteForUser(user?: User | null, portalIntent?: Portal
   if (portalIntent === 'parent_portal' || user.role === 'parent') return '/parent/dashboard';
   if (user.role_key === 'school_admin' || user.role === 'admin') return DEFAULT_HOME_ROUTE;
   if (user.role_key === 'parent' || user.permissions?.includes('parent_intelligence.view') || user.permissions?.includes('edupay.parent_portal')) return '/parent/dashboard';
-  if (user.role === 'teacher' && user.permissions?.includes('online_tests.manage')) return '/question-bank';
   if (user.role_key === 'student') return '/student/dashboard';
   if (user.role === 'store_manager') return '/inventory';
-  if (user.role === 'teacher') return user.permissions?.includes('attendance') ? '/attendance-management' : '/timetable';
-  if (user.role === 'staff') {
-    if (user.permissions?.includes('inventory')) return '/inventory';
-    if (user.permissions?.includes('attendance')) return '/attendance-management';
-    return '/';
-  }
+  // Teachers and non-teaching staff start on their own dashboard (today's classes and their
+  // tools). It was "/" before for staff without attendance or inventory, which pointed at
+  // itself and left them on a blank page.
+  if (user.role === 'teacher' || user.role === 'staff') return MY_DASHBOARD_ROUTE;
   if (user.permissions?.includes('attendance')) return '/attendance-management';
   if (user.permissions?.includes('timetable') || user.permissions?.includes('timetable.view')) return '/timetable';
   if (user.permissions?.includes('edupay')) return '/edupay';
-  return '/';
+  return MY_DASHBOARD_ROUTE;
 }
 
 export function isRouteCompatibleWithPortal(pathname: string, portalIntent: PortalIntent): boolean {

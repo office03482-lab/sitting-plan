@@ -127,7 +127,7 @@ export default function PlatformWorkflowQueue() {
             <Link to="/platform/dashboard" className="rounded-full bg-slate-900 px-5 py-2 text-sm font-semibold text-white hover:bg-slate-800">
               Platform Dashboard
             </Link>
-            <Link to="/admin/access-control" className="rounded-full border border-slate-300 px-5 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">
+            <Link to="/admin/portal-access" className="rounded-full border border-slate-300 px-5 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">
               Access Control
             </Link>
           </div>

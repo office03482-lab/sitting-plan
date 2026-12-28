@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, ChevronDown, Copy, Download, Eye, FileText, KeyRound, Lock, LogOut, Pencil, Plus, RefreshCw, Search, Shield, Users, X } from 'lucide-react';
 
 import { apiService, getRequestErrorMessage } from '@services/api';
@@ -20,7 +20,8 @@ import type {
   RolePowerUser,
 } from '@types';
 
-type TabKey = 'student' | 'parent' | 'teacher' | 'staff' | 'administrator' | 'credentials' | 'sessions' | 'history';
+type TabKey = 'student' | 'parent' | 'teacher' | 'staff' | 'administrator' | 'roles' | 'credentials' | 'sessions' | 'history';
+type ListTab = 'student' | 'parent' | 'teacher' | 'staff';
 type PermissionModule = { key: string; label: string; sections: Array<{ key: string; label: string }> };
 type ScopeValue = 'selected' | 'batch' | 'class' | 'school';
 type ParentScopeValue = 'selected_parents' | 'selected_students' | 'batch' | 'school';
@@ -30,19 +31,46 @@ const PANEL_INPUT =
   'w-full rounded-2xl border border-slate-300 bg-white px-4 py-3 text-sm text-slate-900 outline-none transition focus:border-slate-900 focus:ring-4 focus:ring-slate-200/60';
 const BUTTON_PRIMARY =
   'inline-flex items-center gap-2 rounded-full bg-slate-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60';
+const ROW_BUTTON =
+  'inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-60';
+const ROW_BUTTON_PRIMARY =
+  'inline-flex items-center gap-1.5 rounded-full bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60';
 const BUTTON_SECONDARY =
   'inline-flex items-center gap-2 rounded-full border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-60';
 
-const tabLabels: Array<{ key: TabKey; label: string }> = [
-  { key: 'student', label: 'Students' },
-  { key: 'parent', label: 'Parents' },
-  { key: 'teacher', label: 'Teachers' },
-  { key: 'staff', label: 'Staff' },
-  { key: 'administrator', label: 'Administrators' },
-  { key: 'credentials', label: 'Credentials' },
-  { key: 'sessions', label: 'Sessions' },
-  { key: 'history', label: 'Account History' },
+// One page for every login: who can sign in (Logins), what each role may do (Roles), and
+// what happened to the accounts (Security).
+const tabGroups: Array<{ title: string; tabs: Array<{ key: TabKey; label: string }> }> = [
+  {
+    title: 'Logins',
+    tabs: [
+      { key: 'student', label: 'Students' },
+      { key: 'parent', label: 'Parents' },
+      { key: 'teacher', label: 'Teachers' },
+      { key: 'staff', label: 'Non-Teaching Staff' },
+      { key: 'administrator', label: 'Admins' },
+    ],
+  },
+  { title: 'Roles', tabs: [{ key: 'roles', label: 'Roles & Powers' }] },
+  {
+    title: 'Security',
+    tabs: [
+      { key: 'sessions', label: 'Signed-in Devices' },
+      { key: 'credentials', label: 'New Passwords' },
+      { key: 'history', label: 'History' },
+    ],
+  },
 ];
+const ALL_TABS = tabGroups.flatMap((group) => group.tabs.map((tab) => tab.key));
+const PAGE_SIZE = 50;
+
+const initialTab = (): TabKey => {
+  const wanted = new URLSearchParams(window.location.search).get('tab') as TabKey | null;
+  return wanted && ALL_TABS.includes(wanted) ? wanted : 'student';
+};
+
+const escapeHtml = (value: unknown) =>
+  String(value ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch] as string);
 
 const formatDateTime = (value?: string | null) => {
   if (!value) return 'Never';
@@ -364,42 +392,6 @@ function PermissionGroupList({
   );
 }
 
-function TemplatePreviewCard({
-  title,
-  permissions,
-  modules,
-  onViewFull,
-}: {
-  title: string;
-  permissions: string[];
-  modules: PermissionModule[];
-  onViewFull: () => void;
-}) {
-  const groups = useMemo(() => buildPermissionGroups(modules, permissions), [modules, permissions]);
-  return (
-    <div className="rounded-3xl border border-slate-200 bg-slate-50 p-4">
-      <p className="text-lg font-semibold text-slate-900">{title}</p>
-      <p className="mt-3 text-sm font-semibold text-slate-700">Permissions Included:</p>
-      <div className="mt-3 space-y-2 text-sm text-slate-700">
-        {groups.map((group) => (
-          <div key={group.key} className="flex items-center justify-between rounded-2xl bg-white px-3 py-2">
-            <span>{group.label}</span>
-            <span className="font-semibold text-slate-900">({group.count})</span>
-          </div>
-        ))}
-      </div>
-      <div className="mt-4 flex items-center justify-between rounded-2xl bg-white px-4 py-3 text-sm">
-        <span className="text-slate-600">Total Permissions</span>
-        <span className="font-semibold text-slate-900">{permissions.length}</span>
-      </div>
-      <button type="button" onClick={onViewFull} className={`${BUTTON_SECONDARY} mt-4`}>
-        <Eye className="h-4 w-4" />
-        View Full Template
-      </button>
-    </div>
-  );
-}
-
 function RbacPermissionEditor({
   modules,
   selectedPermissions,
@@ -652,8 +644,160 @@ function RbacPermissionEditor({
   );
 }
 
+const SMALL_INPUT = 'rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-slate-900 focus:ring-2 focus:ring-slate-200';
+
+/** Roles and permission names, shared with the create panels. */
+const CatalogContext = createContext<{ templates: PortalPermissionTemplate[]; modules: PermissionModule[] }>({ templates: [], modules: [] });
+
+/** "lms.view" -> "View LMS content" (the section's own wording), a whole module -> "Lms (everything)". */
+const prettyPermission = (key: string, modules: PermissionModule[]) => {
+  for (const module of modules) {
+    if (module.key === key) return `${toTitle(module.key)} (everything)`;
+    const section = module.sections.find((item) => item.key === key);
+    if (section) return section.label.replace(/\.$/, '');
+  }
+  return permissionLabel(key);
+};
+
+function SearchBox({ value, onChange, placeholder }: { value: string; onChange: (value: string) => void; placeholder: string }) {
+  return (
+    <label className="flex min-w-[14rem] flex-1 items-center gap-2 rounded-xl border border-slate-300 bg-white px-3 py-2 focus-within:border-slate-900 focus-within:ring-2 focus-within:ring-slate-200">
+      <Search className="h-4 w-4 shrink-0 text-slate-400" />
+      <input value={value} onChange={(event) => onChange(event.target.value)} placeholder={placeholder} className="min-w-0 flex-1 bg-transparent text-sm outline-none" aria-label={placeholder} />
+      {value ? (
+        <button type="button" onClick={() => onChange('')} aria-label="Clear search" className="text-slate-400 hover:text-slate-600"><X className="h-4 w-4" /></button>
+      ) : null}
+    </label>
+  );
+}
+
+function Segmented({ value, onChange, options }: { value: string; onChange: (value: string) => void; options: Array<{ value: string; label: string }> }) {
+  return (
+    <div className="inline-flex flex-wrap rounded-xl bg-slate-100 p-1" role="radiogroup">
+      {options.map((option) => (
+        <button
+          key={option.value}
+          type="button"
+          role="radio"
+          aria-checked={value === option.value}
+          onClick={() => onChange(option.value)}
+          className={`rounded-lg px-3 py-1.5 text-sm font-semibold transition ${value === option.value ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
+        >
+          {option.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function ListCard({ title, subtitle, toolbar, children }: { title: string; subtitle: string; toolbar: ReactNode; children: ReactNode }) {
+  return (
+    <section className="min-w-0 rounded-[1.75rem] border border-white/70 bg-white p-5 shadow-[0_18px_60px_rgba(15,23,42,0.06)]">
+      <h2 className="text-lg font-bold text-slate-900">{title}</h2>
+      <p className="mt-0.5 text-sm text-slate-500">{subtitle}</p>
+      <div className="mt-4 flex flex-wrap items-center gap-2">{toolbar}</div>
+      <div className="mt-4">{children}</div>
+    </section>
+  );
+}
+
+function CreatePanel({
+  who,
+  templateKey,
+  onTemplateChange,
+  templateKeys,
+  placeholder,
+  permissions,
+  onTogglePermission,
+  stats,
+  buttonLabel,
+  busy,
+  disabled,
+  onCreate,
+}: {
+  who: string;
+  templateKey: string;
+  onTemplateChange: (key: string) => void;
+  templateKeys: string[];
+  placeholder?: string;
+  permissions: string[];
+  onTogglePermission: (permission: string) => void;
+  stats?: Array<[string, number]>;
+  buttonLabel: string;
+  busy: boolean;
+  disabled?: boolean;
+  onCreate: () => void;
+}) {
+  const { templates, modules } = useContext(CatalogContext);
+  const options = templates.filter((template) => templateKeys.includes(template.key));
+  const template = templates.find((item) => item.key === templateKey);
+  const groups = buildPermissionGroups(modules, permissions).filter((group) => group.count > 0);
+  return (
+    <aside className="h-fit rounded-[1.75rem] border border-sky-100 bg-gradient-to-b from-sky-50 to-white p-5 shadow-[0_18px_60px_rgba(15,23,42,0.06)] xl:sticky xl:top-4">
+      <p className="text-xs font-semibold uppercase tracking-[0.18em] text-sky-700">Create logins</p>
+      <p className="mt-1 text-sm text-slate-600">For <span className="font-semibold text-slate-900">{who}</span></p>
+
+      <label className="mt-4 block text-xs font-semibold text-slate-600">
+        Role
+        <select value={templateKey} onChange={(event) => onTemplateChange(event.target.value)} className={`${SMALL_INPUT} mt-1 w-full`}>
+          {placeholder ? <option value="">{placeholder}</option> : null}
+          {options.map((item) => <option key={item.key} value={item.key}>{item.label.replace(/ Template$/, '')}</option>)}
+        </select>
+      </label>
+
+      <div className="mt-4 rounded-2xl bg-white p-3 ring-1 ring-slate-200">
+        <p className="text-xs font-semibold text-slate-500">This role can open</p>
+        {groups.length ? (
+          <ul className="mt-2 space-y-1.5 text-sm">
+            {groups.map((group) => {
+              const whole = group.permissions.some((item) => item.granted && item.key === group.key);
+              const parts = group.permissions.filter((item) => item.granted && item.key !== group.key).map((item) => item.label.replace(/\.$/, ''));
+              return (
+                <li key={group.key} className="flex gap-2">
+                  <Check className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+                  <span><span className="font-semibold text-slate-900">{toTitle(group.key)}</span><span className="text-slate-500"> — {whole ? 'everything' : parts.join(', ')}</span></span>
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <p className="mt-2 text-sm text-slate-500">{templateKey ? 'Nothing yet.' : 'Choose a role first.'}</p>
+        )}
+      </div>
+
+      {(template?.permissions?.length || permissions.length) ? (
+        <details className="mt-3 rounded-2xl bg-white p-3 ring-1 ring-slate-200">
+          <summary className="cursor-pointer text-sm font-semibold text-slate-700">Customise powers</summary>
+          <div className="mt-2 space-y-1.5">
+            {Array.from(new Set([...(template?.permissions || []), ...permissions])).map((permission) => (
+              <label key={permission} className="flex items-center gap-2 text-sm text-slate-700">
+                <input type="checkbox" checked={permissions.includes(permission)} onChange={() => onTogglePermission(permission)} />
+                {prettyPermission(permission, modules)}
+              </label>
+            ))}
+          </div>
+        </details>
+      ) : null}
+
+      {stats?.length ? (
+        <dl className="mt-4 space-y-1 text-sm">
+          {stats.map(([label, value]) => (
+            <div key={label} className="flex justify-between text-slate-600"><dt>{label}</dt><dd className="font-semibold text-slate-900">{value}</dd></div>
+          ))}
+        </dl>
+      ) : null}
+
+      <button type="button" onClick={onCreate} disabled={busy || disabled} className={`${BUTTON_PRIMARY} mt-5 w-full justify-center py-3`}>
+        <Users className="h-4 w-4" />
+        {busy ? 'Creating…' : buttonLabel}
+      </button>
+      <p className="mt-2 text-center text-xs text-slate-500">Existing logins are not changed. New passwords appear under Security → New Passwords.</p>
+    </aside>
+  );
+}
+
 export default function PortalAccessManager() {
-  const [activeTab, setActiveTab] = useState<TabKey>('student');
+  const [activeTab, setActiveTab] = useState<TabKey>(initialTab);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [processingKey, setProcessingKey] = useState<string | null>(null);
@@ -685,10 +829,10 @@ export default function PortalAccessManager() {
   const [editPermissions, setEditPermissions] = useState<string[]>([]);
   const [editScopeAssignments, setEditScopeAssignments] = useState<Record<string, PermissionScopeValue>>({});
   const [templatePreviewTitle, setTemplatePreviewTitle] = useState<string | null>(null);
-  const [templatePreviewGroups, setTemplatePreviewGroups] = useState<PortalPermissionGroup[]>([]);
-  const [templatePreviewCount, setTemplatePreviewCount] = useState(0);
+  const [templatePreviewGroups] = useState<PortalPermissionGroup[]>([]);
+  const [templatePreviewCount] = useState(0);
 
-  const [studentScope, setStudentScope] = useState<ScopeValue>('school');
+  const [studentScope, setStudentScope] = useState<ScopeValue>('selected');
   const [studentBatchId, setStudentBatchId] = useState('');
   const [studentClassName, setStudentClassName] = useState('');
   const [studentSearch, setStudentSearch] = useState('');
@@ -696,7 +840,7 @@ export default function PortalAccessManager() {
   const [studentTemplateKey, setStudentTemplateKey] = useState('student');
   const [studentPermissions, setStudentPermissions] = useState<string[]>([]);
 
-  const [parentScope, setParentScope] = useState<ParentScopeValue>('school');
+  const [parentScope, setParentScope] = useState<ParentScopeValue>('selected_parents');
   const [parentBatchId, setParentBatchId] = useState('');
   const [parentSearch, setParentSearch] = useState('');
   const [selectedParentIds, setSelectedParentIds] = useState<string[]>([]);
@@ -708,7 +852,8 @@ export default function PortalAccessManager() {
   const [selectedTeacherIds, setSelectedTeacherIds] = useState<string[]>([]);
   const [teacherSearch, setTeacherSearch] = useState('');
 
-  const [staffTemplateKey, setStaffTemplateKey] = useState('accountant');
+  // No role is pre-chosen: a pre-chosen Accountant once gave every staff login the fee module.
+  const [staffTemplateKey, setStaffTemplateKey] = useState('');
   const [staffRoleKey, setStaffRoleKey] = useState('staff');
   const [staffPermissions, setStaffPermissions] = useState<string[]>([]);
   const [selectedStaffIds, setSelectedStaffIds] = useState<string[]>([]);
@@ -722,6 +867,14 @@ export default function PortalAccessManager() {
   const [historySearch, setHistorySearch] = useState('');
   const [loading, setLoading] = useState(true);
   const loadedTabsRef = useRef<Partial<Record<TabKey, boolean>>>({});
+  const [pages, setPages] = useState<Record<ListTab, number>>({ student: 0, parent: 0, teacher: 0, staff: 0 });
+  // Loaders read the current search / page from here, so their identity stays stable.
+  const queryRef = useRef({
+    student: { search: '', page: 0, batchId: '', className: '' },
+    parent: { search: '', page: 0, batchId: '' },
+    teacher: { search: '', page: 0 },
+    staff: { search: '', page: 0 },
+  });
 
   const currentUser = useAuthStore((state) => state.user);
   const { activeSchoolId, activeSchoolName } = usePlatformAdminSchoolStore();
@@ -775,25 +928,42 @@ export default function PortalAccessManager() {
   }, []);
 
   const loadStudentOverview = useCallback(async () => {
-    const response = await apiService.getPortalOverview({ entity_type: 'student', limit: 25, offset: 0 });
+    const q = queryRef.current.student;
+    const response = await apiService.getPortalOverview({
+      entity_type: 'student',
+      search: q.search || undefined,
+      batch_id: q.batchId || undefined,
+      class_name: q.className || undefined,
+      limit: PAGE_SIZE,
+      offset: q.page * PAGE_SIZE,
+    });
     setStudentOverview(response.data);
     loadedTabsRef.current.student = true;
   }, []);
 
   const loadParentOverview = useCallback(async () => {
-    const response = await apiService.getPortalOverview({ entity_type: 'parent', limit: 25, offset: 0 });
+    const q = queryRef.current.parent;
+    const response = await apiService.getPortalOverview({
+      entity_type: 'parent',
+      search: q.search || undefined,
+      batch_id: q.batchId || undefined,
+      limit: PAGE_SIZE,
+      offset: q.page * PAGE_SIZE,
+    });
     setParentOverview(response.data);
     loadedTabsRef.current.parent = true;
   }, []);
 
   const loadTeacherOverview = useCallback(async () => {
-    const response = await apiService.getPortalOverview({ entity_type: 'staff', staff_type: normalizeStaffType('teacher'), limit: 25, offset: 0 });
+    const q = queryRef.current.teacher;
+    const response = await apiService.getPortalOverview({ entity_type: 'staff', staff_type: normalizeStaffType('teacher'), search: q.search || undefined, limit: PAGE_SIZE, offset: q.page * PAGE_SIZE });
     setTeacherOverview(response.data);
     loadedTabsRef.current.teacher = true;
   }, []);
 
   const loadStaffOverview = useCallback(async () => {
-    const response = await apiService.getPortalOverview({ entity_type: 'staff', staff_type: normalizeStaffType('non_teaching'), limit: 25, offset: 0 });
+    const q = queryRef.current.staff;
+    const response = await apiService.getPortalOverview({ entity_type: 'staff', staff_type: normalizeStaffType('non_teaching'), search: q.search || undefined, limit: PAGE_SIZE, offset: q.page * PAGE_SIZE });
     setStaffOverview(response.data);
     loadedTabsRef.current.staff = true;
   }, []);
@@ -832,6 +1002,7 @@ export default function PortalAccessManager() {
     if (tab === 'credentials') return loadCredentials();
     if (tab === 'sessions') return loadSessions();
     if (tab === 'history') return loadHistory();
+    if (tab === 'roles') return undefined;
   }, [loadAdminOverview, loadCredentials, loadHistory, loadParentOverview, loadSessions, loadStaffOverview, loadStudentOverview, loadTeacherOverview]);
 
   const warmSummaryData = useCallback(() => {
@@ -899,6 +1070,48 @@ export default function PortalAccessManager() {
     if (loading || activeTab !== 'parent') return;
     void loadParentOverview();
   }, [activeTab, activeSchoolId, loadParentOverview, loading]);
+
+  const listQueryReady = useRef(false);
+  useEffect(() => {
+    queryRef.current.student = {
+      search: studentSearch.trim(),
+      page: pages.student,
+      batchId: studentScope === 'batch' ? studentBatchId : '',
+      className: studentScope === 'class' ? studentClassName.trim() : '',
+    };
+    queryRef.current.parent = { search: parentSearch.trim(), page: pages.parent, batchId: parentScope === 'batch' ? parentBatchId : '' };
+    queryRef.current.teacher = { search: teacherSearch.trim(), page: pages.teacher };
+    queryRef.current.staff = { search: staffSearch.trim(), page: pages.staff };
+  }, [studentSearch, studentScope, studentBatchId, studentClassName, parentSearch, parentScope, parentBatchId, teacherSearch, staffSearch, pages]);
+
+  const reloadList = useCallback((tab: ListTab) => {
+    const loader = { student: loadStudentOverview, parent: loadParentOverview, teacher: loadTeacherOverview, staff: loadStaffOverview }[tab];
+    void loader().catch((requestError: any) => setError(getRequestErrorMessage(requestError, 'List could not be loaded.')));
+  }, [loadParentOverview, loadStaffOverview, loadStudentOverview, loadTeacherOverview]);
+
+  const listKeys = {
+    student: `${studentSearch}|${studentScope}|${studentBatchId}|${studentClassName}|${pages.student}`,
+    parent: `${parentSearch}|${parentScope}|${parentBatchId}|${pages.parent}`,
+    teacher: `${teacherSearch}|${pages.teacher}`,
+    staff: `${staffSearch}|${pages.staff}`,
+  };
+  useEffect(() => {
+    if (!listQueryReady.current) {
+      listQueryReady.current = true;
+      return undefined;
+    }
+    if (loading || !(['student', 'parent', 'teacher', 'staff'] as TabKey[]).includes(activeTab)) return undefined;
+    const timer = window.setTimeout(() => reloadList(activeTab as ListTab), 350);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [listKeys.student, listKeys.parent, listKeys.teacher, listKeys.staff]);
+
+  const setListPage = (tab: ListTab, page: number) => setPages((current) => ({ ...current, [tab]: Math.max(0, page) }));
+  // A new search or filter starts again from the first page.
+  useEffect(() => setListPage('student', 0), [studentSearch, studentScope, studentBatchId, studentClassName]);
+  useEffect(() => setListPage('parent', 0), [parentSearch, parentScope, parentBatchId]);
+  useEffect(() => setListPage('teacher', 0), [teacherSearch]);
+  useEffect(() => setListPage('staff', 0), [staffSearch]);
 
   const studentRecords = useMemo(() => {
     const rows = studentOverview?.records || [];
@@ -980,16 +1193,6 @@ export default function PortalAccessManager() {
 
   const toggleExpandedGroup = (key: string) => {
     setExpandedGroups((current) => ({ ...current, [key]: !current[key] }));
-  };
-
-  const openTemplatePreview = (title: string, permissions: string[]) => {
-    const groups = buildPermissionGroups(permissionModules, permissions);
-    setTemplatePreviewTitle(title);
-    setTemplatePreviewGroups(groups);
-    setTemplatePreviewCount(permissions.length);
-    setExpandedGroups(Object.fromEntries(groups.map((group) => [group.key, true])));
-    setPermissionSearch('');
-    setViewPowersOpen(true);
   };
 
   const loadAccountPanel = async (record: PortalOverviewRecord, mode: 'drawer' | 'view' | 'edit') => {
@@ -1093,7 +1296,7 @@ export default function PortalAccessManager() {
               ${rows
                 .map(
                   (row) =>
-                    `<tr><td>${row.entity_name || ''}</td><td>${toTitle(row.role_key)}</td><td>${row.username}</td><td>${row.temporary_password}</td><td>${formatDateTime(row.created_at)}</td></tr>`,
+                    `<tr><td>${escapeHtml(row.entity_name || '')}</td><td>${escapeHtml(toTitle(row.role_key))}</td><td>${escapeHtml(row.username)}</td><td>${escapeHtml(row.temporary_password)}</td><td>${escapeHtml(formatDateTime(row.created_at))}</td></tr>`,
                 )
                 .join('')}
             </tbody>
@@ -1111,7 +1314,22 @@ export default function PortalAccessManager() {
     setCredentialModal(response.data);
   };
 
+  const confirmBulk = (what: string, roleLabel: string) =>
+    window.confirm(`Create logins for ${what} with the "${roleLabel}" role?\n\nLogins that already exist are left as they are. New passwords are shown once after this.`);
+
   const handleStudentGenerate = async () => {
+    const what = studentScope === 'selected'
+      ? `${selectedStudentIds.length} selected student(s)`
+      : studentScope === 'batch'
+        ? `every student of batch ${batches.find((batch) => String(batch.id) === studentBatchId)?.name || '(choose a batch)'}`
+        : studentScope === 'class'
+          ? `every student of class ${studentClassName || '(type a class)'}`
+          : `ALL ${summary.studentTotal} students of the school`;
+    if ((studentScope === 'selected' && !selectedStudentIds.length) || (studentScope === 'batch' && !studentBatchId) || (studentScope === 'class' && !studentClassName.trim())) {
+      setError('Choose the students first: tick them in the list, or pick a batch / class.');
+      return;
+    }
+    if (!confirmBulk(what, templateMap.get(studentTemplateKey)?.label || studentTemplateKey)) return;
     await withAction('generate-students', async () => {
       const response = await apiService.bulkGenerateStudentPortalAccounts({
         student_ids: studentScope === 'selected' ? selectedStudentIds : undefined,
@@ -1128,6 +1346,18 @@ export default function PortalAccessManager() {
   };
 
   const handleParentGenerate = async () => {
+    const what = parentScope === 'selected_parents'
+      ? `${selectedParentIds.length} selected parent(s)`
+      : parentScope === 'selected_students'
+        ? `the parents of ${selectedStudentIds.length} selected student(s)`
+        : parentScope === 'batch'
+          ? `the parents of batch ${batches.find((batch) => String(batch.id) === parentBatchId)?.name || '(choose a batch)'}`
+          : 'ALL parents of the school';
+    if ((parentScope === 'selected_parents' && !selectedParentIds.length) || (parentScope === 'selected_students' && !selectedStudentIds.length) || (parentScope === 'batch' && !parentBatchId)) {
+      setError('Choose the parents first: tick them in the list, or pick a batch.');
+      return;
+    }
+    if (!confirmBulk(what, templateMap.get(parentTemplateKey)?.label || parentTemplateKey)) return;
     await withAction('generate-parents', async () => {
       const response = await apiService.bulkGenerateParentPortalAccounts({
         guardian_ids: parentScope === 'selected_parents' ? selectedParentIds : undefined,
@@ -1144,6 +1374,8 @@ export default function PortalAccessManager() {
   };
 
   const handleTeacherGenerate = async () => {
+    const what = selectedTeacherIds.length ? `${selectedTeacherIds.length} selected teacher(s)` : `ALL ${summary.teacherTotal} teachers`;
+    if (!confirmBulk(what, templateMap.get(teacherTemplateKey)?.label || teacherTemplateKey)) return;
     await withAction('generate-teachers', async () => {
       const response = await apiService.bulkGenerateStaffPortalAccounts({
         staff_member_ids: selectedTeacherIds.length ? selectedTeacherIds : undefined,
@@ -1160,6 +1392,12 @@ export default function PortalAccessManager() {
   };
 
   const handleStaffGenerate = async () => {
+    if (!staffTemplateKey) {
+      setError('Choose a role for the staff first (for example Accountant only for the accounts team).');
+      return;
+    }
+    const what = selectedStaffIds.length ? `${selectedStaffIds.length} selected staff member(s)` : `ALL ${summary.staffTotal} non-teaching staff`;
+    if (!confirmBulk(what, templateMap.get(staffTemplateKey)?.label || staffTemplateKey)) return;
     await withAction('generate-staff', async () => {
       const response = await apiService.bulkGenerateStaffPortalAccounts({
         staff_member_ids: selectedStaffIds.length ? selectedStaffIds : undefined,
@@ -1332,31 +1570,33 @@ export default function PortalAccessManager() {
     setter: React.Dispatch<React.SetStateAction<string[]>>,
     roleMode: 'student' | 'parent' | 'teacher' | 'staff',
   ) => (
-    <div className="overflow-x-auto">
+    <div className="overflow-x-auto rounded-2xl border border-slate-200">
       <table className="min-w-full divide-y divide-slate-200 text-sm">
-        <thead className="bg-slate-50">
+        <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
           <tr>
-            <th className="px-4 py-3 text-left"></th>
-            <th className="px-4 py-3 text-left font-semibold text-slate-600">Name</th>
-            <th className="px-4 py-3 text-left font-semibold text-slate-600">Username</th>
-            <th className="px-4 py-3 text-left font-semibold text-slate-600">Permissions</th>
-            <th className="px-4 py-3 text-left font-semibold text-slate-600">Status</th>
-            <th className="px-4 py-3 text-left font-semibold text-slate-600">Actions</th>
+            <th className="w-10 px-4 py-3 text-left">
+              <span className="sr-only">Tick</span>
+            </th>
+            <th className="px-4 py-3 text-left font-semibold">Name</th>
+            <th className="px-4 py-3 text-left font-semibold">Username</th>
+            <th className="px-4 py-3 text-left font-semibold">Powers</th>
+            <th className="px-4 py-3 text-left font-semibold">Status</th>
+            <th className="px-4 py-3 text-left font-semibold">Actions</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-slate-100">
           {rows.map((record) => (
-            <tr key={record.entity_id}>
+            <tr key={record.entity_id} className={`transition hover:bg-slate-50 ${selected.includes(record.entity_id) ? 'bg-sky-50/60' : ''}`}>
               <td className="px-4 py-3">
                 <input type="checkbox" checked={selected.includes(record.entity_id)} onChange={() => toggleSelection(record.entity_id, selected, setter)} />
               </td>
               <td className="px-4 py-3">
-                <p className="font-semibold text-slate-900">{record.entity_name}</p>
+                <p className="whitespace-nowrap font-semibold text-slate-900">{record.entity_name}</p>
                 <p className="text-xs text-slate-500">{record.roll_number || record.employee_code || record.phone || record.email || 'Record'}</p>
               </td>
               <td className="px-4 py-3">
                 {record.profile_id ? (
-                  <button type="button" onClick={() => void loadAccountPanel(record, 'drawer')} className="font-semibold text-sky-700 hover:text-sky-900">
+                  <button type="button" onClick={() => void loadAccountPanel(record, 'drawer')} className="block max-w-[11rem] truncate font-semibold text-sky-700 hover:text-sky-900" title={record.username || ''}>
                     {record.username || 'Not created'}
                   </button>
                 ) : (
@@ -1364,24 +1604,28 @@ export default function PortalAccessManager() {
                 )}
               </td>
               <td className="px-4 py-3">
-                <span className="inline-flex rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-700">
-                  Permissions: {record.permission_count || 0}
+                <span className="inline-flex whitespace-nowrap rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-700">
+                  {record.profile_linked ? `${record.permission_count || 0} powers` : '—'}
                 </span>
               </td>
-              <td className="px-4 py-3 text-slate-700">{record.portal_status}</td>
               <td className="px-4 py-3">
-                <div className="flex flex-wrap gap-2">
-                  <button type="button" onClick={() => void loadAccountPanel(record, 'view')} disabled={!record.profile_id} className={BUTTON_SECONDARY}>
-                    <Eye className="h-4 w-4" />
-                    View Powers
-                  </button>
-                  <button type="button" onClick={() => void loadAccountPanel(record, 'edit')} disabled={!record.profile_id} className={BUTTON_SECONDARY}>
-                    <Pencil className="h-4 w-4" />
-                    Edit Powers
+                <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${
+                  !record.profile_linked ? 'bg-slate-100 text-slate-600' : record.is_enabled ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-800'
+                }`}>
+                  {!record.profile_linked ? 'No login yet' : record.is_enabled ? 'Active' : 'Disabled'}
+                </span>
+              </td>
+              <td className="px-4 py-3">
+                <div className="flex flex-nowrap items-center gap-1.5 whitespace-nowrap">
+                  <button type="button" onClick={() => void loadAccountPanel(record, 'edit')} disabled={!record.profile_id} className={ROW_BUTTON} title="See and change what this login can do">
+                    <Pencil className="h-3.5 w-3.5" />
+                    Powers
                   </button>
                   <button
                     type="button"
-                    onClick={() =>
+                    onClick={() => {
+                      const name = record.entity_name || 'this person';
+                      if (record.profile_linked && !window.confirm(`Reset the password of ${name}?\n\nThe old password stops working; the new one is shown once.`)) return;
                       void withAction(`reset-${record.entity_id}`, async () => {
                         if (roleMode === 'student') {
                           await (record.profile_linked ? apiService.resetStudentPortalPassword(record.entity_id) : apiService.createStudentPortalLogin(record.entity_id));
@@ -1393,49 +1637,63 @@ export default function PortalAccessManager() {
                           await apiService.resetStaffPortalPassword(record.entity_id, roleMode === 'teacher' ? 'teacher' : staffRoleKey);
                         }
                         await refreshAll();
-                        setMessage('Password reset complete.');
-                      })
-                    }
-                    className={BUTTON_SECONDARY}
+                        setMessage(record.profile_linked ? `Password of ${name} reset. See it under Security → New Passwords.` : `Login created for ${name}. See it under Security → New Passwords.`);
+                      });
+                    }}
+                    className={record.profile_linked ? ROW_BUTTON : ROW_BUTTON_PRIMARY}
+                    title={record.profile_linked ? 'Make a new password' : 'Make a login for this person'}
                   >
-                    <KeyRound className="h-4 w-4" />
-                    {record.profile_linked ? 'Reset Password' : 'Create Account'}
+                    <KeyRound className="h-3.5 w-3.5" />
+                    {record.profile_linked ? 'Reset' : 'Create Login'}
                   </button>
                   <button
                     type="button"
-                    onClick={() =>
+                    title={record.is_enabled ? 'Turn this login off' : 'Turn this login on'}
+                    aria-label={record.is_enabled ? 'Disable login' : 'Enable login'}
+                    onClick={() => {
+                      if (!record.profile_id) return;
+                      const name = record.entity_name || 'this person';
+                      if (record.is_enabled && !window.confirm(`Disable the login of ${name}?\n\nThey are signed out and cannot sign in until it is enabled again.`)) return;
                       void withAction(`disable-${record.entity_id}`, async () => {
-                        if (record.profile_id) {
-                          await (record.is_enabled ? apiService.disableProfileAccount(record.profile_id) : apiService.enableProfileAccount(record.profile_id));
-                          await refreshAll();
-                        }
-                      })
-                    }
+                        await (record.is_enabled ? apiService.disableProfileAccount(record.profile_id as string) : apiService.enableProfileAccount(record.profile_id as string));
+                        await refreshAll();
+                        setMessage(`${name}: login ${record.is_enabled ? 'disabled' : 'enabled'}.`);
+                      });
+                    }}
                     disabled={!record.profile_id}
-                    className={BUTTON_SECONDARY}
+                    className={`rounded-full border p-1.5 transition disabled:opacity-40 ${record.is_enabled ? 'border-slate-300 text-slate-600 hover:bg-slate-100' : 'border-amber-300 bg-amber-50 text-amber-700 hover:bg-amber-100'}`}
                   >
                     <Lock className="h-4 w-4" />
-                    {record.is_enabled ? 'Disable Account' : 'Enable Account'}
                   </button>
                   <button
                     type="button"
-                    onClick={() =>
+                    title="Sign out of all devices"
+                    aria-label="Sign out of all devices"
+                    onClick={() => {
+                      const name = record.entity_name || 'this person';
+                      if (!window.confirm(`Sign ${name} out of all devices?`)) return;
                       void withAction(`logout-${record.entity_id}`, async () => {
                         if (roleMode === 'student') await apiService.forceLogoutStudentPortal(record.entity_id);
                         if (roleMode === 'parent') await apiService.forceLogoutParentPortal(record.entity_id);
                         if ((roleMode === 'teacher' || roleMode === 'staff') && record.profile_id) await apiService.logoutAllProfileSessions(record.profile_id);
                         await refreshAll();
-                      })
-                    }
+                        setMessage(`${name} signed out of all devices.`);
+                      });
+                    }}
                     disabled={!record.profile_linked}
-                    className={BUTTON_SECONDARY}
+                    className="rounded-full border border-slate-300 p-1.5 text-slate-600 transition hover:bg-slate-100 disabled:opacity-40"
                   >
                     <LogOut className="h-4 w-4" />
-                    Logout All Devices
                   </button>
-                  <button type="button" onClick={() => record.profile_id && void openCredentialDetails(record.profile_id)} disabled={!record.profile_id} className={BUTTON_SECONDARY}>
+                  <button
+                    type="button"
+                    title="Show the last generated password"
+                    aria-label="Show the last generated password"
+                    onClick={() => record.profile_id && void openCredentialDetails(record.profile_id)}
+                    disabled={!record.profile_id}
+                    className="rounded-full border border-slate-300 p-1.5 text-slate-600 transition hover:bg-slate-100 disabled:opacity-40"
+                  >
                     <Eye className="h-4 w-4" />
-                    View Credentials
                   </button>
                 </div>
               </td>
@@ -1448,19 +1706,86 @@ export default function PortalAccessManager() {
 
   const effectiveViewGroups = templatePreviewTitle ? templatePreviewGroups : (accountSummary?.groups || []);
 
+  const renderPager = (tab: ListTab, overview: PortalOverviewResponse | null) => {
+    const total = overview?.summary.total_records || 0;
+    const page = pages[tab];
+    const from = total ? page * PAGE_SIZE + 1 : 0;
+    const to = Math.min(total, (page + 1) * PAGE_SIZE);
+    return (
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-sm text-slate-600">
+        <span>{total ? `Showing ${from}–${to} of ${total}` : 'Nobody matches this search.'}</span>
+        <div className="flex gap-2">
+          <button type="button" onClick={() => setListPage(tab, page - 1)} disabled={page === 0} className={BUTTON_SECONDARY}>Previous</button>
+          <button type="button" onClick={() => setListPage(tab, page + 1)} disabled={to >= total} className={BUTTON_SECONDARY}>Next</button>
+        </div>
+      </div>
+    );
+  };
+
+  const roleCards = permissionTemplates.filter((template) => template.key !== 'custom');
+
+  const renderList = (
+    tab: ListTab,
+    overview: PortalOverviewResponse | null,
+    rows: PortalOverviewRecord[],
+    selected: string[],
+    setter: React.Dispatch<React.SetStateAction<string[]>>,
+  ) => {
+    if (!overview) {
+      return (
+        <div className="space-y-2" aria-label="Loading">
+          {Array.from({ length: 5 }).map((_, index) => <div key={index} className="h-12 animate-pulse rounded-xl bg-slate-100" />)}
+        </div>
+      );
+    }
+    return (
+      <>
+        {selected.length ? (
+          <div className="mb-3 flex items-center justify-between rounded-xl bg-sky-50 px-3 py-2 text-sm text-sky-900">
+            <span><span className="font-semibold">{selected.length}</span> ticked</span>
+            <button type="button" onClick={() => setter([])} className="font-semibold text-sky-700 hover:text-sky-900">Clear</button>
+          </div>
+        ) : null}
+        {rows.length ? renderAccountTable(rows, selected, setter, tab) : null}
+        {renderPager(tab, overview)}
+      </>
+    );
+  };
+
   return (
+    <CatalogContext.Provider value={{ templates: permissionTemplates, modules: permissionModules }}>
     <div className="min-h-full bg-[radial-gradient(circle_at_top_left,_rgba(14,165,233,0.14),_transparent_28%),linear-gradient(180deg,_#f8fafc_0%,_#eef2ff_100%)] px-4 py-8 md:px-8">
       <div className="mx-auto max-w-7xl">
         <section className="rounded-[2rem] border border-white/70 bg-white/95 p-6 shadow-[0_24px_80px_rgba(15,23,42,0.08)]">
-          <p className="text-sm font-semibold uppercase tracking-[0.24em] text-sky-700">Portal Access Manager V4</p>
-          <h1 className="mt-2 text-3xl font-bold text-slate-900">User Account & Access Center</h1>
-          <p className="mt-2 max-w-4xl text-sm text-slate-600">Create accounts, manage permissions, reset passwords, export credentials, and monitor active sessions.</p>
+          <p className="text-sm font-semibold uppercase tracking-[0.24em] text-sky-700">Role & Security</p>
+          <h1 className="mt-2 text-3xl font-bold text-slate-900">Users & Access</h1>
+          <p className="mt-2 max-w-4xl text-sm text-slate-600">Every login of the school in one place.</p>
+          <ol className="mt-4 grid gap-3 text-sm md:grid-cols-3">
+            {[
+              ['1', 'Pick who', 'Open Students, Parents, Teachers, Non-Teaching Staff or Admins and tick the people.'],
+              ['2', 'Pick the role', 'The role decides what they can open. See every role under Roles & Powers.'],
+              ['3', 'Create logins', 'Usernames and passwords are made for you and listed under Security → New Passwords.'],
+            ].map(([step, title, text]) => (
+              <li key={step} className="flex gap-3 rounded-2xl bg-slate-50 p-3">
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-sky-600 text-sm font-bold text-white">{step}</span>
+                <span><span className="block font-semibold text-slate-900">{title}</span><span className="text-slate-600">{text}</span></span>
+              </li>
+            ))}
+          </ol>
         </section>
 
-        {message ? <div className="mt-4 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">{message}</div> : null}
-        {error ? <div className="mt-4 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">{error}</div> : null}
+        {message || error ? (
+          <div className="fixed left-1/2 top-4 z-[90] w-[min(92vw,40rem)] -translate-x-1/2" role="status">
+            <div className={`flex items-start justify-between gap-3 rounded-2xl border px-4 py-3 text-sm shadow-2xl ${error ? 'border-rose-200 bg-rose-50 text-rose-800' : 'border-emerald-200 bg-emerald-50 text-emerald-800'}`}>
+              <span>{error || message}</span>
+              <button type="button" onClick={() => { setError(null); setMessage(null); }} aria-label="Close message" className="shrink-0 opacity-70 hover:opacity-100">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        ) : null}
 
-        <section className="mt-6 grid gap-4 md:grid-cols-5">
+        <section className="mt-6 grid gap-4 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-6">
           <SummaryCard title="Students" value={summary.studentTotal} helper={`${summary.studentPending} Pending • ${summary.studentActive} Active`} />
           <SummaryCard title="Parents" value={summary.parentActive} helper="Active" />
           <SummaryCard title="Teaching Staff" value={summary.teacherTotal} helper="Total" />
@@ -1469,193 +1794,203 @@ export default function PortalAccessManager() {
           <SummaryCard title="School Administrators" value={summary.schoolAdminTotal} helper="Active for current school" />
         </section>
 
-        <section className="mt-6 flex flex-wrap gap-3">
-          {tabLabels.map((tab) => (
-            <button
-              key={tab.key}
-              type="button"
-              onClick={() => setActiveTab(tab.key)}
-              className={`rounded-full px-5 py-2 text-sm font-semibold transition ${
-                activeTab === tab.key ? 'bg-slate-900 text-white' : 'bg-white text-slate-700 shadow-sm hover:bg-slate-100'
-              }`}
-            >
-              {tab.label}
-            </button>
+        <section className="mt-6 flex flex-wrap items-end gap-x-6 gap-y-3">
+          {tabGroups.map((group) => (
+            <div key={group.title}>
+              <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-500">{group.title}</p>
+              <div className="flex flex-wrap gap-2">
+                {group.tabs.map((tab) => (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    onClick={() => setActiveTab(tab.key)}
+                    className={`rounded-full px-4 py-2 text-sm font-semibold transition ${
+                      activeTab === tab.key ? 'bg-slate-900 text-white' : 'bg-white text-slate-700 shadow-sm hover:bg-slate-100'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+            </div>
           ))}
-          <button type="button" onClick={() => void refreshAll()} className={BUTTON_SECONDARY}>
+          <button type="button" onClick={() => void refreshAll()} className={`${BUTTON_SECONDARY} ml-auto`}>
             <RefreshCw className="h-4 w-4" />
             Refresh
           </button>
         </section>
 
-        {activeTab === 'student' ? (
-          <div className="mt-6 grid gap-6 xl:grid-cols-[1.1fr_0.9fr]">
-            <SectionCard title="Select Students" subtitle="Choose the students who should receive portal access.">
-              <div className="grid gap-4 md:grid-cols-4">
-                <label className="rounded-2xl border border-slate-200 p-4 text-sm text-slate-700"><input type="radio" checked={studentScope === 'selected'} onChange={() => setStudentScope('selected')} /> <span className="ml-2">Selected Students</span></label>
-                <label className="rounded-2xl border border-slate-200 p-4 text-sm text-slate-700"><input type="radio" checked={studentScope === 'batch'} onChange={() => setStudentScope('batch')} /> <span className="ml-2">Batch</span></label>
-                <label className="rounded-2xl border border-slate-200 p-4 text-sm text-slate-700"><input type="radio" checked={studentScope === 'class'} onChange={() => setStudentScope('class')} /> <span className="ml-2">Class</span></label>
-                <label className="rounded-2xl border border-slate-200 p-4 text-sm text-slate-700"><input type="radio" checked={studentScope === 'school'} onChange={() => setStudentScope('school')} /> <span className="ml-2">Entire School</span></label>
+        {activeTab === 'roles' ? (
+          <div className="mt-6 space-y-4">
+            <SectionCard title="Roles & Powers" subtitle="What each role can open. Pick a role when you create logins; change one person later with Powers in their row.">
+              <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+                {roleCards.map((template) => {
+                  const groups = buildPermissionGroups(permissionModules, template.permissions || []);
+                  return (
+                    <div key={template.key} className="rounded-3xl border border-slate-200 bg-slate-50 p-4">
+                      <div className="flex items-start justify-between gap-2">
+                        <h3 className="text-base font-bold text-slate-900">{template.label.replace(/ Template$/, '')}</h3>
+                        <span className="rounded-full bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-600 ring-1 ring-slate-200">{toTitle(template.selected_role)}</span>
+                      </div>
+                      {groups.some((group) => group.count > 0) ? (
+                        <ul className="mt-3 space-y-1.5 text-sm text-slate-700">
+                          {groups.filter((group) => group.count > 0).map((group) => {
+                            const parts = group.permissions.filter((item) => item.granted && item.key !== group.key).map((item) => item.label.replace(/\.$/, ''));
+                            const whole = group.permissions.some((item) => item.granted && item.key === group.key);
+                            return (
+                              <li key={group.key}>
+                                <span className="font-semibold text-slate-900">{toTitle(group.key)}</span>
+                                <span className="text-slate-500">: {whole ? 'everything' : parts.join(', ')}</span>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      ) : (
+                        <p className="mt-3 text-sm text-slate-500">No powers.</p>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
-              <div className="mt-4 grid gap-4 md:grid-cols-3">
-                <select value={studentBatchId} onChange={(event) => setStudentBatchId(event.target.value)} className={PANEL_INPUT} disabled={studentScope !== 'batch'}>
-                  <option value="">Batch</option>
-                  {batches.map((batch) => (
-                    <option key={String(batch.id)} value={String(batch.id)}>{batch.name}</option>
-                  ))}
-                </select>
-                <input value={studentClassName} onChange={(event) => setStudentClassName(event.target.value)} className={PANEL_INPUT} placeholder="Class" disabled={studentScope !== 'class'} />
-                <input value={studentSearch} onChange={(event) => setStudentSearch(event.target.value)} className={PANEL_INPUT} placeholder="Search Name / Roll Number" />
-              </div>
-              <div className="mt-5 rounded-3xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700">Selected: <span className="font-semibold text-slate-900">{selectedStudentIds.length}</span> Students</div>
-              <div className="mt-5">{renderAccountTable(studentRecords, selectedStudentIds, setSelectedStudentIds, 'student')}</div>
             </SectionCard>
-            <div className="space-y-6">
-              <SectionCard title="Choose Access" subtitle="Student Portal Access">
-                <select value={studentTemplateKey} onChange={(event) => setStudentTemplateKey(event.target.value)} className={PANEL_INPUT}>
-                  {permissionTemplates.filter((template) => ['student', 'custom'].includes(template.key)).map((template) => (
-                    <option key={template.key} value={template.key}>{template.label}</option>
-                  ))}
-                </select>
-                <div className="mt-4 space-y-2">
-                  {studentPermissions.map((permission) => (
-                    <label key={permission} className="flex items-center gap-3 rounded-2xl border border-slate-200 px-4 py-3 text-sm text-slate-700">
-                      <input type="checkbox" checked={studentPermissions.includes(permission)} onChange={() => togglePermission(permission, studentPermissions, setStudentPermissions)} />
-                      {permissionLabel(permission)}
-                    </label>
-                  ))}
-                </div>
-                <div className="mt-5">
-                  <TemplatePreviewCard title={`${toTitle(studentTemplateKey)} Template`} permissions={studentPermissions} modules={permissionModules} onViewFull={() => openTemplatePreview(`${toTitle(studentTemplateKey)} Template`, studentPermissions)} />
-                </div>
-              </SectionCard>
-              <SectionCard title="Preview" subtitle="Review before generating accounts.">
-                <div className="space-y-3 text-sm text-slate-700">
-                  <div className="flex items-center justify-between"><span>Students Selected</span><span className="font-semibold text-slate-900">{selectedStudentIds.length || studentRecords.length}</span></div>
-                  <div className="flex items-center justify-between"><span>Accounts Already Created</span><span className="font-semibold text-slate-900">{studentPreviewCreated}</span></div>
-                  <div className="flex items-center justify-between"><span>New Accounts To Create</span><span className="font-semibold text-slate-900">{studentPreviewPending}</span></div>
-                </div>
-                <button type="button" onClick={() => void handleStudentGenerate()} disabled={processingKey === 'generate-students'} className={`${BUTTON_PRIMARY} mt-5`}>
-                  <Users className="h-4 w-4" />
-                  Generate {studentPreviewPending} Accounts
-                </button>
-              </SectionCard>
-            </div>
+          </div>
+        ) : null}
+
+        {activeTab === 'student' ? (
+          <div className="mt-6 grid gap-6 xl:grid-cols-[minmax(0,1fr)_22rem]">
+            <ListCard
+              title="Students"
+              subtitle="Tick students, or choose a batch / class / the whole school on the right."
+              toolbar={
+                <>
+                  <SearchBox value={studentSearch} onChange={setStudentSearch} placeholder="Search name or roll number" />
+                  <Segmented
+                    value={studentScope}
+                    onChange={(value) => setStudentScope(value as ScopeValue)}
+                    options={[
+                      { value: 'selected', label: 'Ticked' },
+                      { value: 'batch', label: 'Batch' },
+                      { value: 'class', label: 'Class' },
+                      { value: 'school', label: 'Whole school' },
+                    ]}
+                  />
+                  {studentScope === 'batch' ? (
+                    <select value={studentBatchId} onChange={(event) => setStudentBatchId(event.target.value)} className={SMALL_INPUT}>
+                      <option value="">Choose batch…</option>
+                      {batches.map((batch) => <option key={String(batch.id)} value={String(batch.id)}>{batch.name}</option>)}
+                    </select>
+                  ) : null}
+                  {studentScope === 'class' ? (
+                    <input value={studentClassName} onChange={(event) => setStudentClassName(event.target.value)} className={SMALL_INPUT} placeholder="Class name" />
+                  ) : null}
+                </>
+              }
+            >
+              {renderList('student', studentOverview, studentRecords, selectedStudentIds, setSelectedStudentIds)}
+            </ListCard>
+            <CreatePanel
+              who={studentScope === 'selected' ? `${selectedStudentIds.length} ticked student(s)` : studentScope === 'batch' ? 'the chosen batch' : studentScope === 'class' ? 'the chosen class' : `all ${summary.studentTotal} students`}
+              templateKey={studentTemplateKey}
+              onTemplateChange={setStudentTemplateKey}
+              templateKeys={['student', 'custom']}
+              permissions={studentPermissions}
+              onTogglePermission={(permission) => togglePermission(permission, studentPermissions, setStudentPermissions)}
+              stats={[['Already have a login', studentPreviewCreated], ['Will get a new login', studentPreviewPending]]}
+              buttonLabel="Create student logins"
+              busy={processingKey === 'generate-students'}
+              onCreate={() => void handleStudentGenerate()}
+            />
           </div>
         ) : null}
 
         {activeTab === 'parent' ? (
-          <div className="mt-6 grid gap-6 xl:grid-cols-[1.1fr_0.9fr]">
-            <SectionCard title="Generate Linked Parents" subtitle="Choose which parents should receive accounts.">
-              <div className="grid gap-4 md:grid-cols-4">
-                <label className="rounded-2xl border border-slate-200 p-4 text-sm text-slate-700"><input type="radio" checked={parentScope === 'selected_parents'} onChange={() => setParentScope('selected_parents')} /> <span className="ml-2">Selected Parents</span></label>
-                <label className="rounded-2xl border border-slate-200 p-4 text-sm text-slate-700"><input type="radio" checked={parentScope === 'selected_students'} onChange={() => setParentScope('selected_students')} /> <span className="ml-2">Parents of Selected Students</span></label>
-                <label className="rounded-2xl border border-slate-200 p-4 text-sm text-slate-700"><input type="radio" checked={parentScope === 'batch'} onChange={() => setParentScope('batch')} /> <span className="ml-2">Batch Parents</span></label>
-                <label className="rounded-2xl border border-slate-200 p-4 text-sm text-slate-700"><input type="radio" checked={parentScope === 'school'} onChange={() => setParentScope('school')} /> <span className="ml-2">All Parents</span></label>
-              </div>
-              <div className="mt-4 grid gap-4 md:grid-cols-2">
-                <select value={parentBatchId} onChange={(event) => setParentBatchId(event.target.value)} className={PANEL_INPUT} disabled={parentScope !== 'batch'}>
-                  <option value="">Batch</option>
-                  {batches.map((batch) => (
-                    <option key={String(batch.id)} value={String(batch.id)}>{batch.name}</option>
-                  ))}
-                </select>
-                <input value={parentSearch} onChange={(event) => setParentSearch(event.target.value)} className={PANEL_INPUT} placeholder="Search Parent" />
-              </div>
-              <div className="mt-5">{renderAccountTable(parentRecords, selectedParentIds, setSelectedParentIds, 'parent')}</div>
-            </SectionCard>
-            <div className="space-y-6">
-              <SectionCard title="Choose Access" subtitle="Permissions">
-                <select value={parentTemplateKey} onChange={(event) => setParentTemplateKey(event.target.value)} className={PANEL_INPUT}>
-                  {permissionTemplates.filter((template) => ['parent', 'custom'].includes(template.key)).map((template) => (
-                    <option key={template.key} value={template.key}>{template.label}</option>
-                  ))}
-                </select>
-                <div className="mt-4 space-y-2">
-                  {parentPermissions.map((permission) => (
-                    <label key={permission} className="flex items-center gap-3 rounded-2xl border border-slate-200 px-4 py-3 text-sm text-slate-700">
-                      <input type="checkbox" checked={parentPermissions.includes(permission)} onChange={() => togglePermission(permission, parentPermissions, setParentPermissions)} />
-                      {permissionLabel(permission)}
-                    </label>
-                  ))}
-                </div>
-                <div className="mt-5">
-                  <TemplatePreviewCard title={`${toTitle(parentTemplateKey)} Template`} permissions={parentPermissions} modules={permissionModules} onViewFull={() => openTemplatePreview(`${toTitle(parentTemplateKey)} Template`, parentPermissions)} />
-                </div>
-              </SectionCard>
-              <SectionCard title="Preview">
-                <button type="button" onClick={() => void handleParentGenerate()} disabled={processingKey === 'generate-parents'} className={BUTTON_PRIMARY}>
-                  <Users className="h-4 w-4" />
-                  Generate Parent Accounts
-                </button>
-              </SectionCard>
-            </div>
+          <div className="mt-6 grid gap-6 xl:grid-cols-[minmax(0,1fr)_22rem]">
+            <ListCard
+              title="Parents"
+              subtitle="Parents linked to students. Tick parents, or pick parents of ticked students / a batch / everyone."
+              toolbar={
+                <>
+                  <SearchBox value={parentSearch} onChange={setParentSearch} placeholder="Search parent name or phone" />
+                  <Segmented
+                    value={parentScope}
+                    onChange={(value) => setParentScope(value as ParentScopeValue)}
+                    options={[
+                      { value: 'selected_parents', label: 'Ticked' },
+                      { value: 'selected_students', label: 'Of ticked students' },
+                      { value: 'batch', label: 'Batch' },
+                      { value: 'school', label: 'Everyone' },
+                    ]}
+                  />
+                  {parentScope === 'batch' ? (
+                    <select value={parentBatchId} onChange={(event) => setParentBatchId(event.target.value)} className={SMALL_INPUT}>
+                      <option value="">Choose batch…</option>
+                      {batches.map((batch) => <option key={String(batch.id)} value={String(batch.id)}>{batch.name}</option>)}
+                    </select>
+                  ) : null}
+                </>
+              }
+            >
+              {renderList('parent', parentOverview, parentRecords, selectedParentIds, setSelectedParentIds)}
+            </ListCard>
+            <CreatePanel
+              who={parentScope === 'selected_parents' ? `${selectedParentIds.length} ticked parent(s)` : parentScope === 'selected_students' ? `parents of ${selectedStudentIds.length} ticked student(s)` : parentScope === 'batch' ? 'parents of the chosen batch' : 'all parents'}
+              templateKey={parentTemplateKey}
+              onTemplateChange={setParentTemplateKey}
+              templateKeys={['parent', 'custom']}
+              permissions={parentPermissions}
+              onTogglePermission={(permission) => togglePermission(permission, parentPermissions, setParentPermissions)}
+              buttonLabel="Create parent logins"
+              busy={processingKey === 'generate-parents'}
+              onCreate={() => void handleParentGenerate()}
+            />
           </div>
         ) : null}
 
         {activeTab === 'teacher' ? (
-          <div className="mt-6 grid gap-6 xl:grid-cols-[1.1fr_0.9fr]">
-            <SectionCard title="Teaching Staff" subtitle="Select teaching staff and generate accounts.">
-              <input value={teacherSearch} onChange={(event) => setTeacherSearch(event.target.value)} className={PANEL_INPUT} placeholder="Search Teacher" />
-              <div className="mt-5">{renderAccountTable(teacherRecords, selectedTeacherIds, setSelectedTeacherIds, 'teacher')}</div>
-            </SectionCard>
-            <div className="space-y-6">
-              <SectionCard title="Teacher Template">
-                <select value={teacherTemplateKey} onChange={(event) => setTeacherTemplateKey(event.target.value)} className={PANEL_INPUT}>
-                  {permissionTemplates.filter((template) => ['teacher', 'class_teacher', 'academic_coordinator', 'custom'].includes(template.key)).map((template) => (
-                    <option key={template.key} value={template.key}>{template.label}</option>
-                  ))}
-                </select>
-                <div className="mt-4 space-y-2">
-                  {teacherPermissions.map((permission) => (
-                    <label key={permission} className="flex items-center gap-3 rounded-2xl border border-slate-200 px-4 py-3 text-sm text-slate-700">
-                      <input type="checkbox" checked={teacherPermissions.includes(permission)} onChange={() => togglePermission(permission, teacherPermissions, setTeacherPermissions)} />
-                      {permissionLabel(permission)}
-                    </label>
-                  ))}
-                </div>
-                <div className="mt-5">
-                  <TemplatePreviewCard title={`${toTitle(teacherTemplateKey)} Template`} permissions={teacherPermissions} modules={permissionModules} onViewFull={() => openTemplatePreview(`${toTitle(teacherTemplateKey)} Template`, teacherPermissions)} />
-                </div>
-                <button type="button" onClick={() => void handleTeacherGenerate()} disabled={processingKey === 'generate-teachers'} className={`${BUTTON_PRIMARY} mt-5`}>
-                  <Users className="h-4 w-4" />
-                  Generate Teacher Accounts
-                </button>
-              </SectionCard>
-            </div>
+          <div className="mt-6 grid gap-6 xl:grid-cols-[minmax(0,1fr)_22rem]">
+            <ListCard
+              title="Teachers"
+              subtitle="Tick teachers to make logins only for them; with nobody ticked, every teacher without a login gets one."
+              toolbar={<SearchBox value={teacherSearch} onChange={setTeacherSearch} placeholder="Search teacher name or code" />}
+            >
+              {renderList('teacher', teacherOverview, teacherRecords, selectedTeacherIds, setSelectedTeacherIds)}
+            </ListCard>
+            <CreatePanel
+              who={selectedTeacherIds.length ? `${selectedTeacherIds.length} ticked teacher(s)` : `all ${summary.teacherTotal} teachers`}
+              templateKey={teacherTemplateKey}
+              onTemplateChange={setTeacherTemplateKey}
+              templateKeys={['teacher', 'class_teacher', 'academic_coordinator', 'custom']}
+              permissions={teacherPermissions}
+              onTogglePermission={(permission) => togglePermission(permission, teacherPermissions, setTeacherPermissions)}
+              buttonLabel={selectedTeacherIds.length ? `Create logins for ${selectedTeacherIds.length} teacher(s)` : 'Create logins for all teachers'}
+              busy={processingKey === 'generate-teachers'}
+              onCreate={() => void handleTeacherGenerate()}
+            />
           </div>
         ) : null}
 
         {activeTab === 'staff' ? (
-          <div className="mt-6 grid gap-6 xl:grid-cols-[1.1fr_0.9fr]">
-            <SectionCard title="Non-Teaching Staff" subtitle="Choose role and create non-teaching staff accounts.">
-              <input value={staffSearch} onChange={(event) => setStaffSearch(event.target.value)} className={PANEL_INPUT} placeholder="Search Staff" />
-              <div className="mt-5">{renderAccountTable(staffRecords, selectedStaffIds, setSelectedStaffIds, 'staff')}</div>
-            </SectionCard>
-            <div className="space-y-6">
-              <SectionCard title="Role">
-                <select value={staffTemplateKey} onChange={(event) => setStaffTemplateKey(event.target.value)} className={PANEL_INPUT}>
-                  {permissionTemplates.filter((template) => ['accountant', 'exam_cell', 'store_manager', 'viewer', 'custom'].includes(template.key)).map((template) => (
-                    <option key={template.key} value={template.key}>{template.label}</option>
-                  ))}
-                </select>
-                <div className="mt-4 space-y-2">
-                  {staffPermissions.map((permission) => (
-                    <label key={permission} className="flex items-center gap-3 rounded-2xl border border-slate-200 px-4 py-3 text-sm text-slate-700">
-                      <input type="checkbox" checked={staffPermissions.includes(permission)} onChange={() => togglePermission(permission, staffPermissions, setStaffPermissions)} />
-                      {permissionLabel(permission)}
-                    </label>
-                  ))}
-                </div>
-                <div className="mt-5">
-                  <TemplatePreviewCard title={`${toTitle(staffTemplateKey)} Template`} permissions={staffPermissions} modules={permissionModules} onViewFull={() => openTemplatePreview(`${toTitle(staffTemplateKey)} Template`, staffPermissions)} />
-                </div>
-                <button type="button" onClick={() => void handleStaffGenerate()} disabled={processingKey === 'generate-staff'} className={`${BUTTON_PRIMARY} mt-5`}>
-                  <Users className="h-4 w-4" />
-                  Generate Staff Accounts
-                </button>
-              </SectionCard>
-            </div>
+          <div className="mt-6 grid gap-6 xl:grid-cols-[minmax(0,1fr)_22rem]">
+            <ListCard
+              title="Non-Teaching Staff"
+              subtitle="Give each person only the role they need — the fee module is for the accounts team."
+              toolbar={<SearchBox value={staffSearch} onChange={setStaffSearch} placeholder="Search name, code or department" />}
+            >
+              {renderList('staff', staffOverview, staffRecords, selectedStaffIds, setSelectedStaffIds)}
+            </ListCard>
+            <CreatePanel
+              who={selectedStaffIds.length ? `${selectedStaffIds.length} ticked staff` : `all ${summary.staffTotal} staff`}
+              templateKey={staffTemplateKey}
+              onTemplateChange={setStaffTemplateKey}
+              templateKeys={['accountant', 'exam_cell', 'store_manager', 'viewer', 'custom']}
+              placeholder="Choose role…"
+              permissions={staffPermissions}
+              onTogglePermission={(permission) => togglePermission(permission, staffPermissions, setStaffPermissions)}
+              buttonLabel={selectedStaffIds.length ? `Create logins for ${selectedStaffIds.length} staff` : 'Create logins for all staff'}
+              busy={processingKey === 'generate-staff'}
+              disabled={!staffTemplateKey}
+              onCreate={() => void handleStaffGenerate()}
+            />
           </div>
         ) : null}
 
@@ -1860,8 +2195,11 @@ export default function PortalAccessManager() {
                   <tbody className="divide-y divide-slate-100">
                     {sessions.map((session) => (
                       <tr key={session.id}>
-                        <td className="px-4 py-3 font-semibold text-slate-900">{session.full_name || session.username}</td>
-                        <td className="px-4 py-3 text-slate-700">{toTitle(session.role_key)}</td>
+                        <td className="px-4 py-3">
+                          <p className="font-semibold text-slate-900">{session.full_name || session.username || 'Unknown user'}</p>
+                          {session.profile_exists === false ? <p className="text-xs text-rose-600">Login removed</p> : null}
+                        </td>
+                        <td className="px-4 py-3 text-slate-700">{toTitle(session.base_role_key || session.role_key)}</td>
                         <td className="px-4 py-3 text-slate-700">{session.device_name || session.browser || 'Unknown device'}</td>
                         <td className="px-4 py-3 text-slate-700">{formatDateTime(session.last_activity)}</td>
                         <td className="px-4 py-3">
@@ -2171,5 +2509,6 @@ export default function PortalAccessManager() {
         ) : null}
       </Modal>
     </div>
+    </CatalogContext.Provider>
   );
 }

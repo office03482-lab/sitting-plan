@@ -176,6 +176,8 @@ def require_timetable_view_scope(
         school_id=school_id,
         permission_key="timetable.view",
         include_staff=True,
+        # A student's (or a parent's) login sees the classes of their own batch.
+        include_students=True,
     )
 
 
@@ -194,12 +196,45 @@ def require_timetable_manage_scope(
     )
 
 
+def _student_batch_labels(school_id: str, student_ids: list[str]) -> list[str]:
+    """Batch names of the given students, written like timetable batches ("Class | Section")."""
+    from app.services.supabase_admin import get_supabase_admin_client
+
+    ids = [str(item).strip() for item in student_ids if str(item).strip()]
+    if not ids:
+        return []
+    client = get_supabase_admin_client()
+    students = list(
+        client.table("students").select("id,batch_id,class_name,section").eq("school_id", school_id).in_("id", ids[:200]).execute().data or []
+    )
+    batch_ids = sorted({str(row.get("batch_id")) for row in students if row.get("batch_id")})
+    batch_names: dict[str, str] = {}
+    if batch_ids:
+        for row in list(client.table("batches").select("id,name").in_("id", batch_ids).execute().data or []):
+            batch_names[str(row.get("id"))] = str(row.get("name") or "").strip()
+    labels: list[str] = []
+    for row in students:
+        label = batch_names.get(str(row.get("batch_id") or ""), "")
+        if not label:
+            class_name = str(row.get("class_name") or "").strip()
+            section = str(row.get("section") or "").strip()
+            label = f"{class_name} | {section}" if class_name and section else class_name
+        if label and label not in labels:
+            labels.append(label)
+    return labels
+
+
 def _filter_rows_for_scope(rows: list[dict[str, Any]], context: PermissionScopeContext) -> list[dict[str, Any]]:
     if context.is_school_wide:
         return rows
     staff_member_id = str(context.staff_member_id or "").strip()
     if not staff_member_id:
-        return []
+        labels = _student_batch_labels(context.school_id, context.student_ids) if context.student_ids else []
+        if not labels:
+            return []
+        from app.services.supabase_timetable import _batch_sets_overlap
+
+        return [row for row in rows if any(_batch_sets_overlap(row.get("class_name"), label) for label in labels)]
     return [
         row
         for row in rows

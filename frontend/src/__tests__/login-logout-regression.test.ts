@@ -652,3 +652,20 @@ describe('Login — Username School-Context UX', () => {
     expect(friendly).not.toContain('School context is required');
   });
 });
+
+describe('Home page for teachers and non-teaching staff', () => {
+  const base = { id: 'u1', username: 'u1', full_name: 'Asha Rao', is_active: true, school_id: 's1', membership_id: 'm1' } as any;
+
+  it('a teacher starts on My Dashboard', () => {
+    expect(getDefaultRouteForUser({ ...base, role: 'teacher', permissions: ['attendance', 'online_tests.manage'] })).toBe('/my-dashboard');
+  });
+
+  it('non-teaching staff start on My Dashboard, even with no modules (no redirect loop on "/")', () => {
+    expect(getDefaultRouteForUser({ ...base, role: 'staff', permissions: [] })).toBe('/my-dashboard');
+    expect(getDefaultRouteForUser({ ...base, role: 'staff', permissions: ['edupay'] })).toBe('/my-dashboard');
+  });
+
+  it('a store manager still opens Inventory', () => {
+    expect(getDefaultRouteForUser({ ...base, role: 'store_manager', permissions: ['inventory'] })).toBe('/inventory');
+  });
+});

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { BookOpen, CalendarCheck, CreditCard, GraduationCap, TrendingUp, ClipboardCheck } from 'lucide-react';
+import { BookOpen, CalendarCheck, CreditCard, GraduationCap, TrendingUp, ClipboardCheck, ChevronRight } from 'lucide-react';
+import { Link } from 'react-router-dom';
 
 import { Alert } from '@components/Alert';
 import { LoadingSpinner } from '@components/LoadingSpinner';
@@ -189,40 +190,42 @@ export default function ParentDashboard() {
 
   return (
     <div className="space-y-6 p-4 md:p-6">
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900">Parent Dashboard</h1>
-          <p className="mt-1 text-sm text-slate-500">Your child's progress at a glance</p>
+      <section className="relative overflow-hidden rounded-[1.75rem] bg-gradient-to-r from-violet-700 via-indigo-700 to-sky-600 p-6 text-white shadow-lg md:p-8">
+        <div className="pointer-events-none absolute -right-14 -top-16 h-56 w-56 rounded-full bg-white/10 blur-2xl" />
+        <div className="relative flex flex-col gap-5 md:flex-row md:items-center md:justify-between">
+          <div className="flex items-center gap-4">
+            {selectedChild ? (
+              <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-white/20 text-2xl font-bold ring-1 ring-white/40">
+                {selectedChild.student_name.charAt(0)}
+              </div>
+            ) : null}
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-[0.22em] text-white/75">Parent Dashboard</p>
+              <h1 className="mt-1 text-2xl font-bold md:text-3xl">{selectedChild?.student_name || "Your child's progress"}</h1>
+              {selectedChild ? <p className="mt-1 text-sm text-white/85">{[selectedChild.class_name, selectedChild.section].filter(Boolean).join(' · ')}</p> : null}
+            </div>
+          </div>
+          {adminMode ? (
+            <div className="rounded-2xl bg-white p-1 text-slate-900"><ParentStudentPicker value={adminStudent} onChange={setAdminStudent} /></div>
+          ) : children.length > 1 ? (
+            <select
+              value={selectedChildId}
+              onChange={(e) => setSelectedChildId(e.target.value)}
+              className="rounded-xl border-0 bg-white/95 px-4 py-2.5 text-sm font-semibold text-slate-900 shadow"
+              aria-label="Choose child"
+            >
+              {children.map((c) => (
+                <option key={c.student_id} value={c.student_id}>{c.student_name}</option>
+              ))}
+            </select>
+          ) : null}
         </div>
-        {adminMode ? <ParentStudentPicker value={adminStudent} onChange={setAdminStudent} /> : children.length > 1 && (
-          <select
-            value={selectedChildId}
-            onChange={(e) => setSelectedChildId(e.target.value)}
-            className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-semibold"
-          >
-            {children.map((c) => (
-              <option key={c.student_id} value={c.student_id}>{c.student_name}</option>
-            ))}
-          </select>
-        )}
-      </div>
+      </section>
 
       {error ? <Alert type="error" message={error} onClose={() => setError('')} /> : null}
 
       {selectedChild && (
         <>
-          {/* Student Info Header */}
-          <section className={`${cardClass} bg-gradient-to-br from-violet-50 to-indigo-50`}>
-            <div className="flex items-center gap-4">
-              <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-violet-200 text-xl font-bold text-violet-800">
-                {selectedChild.student_name.charAt(0)}
-              </div>
-              <div>
-                <h2 className="text-xl font-bold text-slate-900">{selectedChild.student_name}</h2>
-                <p className="text-sm text-slate-500">{selectedChild.class_name} {selectedChild.section}</p>
-              </div>
-            </div>
-          </section>
 
           {/* Key Metrics */}
           <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -285,6 +288,27 @@ export default function ParentDashboard() {
           </section>
         </>
       )}
+
+      {selectedChild ? (
+        <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+          {[
+            { to: '/parent/attendance', label: 'Attendance', text: 'Day-by-day record', tone: 'bg-emerald-100 text-emerald-700', icon: CalendarCheck },
+            { to: '/parent/progress', label: 'Progress', text: 'Courses and scores', tone: 'bg-sky-100 text-sky-700', icon: GraduationCap },
+            { to: '/parent/assignments', label: 'Assignments', text: 'Pending and graded', tone: 'bg-amber-100 text-amber-700', icon: ClipboardCheck },
+            { to: '/parent/tests', label: 'Tests', text: 'Marks and results', tone: 'bg-violet-100 text-violet-700', icon: TrendingUp },
+            { to: '/parent/fees', label: 'Fees', text: 'Paid and due', tone: 'bg-rose-100 text-rose-700', icon: CreditCard },
+          ].map((item) => (
+            <Link key={item.to} to={item.to} className="group flex items-center gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md">
+              <span className={`rounded-xl p-2.5 ${item.tone}`}><item.icon className="h-5 w-5" /></span>
+              <span className="min-w-0 flex-1">
+                <span className="block font-semibold text-slate-900">{item.label}</span>
+                <span className="block truncate text-xs text-slate-500">{item.text}</span>
+              </span>
+              <ChevronRight className="h-4 w-4 text-slate-400 transition group-hover:translate-x-0.5" />
+            </Link>
+          ))}
+        </section>
+      ) : null}
 
       {!selectedChild && (
         <section className={cardClass}>
