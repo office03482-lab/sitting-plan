@@ -85,8 +85,20 @@ const normalizeRoom = (room: any): HostelRoom => ({
   is_active: Boolean(room?.is_active),
 });
 
+// "Room 2" before "Room 10" (the server sends rooms in no set order).
+const compareRoomNumbers = (left: HostelRoom, right: HostelRoom) =>
+  left.room_number.localeCompare(right.room_number, undefined, { numeric: true, sensitivity: 'base' });
+
+const formatDateTime = (value?: string) => {
+  if (!value) return '-';
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime())
+    ? value
+    : parsed.toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+};
+
 const normalizeHostel = (hostel: any): Hostel => {
-  const rooms = toArray<unknown>(hostel?.rooms).map(normalizeRoom);
+  const rooms = toArray<unknown>(hostel?.rooms).map(normalizeRoom).sort(compareRoomNumbers);
   return {
     id: hostel?.id ?? '',
     name: String(hostel?.name || 'Unnamed Hostel'),
@@ -109,6 +121,8 @@ const normalizeRequest = (request: any): StudentHostelRequest => ({
   student_name: String(request?.student_name || ''),
   roll_number: String(request?.roll_number || ''),
   batch: String(request?.batch || ''),
+  class_name: request?.class_name ? String(request.class_name) : undefined,
+  section: request?.section ? String(request.section) : undefined,
   reference_name: request?.reference_name ? String(request.reference_name) : undefined,
   reference_number: request?.reference_number ? String(request.reference_number) : undefined,
   reference_remark: request?.reference_remark ? String(request.reference_remark) : undefined,
@@ -145,7 +159,17 @@ export default function HostelManagement() {
   const effectiveSchoolId = useEffectiveSchoolId();
   const [hostels, setHostels] = useState<Hostel[]>([]);
   const [requests, setRequests] = useState<StudentHostelRequest[]>([]);
-  const [message, setMessage] = useState('');
+  // One notice, fixed at the top: most actions are far down the page, where a note at the top of
+  // the page could not be seen. Errors stay until closed; other notes go after a few seconds.
+  const [notice, setNotice] = useState<{ text: string; tone: 'success' | 'error' } | null>(null);
+  const setMessage = (text: string, tone: 'success' | 'error' = 'success') => setNotice(text ? { text, tone } : null);
+  useEffect(() => {
+    if (!notice || notice.tone === 'error') return undefined;
+    const timer = window.setTimeout(() => setNotice(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+  const [editingRoom, setEditingRoom] = useState<{ hostelId: string; roomId: string; room_number: string; total_beds: number } | null>(null);
+  const [savingRoom, setSavingRoom] = useState(false);
   const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(true);
   const [editingHostelId, setEditingHostelId] = useState<string | number | null>(null);
@@ -210,7 +234,7 @@ export default function HostelManagement() {
       errors.push(readApiError(requestsErrors.reason, 'Failed to load hostel requests'));
     }
 
-    setMessage(errors[0] || '');
+    setMessage(errors[0] || '', 'error');
     setLoading(false);
   };
 
@@ -234,6 +258,8 @@ export default function HostelManagement() {
         hostelId: current[requestId]?.hostelId || '',
         roomId: current[requestId]?.roomId || '',
         [field]: value,
+        // A room belongs to one hostel: a new hostel starts again from "Auto room".
+        ...(field === 'hostelId' ? { roomId: '' } : {}),
       },
     }));
   };
@@ -249,7 +275,7 @@ export default function HostelManagement() {
   const handleCreateHostel = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!hostelForm.name.trim()) {
-      setMessage('Hostel name required hai.');
+      setMessage('Hostel name required hai.', 'error');
       return;
     }
 
@@ -279,7 +305,7 @@ export default function HostelManagement() {
       setHostelForm(initialHostelForm);
       setEditingHostelId(null);
     } catch (error: any) {
-      setMessage(readApiError(error, isEditing ? 'Failed to update hostel' : 'Failed to create hostel'));
+      setMessage(readApiError(error, isEditing ? 'Failed to update hostel' : 'Failed to create hostel'), 'error');
     } finally {
       setSaving(false);
     }
@@ -320,7 +346,7 @@ export default function HostelManagement() {
       }
       setMessage(response.data.message || 'Hostel deleted successfully');
     } catch (error: any) {
-      setMessage(readApiError(error, 'Failed to delete hostel'));
+      setMessage(readApiError(error, 'Failed to delete hostel'), 'error');
     } finally {
       setDeletingHostelId(null);
     }
@@ -331,11 +357,11 @@ export default function HostelManagement() {
     const roomNumber = roomForm.room_number.trim();
     const totalBeds = Number(roomForm.total_beds) || 0;
     if (!roomNumber) {
-      setMessage('Room number required hai.');
+      setMessage('Room number required hai.', 'error');
       return;
     }
     if (totalBeds <= 0) {
-      setMessage('Total beds 1 ya usse zyada hone chahiye.');
+      setMessage('Total beds 1 ya usse zyada hone chahiye.', 'error');
       return;
     }
 
@@ -345,35 +371,47 @@ export default function HostelManagement() {
         total_beds: totalBeds,
       });
       setRoomForms((current) => ({ ...current, [String(hostelId)]: createInitialRoomForm() }));
-      setMessage('Hostel room added successfully');
       await loadHostels();
+      setMessage('Hostel room added successfully');
     } catch (error: any) {
-      setMessage(readApiError(error, 'Failed to add hostel room'));
+      setMessage(readApiError(error, 'Failed to add hostel room'), 'error');
     }
   };
 
-  const handleEditHostelRoom = async (hostelId: string | number, room: HostelRoom) => {
-    const nextRoomNumber = prompt('Room number update karo', room.room_number)?.trim();
-    if (!nextRoomNumber) return;
+  // Room number and beds are edited in the room's own card (it used to be two prompt() boxes).
+  const handleEditHostelRoom = (hostelId: string | number, room: HostelRoom) => {
+    setEditingRoom({ hostelId: String(hostelId), roomId: String(room.id), room_number: room.room_number, total_beds: room.total_beds });
+  };
 
-    const nextBedsRaw = prompt('Total beds update karo', String(room.total_beds))?.trim();
-    if (!nextBedsRaw) return;
-
-    const nextBeds = Number(nextBedsRaw);
-    if (!Number.isFinite(nextBeds) || nextBeds <= 0) {
-      setMessage('Total beds valid number hona chahiye.');
+  const handleSaveHostelRoom = async (room: HostelRoom) => {
+    if (!editingRoom || savingRoom) return;
+    const nextRoomNumber = editingRoom.room_number.trim();
+    const nextBeds = Number(editingRoom.total_beds);
+    if (!nextRoomNumber) {
+      setMessage('Room number required hai.', 'error');
       return;
     }
-
+    if (!Number.isFinite(nextBeds) || nextBeds <= 0) {
+      setMessage('Total beds 1 ya usse zyada hone chahiye.', 'error');
+      return;
+    }
+    if (nextBeds < room.occupied_beds) {
+      setMessage(`Room ${room.room_number} mein ${room.occupied_beds} students hain: beds ${room.occupied_beds} se kam nahi ho sakte.`, 'error');
+      return;
+    }
+    setSavingRoom(true);
     try {
-      await apiService.updateHostelRoom(hostelId, room.id, {
+      await apiService.updateHostelRoom(editingRoom.hostelId, room.id, {
         room_number: nextRoomNumber,
         total_beds: nextBeds,
       });
-      setMessage('Hostel room updated successfully');
+      setEditingRoom(null);
       await loadHostels();
+      setMessage('Hostel room updated successfully');
     } catch (error: any) {
-      setMessage(readApiError(error, 'Failed to update hostel room'));
+      setMessage(readApiError(error, 'Failed to update hostel room'), 'error');
+    } finally {
+      setSavingRoom(false);
     }
   };
 
@@ -383,10 +421,10 @@ export default function HostelManagement() {
 
     try {
       await apiService.deleteHostelRoom(hostelId, room.id);
-      setMessage('Hostel room deleted successfully');
       await loadHostels();
+      setMessage('Hostel room deleted successfully');
     } catch (error: any) {
-      setMessage(readApiError(error, 'Failed to delete hostel room'));
+      setMessage(readApiError(error, 'Failed to delete hostel room'), 'error');
     }
   };
 
@@ -406,7 +444,7 @@ export default function HostelManagement() {
       setMessage(`Hostel approved for ${request.student_name}`);
       await loadHostels();
     } catch (error: any) {
-      setMessage(readApiError(error, 'Failed to approve hostel request'));
+      setMessage(readApiError(error, 'Failed to approve hostel request'), 'error');
     } finally {
       setApprovingRequestId(null);
     }
@@ -416,7 +454,7 @@ export default function HostelManagement() {
     const selection = getMoveSelection(request);
     const selectedHostelId = selection.hostelId || String(request.hostel_id || '');
     if (!selectedHostelId) {
-      setMessage('Move ke liye hostel select karo.');
+      setMessage('Move ke liye hostel select karo.', 'error');
       return;
     }
 
@@ -432,7 +470,7 @@ export default function HostelManagement() {
       setMessage(`Hostel moved for ${request.student_name}`);
       await loadHostels();
     } catch (error: any) {
-      setMessage(readApiError(error, 'Failed to move hostel allocation'));
+      setMessage(readApiError(error, 'Failed to move hostel allocation'), 'error');
     } finally {
       setApprovingRequestId(null);
     }
@@ -449,7 +487,7 @@ export default function HostelManagement() {
       setMessage('Hostel request rejected');
       await loadHostels();
     } catch (error: any) {
-      setMessage(readApiError(error, 'Failed to reject hostel request'));
+      setMessage(readApiError(error, 'Failed to reject hostel request'), 'error');
     } finally {
       setApprovingRequestId(null);
     }
@@ -465,7 +503,7 @@ export default function HostelManagement() {
       setMessage('Hostel allocation vacated successfully');
       await loadHostels();
     } catch (error: any) {
-      setMessage(readApiError(error, 'Failed to vacate hostel allocation'));
+      setMessage(readApiError(error, 'Failed to vacate hostel allocation'), 'error');
     } finally {
       setApprovingRequestId(null);
     }
@@ -515,20 +553,32 @@ export default function HostelManagement() {
           <p className="mt-2 text-sm text-slate-500">Hostel create karo, total rooms do, aur request approval yahin se manage karo.</p>
         </div>
 
-        {message ? <div className="rounded-xl border border-blue-100 bg-blue-50 px-4 py-3 text-sm text-blue-800">{message}</div> : null}
+        {notice ? (
+          <div
+            role={notice.tone === 'error' ? 'alert' : 'status'}
+            className={`fixed left-1/2 top-5 z-50 flex max-w-[90vw] -translate-x-1/2 items-center gap-3 rounded-xl px-5 py-3 text-sm font-semibold text-white shadow-lg ${
+              notice.tone === 'error' ? 'bg-rose-600' : 'bg-emerald-600'
+            }`}
+          >
+            <span>{notice.text}</span>
+            <button type="button" onClick={() => setNotice(null)} aria-label="Close message" className="text-lg leading-none opacity-80 hover:opacity-100">
+              ×
+            </button>
+          </div>
+        ) : null}
 
         <div className="grid gap-6 lg:grid-cols-3">
           <div className="rounded-3xl bg-white p-5 shadow-sm">
             <p className="text-sm font-medium text-slate-500">Hostels</p>
-            <p className="mt-2 text-3xl font-bold text-slate-900">{hostels.length}</p>
+            <p className="mt-2 text-3xl font-bold text-slate-900">{loading ? '…' : hostels.length}</p>
           </div>
           <div className="rounded-3xl bg-white p-5 shadow-sm">
             <p className="text-sm font-medium text-slate-500">Pending Requests</p>
-            <p className="mt-2 text-3xl font-bold text-amber-700">{pendingRequests.length}</p>
+            <p className="mt-2 text-3xl font-bold text-amber-700">{loading ? '…' : pendingRequests.length}</p>
           </div>
           <div className="rounded-3xl bg-white p-5 shadow-sm">
             <p className="text-sm font-medium text-slate-500">Active Allocations</p>
-            <p className="mt-2 text-3xl font-bold text-emerald-700">{activeAllocations.length}</p>
+            <p className="mt-2 text-3xl font-bold text-emerald-700">{loading ? '…' : activeAllocations.length}</p>
           </div>
         </div>
 
@@ -537,24 +587,51 @@ export default function HostelManagement() {
             <h2 className="text-xl font-semibold text-slate-900">{isEditing ? 'Edit Hostel' : 'Create Hostel'}</h2>
             <form onSubmit={handleCreateHostel} className="mt-4 grid gap-3">
               <div className="grid gap-3 md:grid-cols-2">
-                <input value={hostelForm.name} onChange={(e) => setHostelForm((current) => ({ ...current, name: e.target.value }))} placeholder="Hostel name" className={inputClass} />
-                <input value={hostelForm.gender_category} onChange={(e) => setHostelForm((current) => ({ ...current, gender_category: e.target.value }))} placeholder="Boys / Girls / Mixed" className={inputClass} />
-                <input value={hostelForm.hostel_head} onChange={(e) => setHostelForm((current) => ({ ...current, hostel_head: e.target.value }))} placeholder="Hostel head" className={inputClass} />
-                <input value={hostelForm.warden_name} onChange={(e) => setHostelForm((current) => ({ ...current, warden_name: e.target.value }))} placeholder="Warden name" className={inputClass} />
-                <input
-                  type="number"
-                  min="0"
-                  value={hostelForm.total_rooms}
-                  onChange={(e) => setHostelForm((current) => ({ ...current, total_rooms: Number(e.target.value) || 0 }))}
-                  placeholder="Total rooms"
-                  className={inputClass}
-                  disabled={isEditing}
-                />
-                <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 px-3 py-2.5 text-sm text-slate-600">
-                  {isEditing ? 'Total rooms add karne ke liye niche Add Room use karo.' : `Student Capacity Auto: ${(Number(hostelForm.total_rooms) || 0) * 2}`}
+                <label className="block text-xs font-semibold text-slate-600">
+                  Hostel name *
+                  <input value={hostelForm.name} onChange={(e) => setHostelForm((current) => ({ ...current, name: e.target.value }))} placeholder="e.g. Boys Hostel A" className={`${inputClass} mt-1`} />
+                </label>
+                <label className="block text-xs font-semibold text-slate-600">
+                  For
+                  <input list="hostel-gender-options" value={hostelForm.gender_category} onChange={(e) => setHostelForm((current) => ({ ...current, gender_category: e.target.value }))} placeholder="Boys / Girls / Mixed" className={`${inputClass} mt-1`} />
+                  <datalist id="hostel-gender-options">
+                    <option value="Boys" />
+                    <option value="Girls" />
+                    <option value="Mixed" />
+                  </datalist>
+                </label>
+                <label className="block text-xs font-semibold text-slate-600">
+                  Hostel head
+                  <input value={hostelForm.hostel_head} onChange={(e) => setHostelForm((current) => ({ ...current, hostel_head: e.target.value }))} placeholder="Name" className={`${inputClass} mt-1`} />
+                </label>
+                <label className="block text-xs font-semibold text-slate-600">
+                  Warden
+                  <input value={hostelForm.warden_name} onChange={(e) => setHostelForm((current) => ({ ...current, warden_name: e.target.value }))} placeholder="Name" className={`${inputClass} mt-1`} />
+                </label>
+                <label className="block text-xs font-semibold text-slate-600">
+                  Number of rooms
+                  <input
+                    type="number"
+                    min="0"
+                    value={hostelForm.total_rooms}
+                    onChange={(e) => setHostelForm((current) => ({ ...current, total_rooms: Number(e.target.value) || 0 }))}
+                    placeholder="Total rooms"
+                    className={`${inputClass} mt-1 disabled:bg-slate-100 disabled:text-slate-400`}
+                    disabled={isEditing}
+                  />
+                </label>
+                <div className="self-end rounded-lg border border-dashed border-slate-300 bg-slate-50 px-3 py-2.5 text-sm text-slate-600">
+                  {isEditing
+                    ? 'Rooms are added or changed under View Rooms.'
+                    : (Number(hostelForm.total_rooms) || 0) > 0
+                      ? `Makes "Room 1" to "Room ${Number(hostelForm.total_rooms)}", 2 beds each: ${Number(hostelForm.total_rooms) * 2} students.`
+                      : 'No rooms yet: add them later under View Rooms.'}
                 </div>
               </div>
-              <textarea value={hostelForm.address} onChange={(e) => setHostelForm((current) => ({ ...current, address: e.target.value }))} placeholder="Address / note" className={`${inputClass} min-h-[72px]`} />
+              <label className="block text-xs font-semibold text-slate-600">
+                Address / note
+                <textarea value={hostelForm.address} onChange={(e) => setHostelForm((current) => ({ ...current, address: e.target.value }))} placeholder="Address or any note" className={`${inputClass} mt-1 min-h-[72px]`} />
+              </label>
               <div className="flex flex-wrap gap-3">
                 <button type="submit" disabled={saving} className="rounded-xl bg-slate-900 px-4 py-3 text-sm font-semibold text-white hover:bg-black disabled:opacity-50">
                   {saving ? 'Saving...' : isEditing ? 'Update Hostel' : 'Create Hostel'}
@@ -570,7 +647,7 @@ export default function HostelManagement() {
 
           <section className="rounded-3xl bg-white p-6 shadow-sm">
             <h2 className="text-xl font-semibold text-slate-900">Hostel Directory</h2>
-            {loading ? <p className="mt-4 text-sm text-slate-500">Loading hostels...</p> : null}
+            {loading && hostels.length === 0 ? <p className="mt-4 text-sm text-slate-500">Loading hostels...</p> : null}
             <div className="mt-4 space-y-4">
               {hostels.map((hostel) => (
                 <div key={hostel.id || hostel.name} className="rounded-2xl border border-slate-200 p-4">
@@ -625,7 +702,7 @@ export default function HostelManagement() {
                   </div>
                   {String(expandedHostelId) === String(hostel.id) ? (
                     <div className="mt-4 rounded-2xl border border-slate-100 bg-slate-50/70 p-4">
-                      <div className="grid gap-2 grid-cols-2 md:grid-cols-3 xl:grid-cols-5">
+                      <div className="grid gap-2 [grid-template-columns:repeat(auto-fill,minmax(9.5rem,1fr))]">
                         {hostel.rooms.map((room) => (
                           <div
                             key={room.id || room.room_number}
@@ -635,6 +712,47 @@ export default function HostelManagement() {
                                 : 'border-slate-200 bg-white text-slate-700'
                             }`}
                           >
+                            {editingRoom && editingRoom.roomId === String(room.id) ? (
+                              <div className="space-y-2">
+                                <input
+                                  autoFocus
+                                  value={editingRoom.room_number}
+                                  onChange={(e) => setEditingRoom((current) => (current ? { ...current, room_number: e.target.value } : current))}
+                                  onKeyDown={(e) => { if (e.key === 'Enter') void handleSaveHostelRoom(room); if (e.key === 'Escape') setEditingRoom(null); }}
+                                  aria-label="Room number"
+                                  className="w-full rounded-md border border-slate-300 px-2 py-1 text-sm text-slate-900"
+                                />
+                                <label className="flex items-center gap-2 text-xs text-slate-600">
+                                  Beds
+                                  <input
+                                    type="number"
+                                    min={Math.max(room.occupied_beds, 1)}
+                                    value={editingRoom.total_beds}
+                                    onChange={(e) => setEditingRoom((current) => (current ? { ...current, total_beds: Number(e.target.value) || 0 } : current))}
+                                    onKeyDown={(e) => { if (e.key === 'Enter') void handleSaveHostelRoom(room); if (e.key === 'Escape') setEditingRoom(null); }}
+                                    className="w-16 rounded-md border border-slate-300 px-2 py-1 text-sm text-slate-900"
+                                  />
+                                </label>
+                                <div className="flex gap-2">
+                                  <button
+                                    type="button"
+                                    disabled={savingRoom}
+                                    onClick={() => void handleSaveHostelRoom(room)}
+                                    className="rounded-lg bg-slate-900 px-2 py-1 text-[11px] font-semibold text-white disabled:opacity-50"
+                                  >
+                                    {savingRoom ? 'Saving...' : 'Save'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingRoom(null)}
+                                    className="rounded-lg border border-slate-300 px-2 py-1 text-[11px] font-semibold text-slate-700"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              </div>
+                            ) : (
+                            <>
                             <div className="font-semibold text-slate-900">{room.room_number}</div>
                             <div className="mt-1 flex items-center justify-between gap-2 text-xs">
                               <span>
@@ -662,6 +780,8 @@ export default function HostelManagement() {
                                 Delete
                               </button>
                             </div>
+                            </>
+                            )}
                           </div>
                         ))}
                       </div>
@@ -779,7 +899,7 @@ export default function HostelManagement() {
                 </div>
               );
             })}
-            {pendingRequests.length === 0 ? <p className="text-sm text-slate-500">No pending hostel requests.</p> : null}
+            {pendingRequests.length === 0 ? <p className="text-sm text-slate-500">{loading ? 'Loading requests...' : 'No pending hostel requests.'}</p> : null}
           </div>
         </section>
 
@@ -815,7 +935,7 @@ export default function HostelManagement() {
                       ))}
                     </select>
                     <select
-                      value={selection.roomId || (request.room_id ? String(request.room_id) : '')}
+                      value={selection.roomId}
                       onChange={(e) => updateMoveSelection(request.id, 'roomId', e.target.value)}
                       className={inputClass}
                     >
@@ -828,7 +948,9 @@ export default function HostelManagement() {
                     </select>
                     <button
                       type="button"
-                      disabled={approvingRequestId === request.id}
+                      // Moving to the room the student is already in only rewrites the record.
+                      disabled={approvingRequestId === request.id || (selectedHostelId === String(request.hostel_id) && selection.roomId === String(request.room_id || ''))}
+                      title={selectedHostelId === String(request.hostel_id) && selection.roomId === String(request.room_id || '') ? 'Pick another hostel or room first' : undefined}
                       onClick={() => handleMoveAllocation(request)}
                       className="rounded-lg bg-amber-500 px-3 py-2 text-xs font-semibold text-white hover:bg-amber-600 disabled:opacity-50"
                     >
@@ -846,7 +968,7 @@ export default function HostelManagement() {
                 </div>
               );
             })}
-            {activeAllocations.length === 0 ? <p className="text-sm text-slate-500">No active hostel allocations.</p> : null}
+            {activeAllocations.length === 0 ? <p className="text-sm text-slate-500">{loading ? 'Loading allocations...' : 'No active hostel allocations.'}</p> : null}
           </div>
         </section>
 
@@ -886,13 +1008,13 @@ export default function HostelManagement() {
                       </span>
                     </td>
                     <td className="py-3 pr-4 text-slate-500">
-                      {request.vacated_at || request.reviewed_at || request.requested_at || '-'}
+                      {formatDateTime(request.vacated_at || request.reviewed_at || request.requested_at)}
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
-            {allocationHistory.length === 0 ? <p className="text-sm text-slate-500">No allocation history yet.</p> : null}
+            {allocationHistory.length === 0 ? <p className="text-sm text-slate-500">{loading ? 'Loading history...' : 'No allocation history yet.'}</p> : null}
           </div>
         </section>
 

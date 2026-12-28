@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timezone
+import re
 import time
 from typing import Any, Optional
 
@@ -201,9 +202,45 @@ def _update_student_hostel_metadata(
     ).eq("school_id", school_id).eq("id", student_id).execute()
 
 
+def _room_sort_key(row: dict[str, Any]) -> list[Any]:
+    """Natural order: "Room 2" before "Room 10" (a text sort filled Room 10 before Room 2)."""
+    parts = re.split(r"(\d+)", _normalize(row.get("room_number")).lower())
+    return [int(part) if part.isdigit() else part for part in parts]
+
+
+def _next_free_bed_label(school_id: str, room_id: str | None) -> str:
+    """The lowest bed number nobody in the room holds now.
+
+    The label used to be "occupied + 1": when Bed 1 left a room where Bed 2 was still taken, the
+    next student got "Bed 2" as well; a move inside the same room could even give "Bed 3" in a
+    two-bed room.
+    """
+    taken: set[int] = set()
+    if room_id:
+        rows = (
+            _table("hostel_allocations")
+            .select("bed_label")
+            .eq("school_id", school_id)
+            .eq("hostel_room_id", room_id)
+            .eq("allocation_status", "active")
+            .eq("is_active", True)
+            .execute()
+            .data
+            or []
+        )
+        for row in rows:
+            match = re.search(r"(\d+)", _normalize(row.get("bed_label")))
+            if match:
+                taken.add(int(match.group(1)))
+    number = 1
+    while number in taken:
+        number += 1
+    return f"Bed {number}"
+
+
 def _pick_room_or_raise(school_id: str, hostel_id: str, preferred_room_id: str | None = None) -> dict[str, Any]:
     query = _table("hostel_rooms").select("*").eq("school_id", school_id).eq("hostel_id", hostel_id).eq("is_active", True)
-    rows = list(query.order("room_number", desc=False).execute().data or [])
+    rows = sorted(query.execute().data or [], key=_room_sort_key)
     if preferred_room_id:
         rows = [row for row in rows if _normalize(row.get("id")) == preferred_room_id]
     for row in rows:
@@ -364,7 +401,7 @@ def approve_hostel_request(
     if active_allocation:
         raise HTTPException(status_code=400, detail="Hostel request already approved")
 
-    bed_label = f"Bed {int(room.get('occupied_beds') or 0) + 1}"
+    bed_label = _next_free_bed_label(school_id, room.get("id"))
     _table("hostel_requests").update(
         {
             "hostel_id": target_hostel_id,
@@ -437,7 +474,7 @@ def move_hostel_allocation(
     ).eq("school_id", school_id).eq("id", current_allocation["id"]).execute()
     _recalculate_room_occupancy(school_id, old_room_id)
 
-    bed_label = f"Bed {int(room.get('occupied_beds') or 0) + 1}"
+    bed_label = _next_free_bed_label(school_id, room.get("id"))
     _table("hostel_allocations").insert(
         {
             "school_id": school_id,

@@ -374,6 +374,19 @@ def delete_hostel(school_id: str, hostel_id: str) -> dict[str, str]:
     return {"message": "Hostel deleted successfully"}
 
 
+def _valid_total_beds(value: Any, default: int | None = None) -> int:
+    """Beds must be a whole number of at least 1 (0 used to turn into 2 without a word)."""
+    if value in (None, "") and default is not None:
+        return default
+    try:
+        beds = int(value)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="Total beds must be a number")
+    if beds < 1:
+        raise HTTPException(status_code=400, detail="A room needs at least 1 bed")
+    return beds
+
+
 def add_room(school_id: str, hostel_id: str, payload: dict[str, Any]) -> dict[str, Any]:
     client = get_supabase_admin_client()
     existing = (
@@ -392,12 +405,30 @@ def add_room(school_id: str, hostel_id: str, payload: dict[str, Any]) -> dict[st
     room_number = _normalize(payload.get("room_number"))
     if not room_number:
         raise HTTPException(status_code=400, detail="Room number is required")
+    total_beds = _valid_total_beds(payload.get("total_beds"), default=2)
+
+    same_number = list(
+        client.schema(HOSTEL_SCHEMA).table("hostel_rooms").select("*")
+        .eq("school_id", school_id).eq("hostel_id", hostel_id).eq("room_number", room_number)
+        .limit(1).execute().data or []
+    )
+    if same_number:
+        if same_number[0].get("is_active"):
+            raise HTTPException(status_code=409, detail=f"{room_number} already exists in this hostel")
+        # A deleted room keeps its number (the number is unique per hostel), so adding it again
+        # used to fail. It had no students when it was deleted: bring it back with the new beds.
+        reopened = (
+            client.schema(HOSTEL_SCHEMA).table("hostel_rooms")
+            .update({"is_active": True, "total_beds": total_beds, "occupied_beds": 0})
+            .eq("school_id", school_id).eq("id", same_number[0]["id"]).execute()
+        )
+        return _serialize_hostel_room((list(reopened.data or []) or [same_number[0]])[0])
 
     room_data = {
         "school_id": school_id,
         "hostel_id": hostel_id,
         "room_number": room_number,
-        "total_beds": int(payload.get("total_beds") or 2),
+        "total_beds": total_beds,
         "occupied_beds": 0,
         "is_active": True,
     }
@@ -457,9 +488,18 @@ def update_room(school_id: str, hostel_id: str, room_id: str, payload: dict[str,
     room_number = _normalize(payload.get("room_number"))
     total_beds = payload.get("total_beds")
     if total_beds is not None:
-        total_beds = int(total_beds)
+        total_beds = _valid_total_beds(total_beds)
         if total_beds < int(current.get("occupied_beds") or 0):
             raise HTTPException(status_code=400, detail="Total beds cannot be less than occupied beds")
+
+    if room_number and room_number != _normalize(current.get("room_number")):
+        clash = list(
+            client.schema(HOSTEL_SCHEMA).table("hostel_rooms").select("id")
+            .eq("school_id", school_id).eq("hostel_id", hostel_id).eq("room_number", room_number)
+            .limit(1).execute().data or []
+        )
+        if clash:
+            raise HTTPException(status_code=409, detail=f"{room_number} is already used in this hostel (maybe by a deleted room)")
 
     update_data: dict[str, Any] = {}
     if room_number:
