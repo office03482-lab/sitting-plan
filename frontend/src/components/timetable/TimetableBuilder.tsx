@@ -167,6 +167,9 @@ const TimetableBuilder: React.FC<TimetableBuilderProps> = ({
   const [pendingCells, setPendingCells] = useState<string[]>([]);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
+  // Teacher name clicked in a class card: offer to copy that class to the other days of the week.
+  const [weekCopy, setWeekCopy] = useState<{ entry: TimetableView; period: Period; days: DayOfWeek[] } | null>(null);
+  const [weekCopying, setWeekCopying] = useState(false);
 
   const days = showSunday ? [...BUILDER_DAYS, 'sunday' as DayOfWeek] : BUILDER_DAYS;
 
@@ -408,6 +411,58 @@ const TimetableBuilder: React.FC<TimetableBuilderProps> = ({
       online_platform: source.online_platform || '',
       online_link: source.online_link || '',
     });
+  };
+
+  /** What already sits in the same period on another day, for the "copy for week" popup. */
+  const weekCopyStatus = (entry: TimetableView, period: Period, day: DayOfWeek) => {
+    const inCell = entriesIn(day, period);
+    if (inCell.some((other) => sameSubject(other.subject, entry.subject || '') && String(other.teacher_id || '') === String(entry.teacher_id || ''))) {
+      return { free: false, text: 'Already has this class' };
+    }
+    if (inCell.length) {
+      return { free: false, text: `Busy: ${inCell.map((other) => other.subject || 'Class').join(', ')}` };
+    }
+    return { free: true, text: 'Free' };
+  };
+
+  const openWeekCopy = (entry: TimetableView, period: Period) => {
+    const freeDays = days.filter((day) => day !== entry.day_of_week && weekCopyStatus(entry, period, day).free);
+    setWeekCopy({ entry, period, days: freeDays });
+  };
+
+  const applyWeekCopy = async () => {
+    if (!weekCopy || weekCopying || weekCopy.days.length === 0) return;
+    const { entry, period, days: targetDays } = weekCopy;
+    setWeekCopying(true);
+    const added: string[] = [];
+    const problems: string[] = [];
+    for (const day of targetDays) {
+      try {
+        await apiService.createTimetableEntry({
+          teacher_id: entry.teacher_id,
+          room_id: entry.room_id || undefined,
+          session_mode: entry.session_mode || 'offline',
+          session_type: 'regular_class',
+          online_platform: entry.session_mode === 'online' ? entry.online_platform || undefined : undefined,
+          online_link: entry.session_mode === 'online' ? entry.online_link || undefined : undefined,
+          day_of_week: day,
+          start_time: normalizeTime(period.start),
+          end_time: normalizeTime(period.end),
+          class_name: batch,
+          subject: String(entry.subject || '').trim(),
+        }, schoolId);
+        added.push(dayLabels[day]);
+      } catch (error) {
+        problems.push(`${dayLabels[day]}: ${errorText(error, 'not added')}`);
+      }
+    }
+    setWeekCopying(false);
+    setWeekCopy(null);
+    const what = `${entry.subject || 'Class'} with ${entry.teacher_name || 'the teacher'}`;
+    setNotice(problems.length
+      ? { tone: 'error', text: `${added.length ? `${what} added on ${added.join(', ')}. ` : ''}Not added — ${problems.join('; ')}` }
+      : { tone: 'success', text: `${what} added on ${added.join(', ')} (${period.label}).` });
+    await Promise.resolve(onChanged()).catch(() => undefined);
   };
 
   const startDrag = (event: React.DragEvent, payload: DragPayload) => {
@@ -767,12 +822,12 @@ const TimetableBuilder: React.FC<TimetableBuilderProps> = ({
                                       <span className="shrink-0 rounded-full bg-sky-600 px-1.5 text-[9px] font-semibold text-white">Online</span>
                                     ) : null}
                                   </div>
-                                  {entry.teacher_id && onTeacherClick ? (
+                                  {entry.teacher_id ? (
                                     <button
                                       type="button"
-                                      onClick={() => onTeacherClick(String(entry.teacher_id))}
+                                      onClick={() => openWeekCopy(entry, period)}
                                       className="mt-0.5 block max-w-full truncate text-left text-[13px] font-bold text-slate-800 underline decoration-dotted underline-offset-2 hover:text-indigo-700"
-                                      title={`See ${entry.teacher_name || 'this teacher'}'s free periods`}
+                                      title="Copy this class to the whole week, or see the teacher's schedule"
                                     >
                                       {entry.teacher_name || 'Teacher'}
                                     </button>
@@ -822,6 +877,77 @@ const TimetableBuilder: React.FC<TimetableBuilderProps> = ({
           </section>
         </>
       )}
+
+      {/* Copy for week */}
+      {weekCopy ? (
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/50 p-4" role="dialog" aria-modal="true" aria-label="Copy class for the week">
+          <div className="max-h-[92vh] w-full max-w-md overflow-y-auto rounded-3xl bg-white shadow-2xl">
+            <div className="flex items-start justify-between bg-gradient-to-r from-indigo-700 to-sky-600 px-5 py-4 text-white">
+              <div className="min-w-0">
+                <h3 className="text-lg font-bold">{weekCopy.entry.teacher_name || 'Teacher'}</h3>
+                <p className="text-sm text-white/85">
+                  {weekCopy.entry.subject} · {batch} · {weekCopy.period.label} ({formatClock(weekCopy.period.start)} – {formatClock(weekCopy.period.end)})
+                </p>
+              </div>
+              <button type="button" onClick={() => setWeekCopy(null)} aria-label="Close" className="rounded-lg p-1 hover:bg-white/15"><X size={18} /></button>
+            </div>
+            <div className="space-y-3 p-5">
+              <p className="text-sm font-semibold text-slate-800">
+                Copy for week? This teacher and subject will be added in the same period on the days ticked below.
+              </p>
+              <div className="space-y-1.5">
+                {days.map((day) => {
+                  const isSource = day === weekCopy.entry.day_of_week;
+                  const status = isSource ? { free: false, text: 'This class' } : weekCopyStatus(weekCopy.entry, weekCopy.period, day);
+                  const checked = weekCopy.days.includes(day);
+                  return (
+                    <label
+                      key={day}
+                      className={`flex items-center gap-3 rounded-xl px-3 py-2 ring-1 ${status.free ? 'cursor-pointer bg-white ring-slate-200 hover:bg-indigo-50' : 'bg-slate-50 ring-slate-100'}`}
+                    >
+                      <input
+                        type="checkbox"
+                        className="h-4 w-4 rounded"
+                        checked={isSource || checked}
+                        disabled={!status.free || weekCopying}
+                        onChange={(e) => setWeekCopy((current) => current && ({
+                          ...current,
+                          days: e.target.checked
+                            ? days.filter((d) => d === day || current.days.includes(d))
+                            : current.days.filter((d) => d !== day),
+                        }))}
+                      />
+                      <span className="w-24 text-sm font-semibold text-slate-800">{dayLabels[day]}</span>
+                      <span className={`truncate text-xs font-semibold ${status.free ? 'text-emerald-700' : 'text-slate-500'}`}>{status.text}</span>
+                    </label>
+                  );
+                })}
+              </div>
+              <p className="text-[11px] text-slate-500">Teacher, room and batch clashes are still checked for each day.</p>
+            </div>
+            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 px-5 py-3">
+              {onTeacherClick && weekCopy.entry.teacher_id ? (
+                <button
+                  type="button"
+                  onClick={() => { const id = String(weekCopy.entry.teacher_id); setWeekCopy(null); onTeacherClick(id); }}
+                  className="mr-auto rounded-xl px-3 py-2 text-sm font-semibold text-indigo-700 hover:bg-indigo-50"
+                >
+                  See teacher schedule
+                </button>
+              ) : null}
+              <button type="button" onClick={() => setWeekCopy(null)} disabled={weekCopying} className="rounded-xl px-4 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-100">No</button>
+              <button
+                type="button"
+                onClick={() => void applyWeekCopy()}
+                disabled={weekCopying || weekCopy.days.length === 0}
+                className="rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
+              >
+                {weekCopying ? 'Copying…' : `Yes, copy to ${weekCopy.days.length} day${weekCopy.days.length === 1 ? '' : 's'}`}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       {/* Cell form */}
       {draft ? (

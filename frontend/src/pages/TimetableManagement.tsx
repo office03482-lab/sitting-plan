@@ -466,6 +466,8 @@ const TimetableManagement: React.FC = () => {
   const [dateRangeTo, setDateRangeTo] = useState('');
   const [appliedDateFrom, setAppliedDateFrom] = useState('');
   const [appliedDateTo, setAppliedDateTo] = useState('');
+  const [showDeleteFiltered, setShowDeleteFiltered] = useState(false);
+  const [deletingFiltered, setDeletingFiltered] = useState<{ done: number; total: number } | null>(null);
   const [showBulkForm, setShowBulkForm] = useState(false);
   const [showCopyDay, setShowCopyDay] = useState(false);
   const [showBuilder, setShowBuilder] = useState(false);
@@ -826,6 +828,29 @@ const TimetableManagement: React.FC = () => {
     }
   };
 
+  const handleDeleteFiltered = async () => {
+    if (deletingFiltered || deleteFilteredTargets.length === 0) return;
+    const targets = deleteFilteredTargets;
+    const removed: string[] = [];
+    const problems: string[] = [];
+    setDeletingFiltered({ done: 0, total: targets.length });
+    for (const entry of targets) {
+      try {
+        await apiService.deleteTimetableEntry(entry.id, effectiveSchoolId);
+        removed.push(String(entry.id));
+      } catch (error) {
+        problems.push(`${DAY_LABELS[entry.day_of_week]} ${formatTime(entry.start_time)} ${entry.class_name}: ${getRequestErrorMessage(error, 'not deleted')}`);
+      }
+      setDeletingFiltered({ done: removed.length + problems.length, total: targets.length });
+    }
+    setEntries((current) => current.filter((item) => !removed.includes(String(item.id))));
+    setDeletingFiltered(null);
+    setShowDeleteFiltered(false);
+    setAlert(problems.length
+      ? { type: 'error', message: `${removed.length} class(es) deleted. Not deleted: ${problems.join('; ')}` }
+      : { type: 'success', message: `${removed.length} class${removed.length === 1 ? '' : 'es'} deleted.` });
+  };
+
   const handleEdit = (entry: TimetableView) => {
     setAlert(null);
     setFormError(null);
@@ -945,6 +970,16 @@ const TimetableManagement: React.FC = () => {
     if (!isEntryInDateRange(entry, appliedDateFrom, appliedDateTo)) return false;
     return true;
   });
+
+  const hasActiveFilter = selectedDay !== 'all' || selectedTeacher !== 'all' || selectedRoom !== 'all'
+    || selectedBatch !== 'all' || selectedSessionModeFilter !== 'all' || Boolean(appliedDateFrom) || Boolean(appliedDateTo);
+  // A class shared by several batches is kept when deleting by batch: removing it would change the other batches too.
+  const deleteFilteredSkipped = selectedBatch === 'all'
+    ? []
+    : filteredEntries.filter((entry) => splitBatchNames(entry.class_name).length > 1);
+  const deleteFilteredTargets = sortTimetableEntries(
+    filteredEntries.filter((entry) => !deleteFilteredSkipped.includes(entry)),
+  );
 
   // Entries that actually run in the shown week (a dated entry runs from its start date on).
   const weekEntries = filteredEntries.filter((entry) => isEntryActiveOn(entry, weekDateKeyByDay[entry.day_of_week]));
@@ -1449,15 +1484,102 @@ const TimetableManagement: React.FC = () => {
               </button>
               <button
                 type="button"
+                onClick={() => setShowDeleteFiltered(true)}
+                disabled={hasUnavailableReferences || !hasActiveFilter || filteredEntries.length === 0}
+                className="ml-auto inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2 text-sm font-semibold text-rose-700 ring-1 ring-rose-200 transition hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-50"
+                title={hasActiveFilter ? 'Delete only the classes that match the filters' : 'Choose a day, teacher, room, batch, mode or date range in the filters first'}
+              >
+                <Trash2 size={17} />
+                Delete filtered{hasActiveFilter ? ` (${deleteFilteredTargets.length})` : ''}
+              </button>
+              <button
+                type="button"
                 onClick={handleDeleteAllEntries}
                 disabled={hasUnavailableReferences || entries.length === 0}
-                className="ml-auto inline-flex items-center gap-2 rounded-xl bg-rose-50 px-4 py-2 text-sm font-semibold text-rose-700 ring-1 ring-rose-200 transition hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-50"
+                className="inline-flex items-center gap-2 rounded-xl bg-rose-50 px-4 py-2 text-sm font-semibold text-rose-700 ring-1 ring-rose-200 transition hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Trash2 size={17} />
                 Delete All
               </button>
             </div>
           </section>
+        ) : null}
+
+        {/* Delete filtered */}
+        {canManageTimetable && showDeleteFiltered ? (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4" role="dialog" aria-modal="true" aria-label="Delete filtered classes">
+            <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl bg-white shadow-2xl">
+              <div className="flex items-start justify-between bg-gradient-to-r from-rose-600 to-rose-500 px-5 py-4 text-white">
+                <div>
+                  <h3 className="text-lg font-bold">Delete {deleteFilteredTargets.length} class{deleteFilteredTargets.length === 1 ? '' : 'es'}?</h3>
+                  <p className="text-sm text-white/90">
+                    {[
+                      selectedDay !== 'all' ? DAY_LABELS[selectedDay] : '',
+                      selectedTeacher !== 'all' ? (ensureArray<Teacher>(teachers).find((t) => sameId(t.id, selectedTeacher))?.name || 'Teacher') : '',
+                      selectedRoom !== 'all' ? `Room ${normalizedRooms.find((r) => sameId(r.id, selectedRoom))?.name || ''}` : '',
+                      selectedBatch !== 'all' ? selectedBatch : '',
+                      selectedSessionModeFilter !== 'all' ? String(selectedSessionModeFilter) : '',
+                      appliedDateFrom || appliedDateTo ? `${appliedDateFrom || '…'} to ${appliedDateTo || '…'}` : '',
+                    ].filter(Boolean).join(' · ')}
+                  </p>
+                </div>
+                <button type="button" onClick={() => setShowDeleteFiltered(false)} disabled={Boolean(deletingFiltered)} aria-label="Close" className="rounded-lg p-1 hover:bg-white/15"><X size={18} /></button>
+              </div>
+              <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-5">
+                {deleteFilteredTargets.length === 0 ? (
+                  <p className="text-sm text-slate-700">No class can be deleted with these filters.</p>
+                ) : (
+                <>
+                <p className="text-sm text-slate-700">
+                  Only these classes are deleted. A weekly class is removed from every week. This cannot be undone.
+                </p>
+                <div className="overflow-x-auto rounded-xl border border-slate-200">
+                  <table className="w-full border-collapse text-xs">
+                    <thead>
+                      <tr className="bg-slate-50 text-left text-slate-600">
+                        {['Day', 'Time', 'Batch', 'Subject', 'Teacher', 'Room'].map((label) => (
+                          <th key={label} className="whitespace-nowrap border-b border-slate-200 px-2 py-1.5 font-semibold">{label}</th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {deleteFilteredTargets.map((entry) => (
+                        <tr key={entry.id} className="border-b border-slate-100">
+                          <td className="whitespace-nowrap px-2 py-1 font-semibold text-slate-800">{DAY_LABELS[entry.day_of_week]}{entry.start_date && entry.end_date && entry.start_date === entry.end_date ? <span className="block text-[10px] font-normal text-slate-500">{entry.start_date}</span> : null}</td>
+                          <td className="whitespace-nowrap px-2 py-1 text-slate-700">{formatTime(entry.start_time)} – {formatTime(entry.end_time)}</td>
+                          <td className="px-2 py-1 text-slate-800">{entry.class_name}</td>
+                          <td className="px-2 py-1 text-slate-700">{entry.subject || getSessionTypeLabel(entry.session_type)}</td>
+                          <td className="px-2 py-1 text-slate-700">{entry.teacher_name || '—'}</td>
+                          <td className="whitespace-nowrap px-2 py-1 text-slate-700">{entry.room_name || '—'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                </>
+                )}
+                {deleteFilteredSkipped.length ? (
+                  <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800 ring-1 ring-amber-200">
+                    {deleteFilteredSkipped.length} class{deleteFilteredSkipped.length === 1 ? ' is' : 'es are'} shared with other batches and will be kept
+                    ({deleteFilteredSkipped.map((entry) => `${DAY_LABELS[entry.day_of_week]} ${formatTime(entry.start_time)}: ${entry.class_name}`).join('; ')}).
+                    Edit or delete them one by one if needed.
+                  </p>
+                ) : null}
+              </div>
+              <div className="flex justify-end gap-2 border-t border-slate-100 px-5 py-3">
+                <button type="button" onClick={() => setShowDeleteFiltered(false)} disabled={Boolean(deletingFiltered)} className="rounded-xl px-4 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-100">Cancel</button>
+                <button
+                  type="button"
+                  onClick={() => void handleDeleteFiltered()}
+                  disabled={Boolean(deletingFiltered) || deleteFilteredTargets.length === 0}
+                  className="inline-flex items-center gap-2 rounded-xl bg-rose-600 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-500 disabled:opacity-50"
+                >
+                  <Trash2 size={15} />
+                  {deletingFiltered ? `Deleting… (${deletingFiltered.done}/${deletingFiltered.total})` : `Delete ${deleteFilteredTargets.length}`}
+                </button>
+              </div>
+            </div>
+          </div>
         ) : null}
 
         {/* Copy day */}

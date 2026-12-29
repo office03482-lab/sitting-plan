@@ -182,7 +182,7 @@ const TeacherSchedule: React.FC<TeacherScheduleProps> = ({ entries, teachers, we
 
   return (
     <aside
-      className="fixed inset-y-0 right-0 z-50 flex w-full max-w-[46rem] flex-col border-l border-slate-200 bg-white shadow-2xl"
+      className="fixed inset-y-0 right-0 z-50 flex w-full max-w-[54rem] flex-col border-l border-slate-200 bg-white shadow-2xl"
       role="dialog"
       aria-label="Teacher schedule"
     >
@@ -261,8 +261,8 @@ const TeacherSchedule: React.FC<TeacherScheduleProps> = ({ entries, teachers, we
                           <div className="space-y-1">
                             {busy.map((entry) => (
                               <div key={entry.id} className={`rounded-lg border-l-4 px-2 py-1 ${subjectSolid(entry.subject).bar} ${subjectSolid(entry.subject).bg}`}>
-                                <div className="truncate font-bold text-slate-900" title={entry.class_name}>{entry.class_name}</div>
-                                <div className="truncate text-[11px] text-slate-600">{entry.subject || 'Class'}{entry.room_name ? ` · ${entry.room_name}` : ''}</div>
+                                <div className="break-words text-[11.5px] font-bold leading-snug text-slate-900" title={entry.class_name}>{entry.class_name}</div>
+                                <div className="break-words text-[11px] leading-snug text-slate-600">{entry.subject || 'Class'}{entry.room_name ? ` · ${entry.room_name}` : ''}</div>
                               </div>
                             ))}
                             {busy.length > 1 ? <div className="text-[10px] font-semibold text-rose-600">Clash: {busy.length} classes</div> : null}
