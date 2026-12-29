@@ -451,7 +451,7 @@ const PostCard = ({
         <button
           type="button"
           onClick={() => void toggleLike()}
-          className={`inline-flex items-center gap-1.5 rounded-full px-3 py-2 text-sm font-semibold transition hover:bg-rose-50 ${post.liked_by_me ? 'text-rose-600' : 'text-slate-600'}`}
+          className={`relative inline-flex items-center gap-1.5 rounded-full px-3 py-2 text-sm font-semibold transition hover:bg-rose-50 ${post.liked_by_me ? 'text-rose-600' : 'text-slate-600'}`}
           aria-pressed={post.liked_by_me}
           aria-label={post.liked_by_me ? 'Unlike' : 'Like'}
         >
