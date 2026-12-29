@@ -36,6 +36,7 @@ const OnlineTests = lazy(() => import('@pages/OnlineTests'));
 const OfflineExams = lazy(() => import('@pages/OfflineExams'));
 const OfflineExamCreate = lazy(() => import('@pages/OfflineExamCreate'));
 const OfflineExamDetails = lazy(() => import('@pages/OfflineExamDetails'));
+const OfflineExamPaperPrint = lazy(() => import('@pages/OfflineExamPaperPrint'));
 const OfflineExamEvaluate = lazy(() => import('@pages/OfflineExamEvaluate'));
 const OfflineExamQuestionBuilder = lazy(() => import('@pages/OfflineExamQuestionBuilder'));
 const QuestionBankList = lazy(() => import('@pages/QuestionBankList'));
@@ -436,6 +437,14 @@ function AppShell() {
           element={
             <ProtectedRoute requiredPermissions={['offline_exams', 'offline_exams.manage', 'offline_exams.reports']}>
               <OfflineExamEvaluate />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/offline-exams/print/:examId"
+          element={
+            <ProtectedRoute requiredPermissions={['offline_exams', 'offline_exams.manage']}>
+              <OfflineExamPaperPrint />
             </ProtectedRoute>
           }
         />
