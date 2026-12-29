@@ -1958,7 +1958,7 @@ export default function StudentManagement() {
           sendHostelRequestOnSubmit && studentForm.hostelRequired
             ? 'Student updated and hostel request sent for approval.'
             : sendToEduPayOnSubmit
-              ? 'Student updated and sent to BRAIN OF HIMACHAL snapshot.'
+              ? 'Student updated. Set up the fee in Fee Management.'
               : 'Student updated successfully'
         );
       } else {
@@ -1969,7 +1969,7 @@ export default function StudentManagement() {
           sendHostelRequestOnSubmit && studentForm.hostelRequired
             ? 'Student saved and hostel request sent for approval.'
             : sendToEduPayOnSubmit
-              ? 'Student saved successfully and sent to BRAIN OF HIMACHAL snapshot.'
+              ? 'Student saved. Now give a fee plan in Fee Management.'
               : 'Student saved successfully.'
         );
       }
@@ -1985,7 +1985,7 @@ export default function StudentManagement() {
       bumpStudentRefreshToken();
       if (isDedicatedAddView) {
         if (!editStudent && sendToEduPayOnSubmit) {
-          navigate('/edupay');
+          navigate('/edupay#students');
         } else {
           navigate('/students/directory');
         }
@@ -2669,7 +2669,7 @@ export default function StudentManagement() {
                       disabled={isSubmitting}
                       className="rounded-xl bg-amber-400 px-5 py-2.5 text-sm font-bold text-amber-950 shadow-sm hover:bg-amber-300 disabled:opacity-70"
                     >
-                      {isSubmitting ? 'Sending...' : editStudent ? 'Send To BRAIN OF HIMACHAL' : 'Send To BRAIN OF HIMACHAL For Fee'}
+                      {isSubmitting ? 'Saving...' : editStudent ? 'Save & open fees' : 'Save & set up fee'}
                     </button>
                     {studentForm.hostelRequired ? (
                       <button

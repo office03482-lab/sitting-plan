@@ -631,8 +631,8 @@ export default function Dashboard() {
     {
       key: 'edupay',
       visible: canViewEduPay,
-      title: 'BRAIN OF HIMACHAL',
-      subtitle: 'Fee management',
+      title: 'Fee Management',
+      subtitle: 'Plans, dues and receipts',
       path: '/edupay',
       icon: Landmark,
       tone: 'violet' as Tone,
@@ -683,7 +683,7 @@ export default function Dashboard() {
     { label: 'Students', value: Number(eduPayDashboardData?.total_students || 0), color: 'bg-red-500' },
     { label: 'Structures', value: Number(eduPayDashboardData?.active_fee_structures || 0), color: 'bg-teal-500' },
     { label: 'Upcoming', value: Number(eduPayDashboardData?.upcoming_dues || 0), color: 'bg-amber-500' },
-    { label: 'Reminders', value: Number(eduPayDashboardData?.reminders_queued || 0), color: 'bg-violet-600' },
+    { label: 'Overdue', value: Number(eduPayDashboardData?.overdue_students || 0), color: 'bg-violet-600' },
   ];
   const trendValues = Array.isArray(eduPayDashboardData?.collection_trend) ? eduPayDashboardData.collection_trend : [];
   const trendMax = Math.max(...trendValues.map((item: any) => Number(item?.amount || 0)), 1);
@@ -965,10 +965,10 @@ export default function Dashboard() {
                   ))}
                 </div>
                 <button
-                  onClick={() => navigate('/edupay')}
+                  onClick={() => navigate('/edupay#students')}
                   className="rounded-xl bg-amber-500 px-4 py-2 text-sm font-semibold text-white transition hover:bg-amber-600"
                 >
-                  Send Reminder
+                  See dues &amp; remind
                 </button>
               </div>
             </div>

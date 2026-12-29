@@ -15,6 +15,7 @@ import {
   UploadProgress,
   cardClass,
   formatDateTime,
+  heroButton,
   inputClass,
   labelClass,
   primaryButton,
@@ -46,6 +47,7 @@ export default function LmsAssignments() {
 
   const [assignments, setAssignments] = useState<LmsAssignment[]>([]);
   const [courseTitles, setCourseTitles] = useState<Map<string, string>>(new Map());
+  const [draftCourses, setDraftCourses] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
   const [savingId, setSavingId] = useState('');
   const [uploadingKey, setUploadingKey] = useState('');
@@ -72,7 +74,10 @@ export default function LmsAssignments() {
         apiService.listLmsCourses().catch(() => null),
       ]);
       setAssignments(response.data || []);
-      if (coursesResponse) setCourseTitles(new Map((coursesResponse.data || []).map((course) => [course.id, course.title])));
+      if (coursesResponse) {
+        setCourseTitles(new Map((coursesResponse.data || []).map((course) => [course.id, course.title])));
+        setDraftCourses(new Set((coursesResponse.data || []).filter((course) => !course.is_published).map((course) => course.id)));
+      }
     } catch (requestError) {
       setError(getRequestErrorMessage(requestError, 'Could not load assignments.'));
     } finally {
@@ -163,7 +168,7 @@ export default function LmsAssignments() {
     return {
       total: decorated.length,
       pending: assignments.filter((item) => item.status === 'published').length,
-      submitted: assignments.reduce((sum, item) => sum + (item.submission_count || 0), 0),
+      submitted: assignments.reduce((sum, item) => sum + (item.to_grade_count || 0), 0),
       graded: assignments.filter((item) => item.status === 'draft').length,
       overdue: count(['overdue']),
     };
@@ -178,6 +183,7 @@ export default function LmsAssignments() {
       ]
     : [
         ['all', 'All'],
+        ['to_mark', 'To mark'],
         ['published', 'Published'],
         ['draft', 'Draft'],
         ['closed', 'Closed'],
@@ -189,6 +195,8 @@ export default function LmsAssignments() {
         if (filter === 'pending' && !['open', 'due_soon', 'no_deadline', 'overdue'].includes(due)) return false;
         if (filter === 'done' && !['submitted', 'late'].includes(due)) return false;
         if (filter === 'graded' && due !== 'graded') return false;
+      } else if (filter === 'to_mark') {
+        if (!assignment.to_grade_count) return false;
       } else if (assignment.status !== filter) {
         return false;
       }
@@ -202,12 +210,13 @@ export default function LmsAssignments() {
     <PageShell>
       <Hero
         kicker="Learning Hub"
-        title="Assignments"
+        title={isStudent ? 'Assignments' : 'Assignments & Grading'}
         description={
           isStudent
             ? 'See what is due, upload your work and check your marks.'
-            : 'Course assignments with deadlines, files and how many students have submitted.'
+            : 'Every assignment of your courses. Open "Submissions" to give marks; "To mark" shows the work still waiting. New assignments are added inside a course.'
         }
+        actions={!isStudent ? <Link to="/courses" className={heroButton}><Plus size={16} /> Add from a course</Link> : null}
       />
 
       <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -221,7 +230,7 @@ export default function LmsAssignments() {
         ) : (
           <>
             <StatCard label="Published" value={loading ? '…' : stats.pending} helper="Visible to students" icon={Send} tone="emerald" />
-            <StatCard label="Submissions" value={loading ? '…' : stats.submitted} helper="Across all assignments" icon={CheckCircle2} tone="sky" />
+            <StatCard label="To mark" value={loading ? '…' : stats.submitted} helper="Submissions without marks" icon={CheckCircle2} tone="rose" />
             <StatCard label="Drafts" value={loading ? '…' : stats.graded} helper="Hidden from students" icon={FileText} tone="amber" />
           </>
         )}
@@ -282,6 +291,8 @@ export default function LmsAssignments() {
                   <div className="flex shrink-0 flex-col items-end gap-1">
                     {isStudent ? <Pill tone={dueInfo.tone}>{dueInfo.label}</Pill> : <Pill tone={statusInfo.tone}>{statusInfo.label}</Pill>}
                     {!isStudent && due === 'overdue' ? <Pill tone="rose">Past due</Pill> : null}
+                    {!isStudent && draftCourses.has(assignment.course_id) && assignment.status !== 'draft' ? <Pill tone="amber">Course is draft</Pill> : null}
+                    {!isStudent && assignment.to_grade_count ? <Pill tone="rose">{assignment.to_grade_count} to mark</Pill> : null}
                   </div>
                 </div>
                 {assignment.description ? <p className="mt-2 whitespace-pre-wrap text-sm text-slate-600">{assignment.description}</p> : null}

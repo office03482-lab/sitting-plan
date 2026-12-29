@@ -52,6 +52,7 @@ const PortalAccessManager = lazy(() => import('@pages/PortalAccessManager'));
 const CourseDetail = lazy(() => import('@pages/CourseDetail'));
 const Courses = lazy(() => import('@pages/Courses'));
 const LessonPlayer = lazy(() => import('@pages/LessonPlayer'));
+const LearningHubOverview = lazy(() => import('@pages/LearningHubOverview'));
 const MyLearning = lazy(() => import('@pages/MyLearning'));
 const Reports = lazy(() => import('@pages/Reports'));
 const SchoolFeed = lazy(() => import('@pages/SchoolFeed'));
@@ -280,6 +281,16 @@ function AppShell() {
             <ProtectedRoute requiredPermissions={['edupay']}>
               <FeeManagement />
             </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/learning-hub"
+          element={
+            <NotForStudents>
+              <ProtectedRoute requiredPermissions={['lms.manage']}>
+                <LearningHubOverview />
+              </ProtectedRoute>
+            </NotForStudents>
           }
         />
         <Route

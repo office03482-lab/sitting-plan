@@ -3,7 +3,9 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
   BookOpen,
+  CheckCircle2,
   ClipboardList,
+  EyeOff,
   Clock,
   FileText,
   Layers,
@@ -600,9 +602,65 @@ export default function CourseDetail() {
   const audience =
     course.visibility === 'batch' && course.batch_id
       ? `Batch: ${batchNames.get(course.batch_id) || 'selected batch'}`
-      : course.visibility === 'class' && course.target_class_name
-        ? `Class ${course.target_class_name}${course.target_section ? ` - ${course.target_section}` : ''}`
-        : visibility?.label || course.visibility;
+      : course.visibility === 'batch'
+        ? 'All students'
+        : course.visibility === 'class' && course.target_class_name
+          ? `Class ${course.target_class_name}${course.target_section ? ` - ${course.target_section}` : ''}`
+          : visibility?.label || course.visibility;
+
+  const draftAssignments = assignments.filter((item) => item.status === 'draft').length;
+  const openLessonForm = (moduleId?: string) => {
+    if (editing) cancelEdit();
+    if (!moduleOptions.length) {
+      showPanel('module');
+      return;
+    }
+    if (moduleId) setLessonForm(emptyLessonForm(moduleId));
+    showPanel('lesson');
+  };
+  const openAssignmentForm = () => {
+    if (editing) cancelEdit();
+    showPanel('assignment');
+  };
+  const setupSteps = [
+    {
+      title: 'Details & who sees it',
+      done: true,
+      text: audience,
+      action: <Link to={`/courses?edit=${course.id}`} className="text-xs font-semibold text-indigo-700 hover:text-indigo-900">Edit details</Link>,
+    },
+    {
+      title: 'Lessons',
+      done: course.lesson_count > 0,
+      text: course.lesson_count
+        ? `${course.module_count} module${course.module_count === 1 ? '' : 's'}, ${course.lesson_count} lesson${course.lesson_count === 1 ? '' : 's'}`
+        : course.module_count ? 'Modules ready, add lessons to them' : 'First add a module (unit), then lessons',
+      action: (
+        <button type="button" onClick={() => openLessonForm()} className="text-xs font-semibold text-indigo-700 hover:text-indigo-900">
+          {moduleOptions.length ? '+ Add lesson' : '+ Add module'}
+        </button>
+      ),
+    },
+    {
+      title: 'Assignments',
+      optional: true,
+      done: assignments.length > 0,
+      text: assignments.length
+        ? `${assignments.length} assignment${assignments.length === 1 ? '' : 's'}${draftAssignments ? ` (${draftAssignments} draft)` : ''}`
+        : 'Optional: homework with marks',
+      action: <button type="button" onClick={openAssignmentForm} className="text-xs font-semibold text-indigo-700 hover:text-indigo-900">+ Add assignment</button>,
+    },
+    {
+      title: 'Publish',
+      done: course.is_published,
+      text: course.is_published ? 'Live: students can open it' : 'Draft: students see nothing yet',
+      action: (
+        <button type="button" disabled={saving} onClick={() => void handleTogglePublish()} className={`text-xs font-semibold ${course.is_published ? 'text-slate-500 hover:text-slate-800' : 'text-emerald-700 hover:text-emerald-900'}`}>
+          {course.is_published ? 'Move to draft' : 'Publish course'}
+        </button>
+      ),
+    },
+  ];
 
   const panelButton = (key: Panel, label: string, Icon: typeof Layers) => (
     <button
@@ -665,18 +723,63 @@ export default function CourseDetail() {
         ) : null}
       </Hero>
 
-      <section className="grid gap-4 sm:grid-cols-3">
-        <StatCard label="Modules" value={course.module_count} icon={Layers} tone="indigo" />
-        <StatCard label="Lessons" value={course.lesson_count} icon={PlayCircle} tone="sky" />
-        <StatCard label="Assignments" value={course.assignment_count} icon={ClipboardList} tone="amber" />
-      </section>
+      {canManage ? (
+        <>
+          {!course.is_published ? (
+            <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-amber-900">
+              <EyeOff size={20} className="shrink-0" />
+              <p className="min-w-0 flex-1 text-sm">
+                <strong>This course is a draft.</strong> Students see nothing from it: no lessons and no assignments, even published ones.
+                {!course.lesson_count ? ' Add lessons first, then publish it.' : ' Publish it when it is ready.'}
+              </p>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void handleTogglePublish()}
+                className="rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-emerald-500 disabled:opacity-60"
+              >
+                Publish course
+              </button>
+            </div>
+          ) : null}
+          <ol className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            {setupSteps.map((step, index) => (
+              <li
+                key={step.title}
+                className={`rounded-2xl border p-4 shadow-sm ${step.done ? 'border-emerald-200 bg-emerald-50/50' : 'border-slate-200 bg-white'}`}
+              >
+                <div className="flex items-center gap-2">
+                  {step.done ? (
+                    <CheckCircle2 size={22} className="shrink-0 text-emerald-600" />
+                  ) : (
+                    <span className="flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-full bg-slate-200 text-xs font-bold text-slate-600">{index + 1}</span>
+                  )}
+                  <p className="text-sm font-bold text-slate-900">
+                    {index + 1}. {step.title}
+                    {step.optional ? <span className="ml-1 text-[10px] font-semibold uppercase text-slate-400">optional</span> : null}
+                  </p>
+                </div>
+                <p className="mt-1.5 min-h-[2rem] text-xs text-slate-600">{step.text}</p>
+                <div className="mt-2">{step.action}</div>
+              </li>
+            ))}
+          </ol>
+        </>
+      ) : (
+        <section className="grid gap-4 sm:grid-cols-3">
+          <StatCard label="Modules" value={course.module_count} icon={Layers} tone="indigo" />
+          <StatCard label="Lessons" value={course.lesson_count} icon={PlayCircle} tone="sky" />
+          <StatCard label="Assignments" value={course.assignment_count} icon={ClipboardList} tone="amber" />
+        </section>
+      )}
 
       <Notice type="success" message={banner} onClose={() => setBanner('')} />
       <Notice type="error" message={error} onClose={() => setError('')} />
 
       {canManage ? (
         <section ref={panelRef} className={`${cardClass} scroll-mt-4 overflow-hidden`}>
-          <div className="flex flex-wrap gap-1 border-b border-slate-100 bg-slate-50/70 p-2">
+          <div className="flex flex-wrap items-center gap-1 border-b border-slate-100 bg-slate-50/70 p-2">
+            <span className="px-2 text-xs font-bold uppercase tracking-[0.14em] text-slate-400">Add to course</span>
             {panelButton('module', editingId('module') ? 'Edit Module' : 'Add Module', Layers)}
             {panelButton('lesson', editingId('lesson') ? 'Edit Lesson' : 'Add Lesson', PlayCircle)}
             {panelButton('assignment', editingId('assignment') ? 'Edit Assignment' : 'Add Assignment', ClipboardList)}
@@ -843,7 +946,7 @@ export default function CourseDetail() {
                     <input type="number" min="1" className={inputClass} value={assignmentForm.max_score} onChange={(e) => setAssignmentForm({ ...assignmentForm, max_score: Number(e.target.value) })} />
                   </div>
                   <div>
-                    <label className={labelClass}>Status</label>
+                    <label className={labelClass}>Assignment status</label>
                     <select className={inputClass} value={assignmentForm.status} onChange={(e) => setAssignmentForm({ ...assignmentForm, status: e.target.value })}>
                       <option value="published">{editingId('assignment') ? 'Published' : 'Publish now'}</option>
                       <option value="draft">{editingId('assignment') ? 'Draft (hidden)' : 'Save as draft'}</option>
@@ -877,8 +980,15 @@ export default function CourseDetail() {
                 </div>
                 {batches.length ? (
                   <div className="md:col-span-2">
-                    <label className={labelClass}>Batches (for your records)</label>
+                    <label className={labelClass}>Who gets this assignment</label>
                     <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setAssignmentForm((current) => ({ ...current, batch_assignment_ids: [] }))}
+                        className={`rounded-full px-3 py-1 text-xs font-semibold ring-1 ring-inset transition ${assignmentForm.batch_assignment_ids.length === 0 ? 'bg-emerald-600 text-white ring-emerald-600' : 'bg-white text-slate-600 ring-slate-200 hover:ring-emerald-300'}`}
+                      >
+                        Whole course
+                      </button>
                       {batches.map((batch) => {
                         const selected = assignmentForm.batch_assignment_ids.includes(batch.id);
                         return (
@@ -900,7 +1010,9 @@ export default function CourseDetail() {
                         );
                       })}
                     </div>
-                    <p className="mt-1 text-xs text-slate-500">Who sees the assignment is decided by the course&apos;s audience ({audience}).</p>
+                    <p className="mt-1 text-xs text-slate-500">
+                      &quot;Whole course&quot; means every student who sees the course ({audience}). Pick batches to give it only to them.
+                    </p>
                   </div>
                 ) : null}
               </div>
@@ -996,6 +1108,9 @@ export default function CourseDetail() {
                       <Pill tone="indigo">{module.lessons.length} lesson{module.lessons.length === 1 ? '' : 's'}</Pill>
                       {canManage ? (
                         <>
+                          <button type="button" className={`${editButton} bg-emerald-50 text-emerald-700 hover:bg-emerald-100`} onClick={() => openLessonForm(module.id)} aria-label={`Add a lesson to ${module.title}`}>
+                            <Plus size={12} /> Lesson
+                          </button>
                           <button type="button" className={editButton} onClick={() => startEditModule(module)} aria-label={`Edit module ${module.title}`}>
                             <Pencil size={12} /> Edit
                           </button>
@@ -1044,7 +1159,14 @@ export default function CourseDetail() {
                         ) : null}
                       </div>
                     ))}
-                    {!module.lessons.length ? <p className="px-4 py-3 text-sm text-slate-500">No lessons in this module yet.</p> : null}
+                    {!module.lessons.length ? (
+                      <p className="px-4 py-3 text-sm text-slate-500">
+                        No lessons in this module yet.
+                        {canManage ? (
+                          <button type="button" onClick={() => openLessonForm(module.id)} className="ml-1 font-semibold text-indigo-700 hover:text-indigo-900">Add the first lesson</button>
+                        ) : null}
+                      </p>
+                    ) : null}
                   </div>
                 </div>
               ))
@@ -1077,13 +1199,26 @@ export default function CourseDetail() {
                   <div key={assignment.id} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
                     <div className="flex items-start justify-between gap-2">
                       <p className="font-semibold text-slate-900">{assignment.title}</p>
-                      {canManage ? <Pill tone={status.tone}>{status.label}</Pill> : <Pill tone={studentState.tone}>{studentState.label}</Pill>}
+                      {canManage ? (
+                        <span className="flex shrink-0 flex-col items-end gap-1">
+                          <Pill tone={status.tone}>{status.label}</Pill>
+                          {!course.is_published && assignment.status !== 'draft' ? <Pill tone="amber">Waiting for course</Pill> : null}
+                        </span>
+                      ) : <Pill tone={studentState.tone}>{studentState.label}</Pill>}
                     </div>
                     {assignment.description ? <p className="mt-1 line-clamp-2 text-sm text-slate-600">{assignment.description}</p> : null}
                     <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500">
                       <span className="inline-flex items-center gap-1"><Clock size={12} /> {formatDateTime(assignment.due_at)}</span>
                       <span>Marks: {assignment.max_score}</span>
                       {canManage ? <span>{assignment.submission_count} submitted</span> : null}
+                      {canManage && assignment.to_grade_count ? <span className="font-semibold text-rose-600">{assignment.to_grade_count} to mark</span> : null}
+                      {canManage ? (
+                        <span>
+                          For: {assignment.batch_assignment_ids?.length
+                            ? assignment.batch_assignment_ids.map((batchId) => batchNames.get(batchId) || 'a batch').join(', ')
+                            : 'whole course'}
+                        </span>
+                      ) : null}
                       {!canManage && (studentState.label === 'To do' || studentState.label === 'Overdue') ? (
                         <Link to="/assignments" className="font-semibold text-indigo-700 hover:text-indigo-900">Submit →</Link>
                       ) : null}

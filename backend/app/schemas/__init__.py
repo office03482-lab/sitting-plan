@@ -2700,6 +2700,7 @@ class LmsAssignmentResponse(BaseModel):
     is_active: bool
     submission: Optional[LmsAssignmentSubmissionResponse] = None
     submission_count: int = 0
+    to_grade_count: int = 0
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
 

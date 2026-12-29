@@ -303,10 +303,12 @@ export default function Layout({ children }: LayoutProps) {
       name: 'Learning Hub',
       icon: BookOpen,
       roles: ['admin', 'teacher', 'student', 'viewer'],
+      // Staff work in three steps: the overview (what is left to do), the courses, and marking.
+      // Students have their own menu (studentSections), so "My Learning" is not listed here.
       children: [
-        { name: 'Courses', path: '/courses', permission: 'lms.view' },
-        { name: 'My Learning', path: '/my-learning' },
-        { name: 'Assignments', path: '/assignments', permission: 'lms.assignments' },
+        { name: 'Overview', path: '/learning-hub', permission: 'lms.manage' },
+        { name: 'Courses', path: '/courses', permission: ['lms.view', 'lms.manage'] },
+        { name: 'Assignments & Grading', path: '/assignments', permission: ['lms.assignments', 'lms.manage'] },
       ],
     },
     {
@@ -412,7 +414,11 @@ export default function Layout({ children }: LayoutProps) {
       icon: Landmark,
       permission: 'edupay',
       children: [
-        { name: 'Fee Management', path: '/edupay', permission: 'edupay' },
+        { name: 'Dashboard', path: '/edupay', permission: ['edupay.dashboard', 'edupay'] },
+        { name: 'Fee Plans', path: '/edupay#plans', permission: ['edupay.fees', 'edupay'] },
+        { name: 'Students & Dues', path: '/edupay#students', permission: ['edupay.students', 'edupay'] },
+        { name: 'Collect Payment', path: '/edupay#collect', permission: ['edupay.payments', 'edupay'] },
+        { name: 'Payments & Receipts', path: '/edupay#payments', permission: ['edupay.payments', 'edupay'] },
       ],
     },
     {

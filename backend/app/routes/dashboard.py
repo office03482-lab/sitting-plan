@@ -118,27 +118,30 @@ def _get_timetable_entries_count(school_id: str) -> int:
 
 
 def _load_edupay_dashboard_summary(school_id: str) -> dict[str, Any]:
+    """Fee figures for the dashboard, from the same logic as Fee Management (cancelled receipts are left out)."""
+    from app.services import fee_desk
+
     try:
-        payload = get_edupay_dashboard_summary_rpc(school_id)
+        data = fee_desk.dashboard(school_id)
     except Exception as exc:
         if _is_optional_lookup_error(exc):
             return {}
         raise
-    if not payload:
-        return {}
     return {
-        "total_collected": round(_to_float(payload.get("total_collected")), 2),
-        "pending_amount": round(_to_float(payload.get("pending_amount")), 2),
-        "overdue_amount": round(_to_float(payload.get("overdue_amount")), 2),
-        "today_collection": round(_to_float(payload.get("today_collection")), 2),
-        "upcoming_dues": _to_int(payload.get("upcoming_dues")),
-        "total_students": _to_int(payload.get("total_students")),
-        "active_fee_structures": _to_int(payload.get("active_fee_structures")),
-        "reminders_queued": _to_int(payload.get("reminders_queued")),
-        "collection_trend": list(payload.get("collection_trend") or []),
-        "payment_method_split": list(payload.get("payment_method_split") or []),
-        "reminders": list(payload.get("reminders") or []),
-        "recent_payments": list(payload.get("recent_payments") or []),
+        "total_collected": round(_to_float(data.get("collected")), 2),
+        "pending_amount": round(_to_float(data.get("pending")), 2),
+        "overdue_amount": round(_to_float(data.get("overdue")), 2),
+        "today_collection": round(_to_float(data.get("today")), 2),
+        "this_month_collection": round(_to_float(data.get("this_month")), 2),
+        "upcoming_dues": _to_int(data.get("due_this_week_count")),
+        "overdue_students": _to_int(data.get("overdue_students")),
+        "total_students": _to_int(data.get("students_with_plan")),
+        "active_fee_structures": _to_int(data.get("active_plans")),
+        "reminders_queued": 0,
+        "collection_trend": [{"label": item["month"], "amount": item["amount"]} for item in data.get("trend") or []],
+        "payment_method_split": list(data.get("methods") or []),
+        "reminders": [],
+        "recent_payments": [],
     }
 
 

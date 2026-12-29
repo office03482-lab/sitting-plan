@@ -131,6 +131,16 @@ export default function Courses() {
     setForm(emptyForm);
   };
 
+  // "New Course" on the Learning Hub overview links here with ?new=1.
+  useEffect(() => {
+    if (!canManage || searchParams.get('new') !== '1') return;
+    openForm();
+    const next = new URLSearchParams(searchParams);
+    next.delete('new');
+    setSearchParams(next, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams, canManage]);
+
   // "Edit course" on the course page links here with ?edit=<id>.
   useEffect(() => {
     const editId = searchParams.get('edit');
@@ -245,6 +255,8 @@ export default function Courses() {
 
   const visibilityText = (course: LmsCourse) => {
     if (course.visibility === 'batch' && course.batch_id) return `Batch: ${batchNames.get(course.batch_id) || 'selected batch'}`;
+    // "Batch" with no batch chosen: every student can open it.
+    if (course.visibility === 'batch') return 'All students';
     if (course.visibility === 'class' && course.target_class_name) {
       return `Class ${course.target_class_name}${course.target_section ? ` - ${course.target_section}` : ''}`;
     }
@@ -286,7 +298,7 @@ export default function Courses() {
             <div>
               <h2 className="text-lg font-semibold text-slate-900">{editingId ? 'Edit course' : 'New course'}</h2>
               <p className="text-sm text-slate-500">
-                {editingId ? 'Change the details and press "Save Changes".' : 'Create the course first; add modules, lessons and assignments on the next screen.'}
+                {editingId ? 'Change the details and press "Save Changes".' : 'Step 1 of 4: name the course and choose who sees it. Lessons and assignments come on the next screen.'}
               </p>
             </div>
             <button type="button" onClick={closeForm} className="rounded-lg p-1 text-slate-500 hover:bg-white" aria-label="Close">
@@ -416,16 +428,32 @@ export default function Courses() {
                 {course.thumbnail_url ? <img src={course.thumbnail_url} alt="" className="h-full w-full object-cover" /> : null}
                 <BookOpen size={72} className="absolute -bottom-3 right-3 text-white/20" />
                 <div className="absolute left-4 top-4 flex flex-wrap gap-1.5">
-                  {canManage ? <Pill tone={course.is_published ? 'emerald' : 'amber'}>{course.is_published ? 'Published' : 'Draft'}</Pill> : null}
+                  {canManage ? <Pill tone={course.is_published ? 'emerald' : 'amber'}>{course.is_published ? 'Published' : 'Draft · hidden'}</Pill> : null}
                   {course.course_code ? <Pill tone="slate">{course.course_code}</Pill> : null}
                 </div>
               </div>
               <div className="flex flex-1 flex-col p-5">
                 <h2 className="text-lg font-semibold text-slate-900">{course.title}</h2>
                 <p className="mt-1 line-clamp-2 text-sm text-slate-500">{course.description || 'No description added yet.'}</p>
-                <div className="mt-3">
+                <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                  {canManage ? <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Who sees it</span> : null}
                   <Pill tone={VISIBILITY_LABELS[course.visibility]?.tone || 'slate'}>{visibilityText(course)}</Pill>
                 </div>
+                {canManage ? (
+                  <p
+                    className={`mt-3 rounded-xl px-3 py-2 text-xs font-semibold ${
+                      !course.is_published ? 'bg-amber-50 text-amber-800' : !course.lesson_count ? 'bg-sky-50 text-sky-800' : 'bg-emerald-50 text-emerald-800'
+                    }`}
+                  >
+                    {!course.is_published
+                      ? course.lesson_count
+                        ? 'Draft: students see nothing yet. Next step: publish it.'
+                        : 'Draft: students see nothing yet. Next step: add lessons.'
+                      : !course.lesson_count
+                        ? 'Live, but no lessons yet. Next step: add lessons.'
+                        : 'Live: students can open it.'}
+                  </p>
+                ) : null}
                 <div className="mt-4 grid grid-cols-3 gap-2 text-center">
                   <div className="rounded-xl bg-indigo-50 px-2 py-2">
                     <p className="text-lg font-bold text-indigo-700">{course.module_count}</p>

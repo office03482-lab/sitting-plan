@@ -1899,6 +1899,60 @@ class ApiService {
     brandingCache.clear();
   }
 
+  // ==================== Fee Management (/api/fees) ====================
+
+  async getFeeDashboard() {
+    return this.api.get('/fees/dashboard');
+  }
+
+  async listFeePlans() {
+    return this.api.get('/fees/plans');
+  }
+
+  async createFeePlan(data: Record<string, unknown>) {
+    return this.api.post('/fees/plans', data);
+  }
+
+  async updateFeePlan(planId: string, data: Record<string, unknown>) {
+    return this.api.patch(`/fees/plans/${planId}`, data);
+  }
+
+  async deleteFeePlan(planId: string) {
+    return this.api.delete(`/fees/plans/${planId}`);
+  }
+
+  async assignFeePlan(planId: string, data: { batch?: boolean; student_ids?: string[]; discount?: number }) {
+    return this.api.post(`/fees/plans/${planId}/assign`, data);
+  }
+
+  async removeFeePlanFromStudent(planId: string, studentId: string) {
+    return this.api.delete(`/fees/plans/${planId}/students/${studentId}`);
+  }
+
+  async listFeeStudents() {
+    return this.api.get('/fees/students');
+  }
+
+  async getFeeStudent(studentId: string) {
+    return this.api.get(`/fees/students/${studentId}`);
+  }
+
+  async listFeePayments(params: { date_from?: string; date_to?: string } = {}) {
+    return this.api.get('/fees/payments', { params });
+  }
+
+  async collectFeePayment(data: Record<string, unknown>) {
+    return this.api.post('/fees/payments', data);
+  }
+
+  async getFeeReceipt(receiptNumber: string) {
+    return this.api.get(`/fees/receipts/${encodeURIComponent(receiptNumber)}`);
+  }
+
+  async cancelFeeReceipt(receiptNumber: string, reason: string) {
+    return this.api.post(`/fees/receipts/${encodeURIComponent(receiptNumber)}/cancel`, { reason });
+  }
+
   // ==================== School Feed ====================
 
   async listFeedPosts(params: { audience: FeedAudience; category?: string; before?: string | null; limit?: number }) {

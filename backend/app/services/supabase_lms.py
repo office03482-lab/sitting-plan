@@ -258,7 +258,12 @@ def _serialize_submission(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _serialize_assignment(row: dict[str, Any], submission: dict[str, Any] | None = None, submission_count: int = 0) -> dict[str, Any]:
+def _serialize_assignment(
+    row: dict[str, Any],
+    submission: dict[str, Any] | None = None,
+    submission_count: int = 0,
+    to_grade_count: int = 0,
+) -> dict[str, Any]:
     metadata = _deserialize_json_column(row.get("metadata"))
     reference_files = metadata.get("reference_files")
     if not isinstance(reference_files, list):
@@ -284,6 +289,8 @@ def _serialize_assignment(row: dict[str, Any], submission: dict[str, Any] | None
         "is_active": bool(row.get("is_active", True)),
         "submission": submission,
         "submission_count": int(submission_count),
+        # Submissions that have no marks yet (status other than graded / returned).
+        "to_grade_count": int(to_grade_count),
         "created_at": row.get("created_at"),
         "updated_at": row.get("updated_at"),
     }
@@ -733,12 +740,13 @@ def _load_assignment_rows(
     else:
         submission_map = {}
     submission_counts: dict[str, int] = {}
+    to_grade_counts: dict[str, int] = {}
     if assignment_rows:
         assignment_ids = [_normalize(row.get("id")) for row in assignment_rows]
         # Paged: a school's submissions pass 1000 rows quickly (e.g. 20 assignments x 60 students).
         counts = _fetch_all_rows(
             lambda: _table("assignment_submissions")
-            .select("id,assignment_id")
+            .select("id,assignment_id,status")
             .eq("school_id", school_id)
             .in_("assignment_id", assignment_ids)
             .is_("deleted_at", "null")
@@ -746,11 +754,14 @@ def _load_assignment_rows(
         for row in counts:
             assignment_id = _normalize(row.get("assignment_id"))
             submission_counts[assignment_id] = submission_counts.get(assignment_id, 0) + 1
+            if _normalize(row.get("status")).lower() not in {"graded", "returned"}:
+                to_grade_counts[assignment_id] = to_grade_counts.get(assignment_id, 0) + 1
     return [
         _serialize_assignment(
             row,
             submission=submission_map.get(_normalize(row.get("id"))),
             submission_count=submission_counts.get(_normalize(row.get("id")), 0),
+            to_grade_count=to_grade_counts.get(_normalize(row.get("id")), 0),
         )
         for row in assignment_rows
     ]

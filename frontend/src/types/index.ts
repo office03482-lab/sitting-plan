@@ -2224,6 +2224,8 @@ export interface LmsAssignment {
   is_active: boolean;
   submission?: LmsAssignmentSubmission | null;
   submission_count: number;
+  /** Submissions without marks yet (staff only). */
+  to_grade_count?: number;
   created_at?: string | null;
   updated_at?: string | null;
 }
