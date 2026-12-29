@@ -75,6 +75,25 @@ UPLOAD_BUCKETS: dict[str, dict[str, Any]] = {
         "extensions": {".mp4", ".mov", ".m4v", ".webm"},
         "content_types": {"video/mp4", "video/quicktime", "video/webm", "application/octet-stream"},
     },
+    # School Feed posts (private bucket "school-feed", see app/services/school_feed.py).
+    "school_feed_image": {
+        "bucket": "school-feed",
+        "max_bytes": 15 * 1024 * 1024,
+        "extensions": {".png", ".jpg", ".jpeg", ".webp", ".gif"},
+        "content_types": {"image/png", "image/jpeg", "image/webp", "image/gif", "application/octet-stream"},
+    },
+    "school_feed_video": {
+        "bucket": "school-feed",
+        "max_bytes": 100 * 1024 * 1024,
+        "extensions": {".mp4", ".mov", ".m4v", ".webm"},
+        "content_types": {"video/mp4", "video/quicktime", "video/webm", "video/x-m4v", "application/octet-stream"},
+    },
+    "school_feed_pdf": {
+        "bucket": "school-feed",
+        "max_bytes": 25 * 1024 * 1024,
+        "extensions": {".pdf"},
+        "content_types": {"application/pdf", "application/octet-stream"},
+    },
     "notes": {
         "bucket": "lms-notes",
         "max_bytes": 50 * 1024 * 1024,

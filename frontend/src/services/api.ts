@@ -1,6 +1,7 @@
 import axios, { AxiosInstance } from 'axios';
 import { runtimeConfig } from '@lib/runtimeConfig';
 import type {
+  FeedAudience, FeedComment, FeedMedia, FeedPage, FeedPost,
   Student, StudentFilesResponse, Room, SeatingPlan, RoomLayout, Exam,
   Teacher, TimetableEntry, TimetableView, DayOfWeek, Invigilator, RoomInvigilator,
   BulkActionRequest, PlatformAuditLogListResponse, PlatformDashboardSummary, PlatformWorkflowRequestDetail,
@@ -1896,6 +1897,55 @@ class ApiService {
 
   clearSchoolBrandingCache() {
     brandingCache.clear();
+  }
+
+  // ==================== School Feed ====================
+
+  async listFeedPosts(params: { audience: FeedAudience; category?: string; before?: string | null; limit?: number }) {
+    return this.api.get<FeedPage>('/school-feed/posts', {
+      params: { audience: params.audience, category: params.category || undefined, before: params.before || undefined, limit: params.limit },
+    });
+  }
+
+  async uploadFeedMedia(file: File, onUploadProgress?: (progressEvent: any) => void) {
+    const formData = new FormData();
+    formData.append('file', file);
+    return this.api.post<FeedMedia & { storage_path: string; size: number }>('/school-feed/media', formData, {
+      timeout: 300000,
+      onUploadProgress,
+    });
+  }
+
+  async createFeedPost(data: Record<string, unknown>) {
+    return this.api.post<FeedPost>('/school-feed/posts', data);
+  }
+
+  async updateFeedPost(postId: string, data: Record<string, unknown>) {
+    return this.api.patch<FeedPost>(`/school-feed/posts/${postId}`, data);
+  }
+
+  async deleteFeedPost(postId: string) {
+    return this.api.delete(`/school-feed/posts/${postId}`);
+  }
+
+  async toggleFeedLike(postId: string) {
+    return this.api.post<{ liked: boolean; like_count: number }>(`/school-feed/posts/${postId}/like`);
+  }
+
+  async listFeedComments(postId: string) {
+    return this.api.get<FeedComment[]>(`/school-feed/posts/${postId}/comments`);
+  }
+
+  async addFeedComment(postId: string, body: string) {
+    return this.api.post<FeedComment>(`/school-feed/posts/${postId}/comments`, { body });
+  }
+
+  async deleteFeedComment(commentId: string) {
+    return this.api.delete(`/school-feed/comments/${commentId}`);
+  }
+
+  async addFeedExamples(audience: FeedAudience) {
+    return this.api.post<{ added: number; message: string }>('/school-feed/examples', { audience });
   }
 
   // ==================== Batch Management ====================

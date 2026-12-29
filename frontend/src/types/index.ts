@@ -2808,3 +2808,63 @@ export interface ModalState {
   type?: string;
   data?: any;
 }
+
+// ==================== School Feed ====================
+
+export type FeedAudience = 'staff' | 'students';
+export type FeedViewerKind = 'admin' | 'staff' | 'student' | 'parent';
+
+export interface FeedMedia {
+  kind: 'image' | 'video' | 'pdf';
+  file_name: string;
+  content_type?: string;
+  url: string;
+  storage_path?: string;
+}
+
+export interface FeedPost {
+  id: string;
+  audience: FeedAudience;
+  category: string;
+  title: string;
+  body: string;
+  theme?: string | null;
+  media: FeedMedia[];
+  batch_ids: string[];
+  batch_names: string[];
+  is_pinned: boolean;
+  comments_enabled: boolean;
+  is_example: boolean;
+  author_name: string;
+  author_role: string;
+  created_at: string;
+  updated_at?: string;
+  like_count: number;
+  liked_by_me: boolean;
+  comment_count: number;
+  can_manage: boolean;
+}
+
+export interface FeedViewerRights {
+  kind: FeedViewerKind;
+  can_post: boolean;
+  can_comment: boolean;
+  can_moderate: boolean;
+  can_pin: boolean;
+}
+
+export interface FeedPage {
+  items: FeedPost[];
+  next_cursor: string | null;
+  viewer: FeedViewerRights;
+}
+
+export interface FeedComment {
+  id: string;
+  post_id: string;
+  author_name: string;
+  author_role: string;
+  body: string;
+  created_at: string;
+  can_delete: boolean;
+}

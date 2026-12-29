@@ -54,6 +54,7 @@ const Courses = lazy(() => import('@pages/Courses'));
 const LessonPlayer = lazy(() => import('@pages/LessonPlayer'));
 const MyLearning = lazy(() => import('@pages/MyLearning'));
 const Reports = lazy(() => import('@pages/Reports'));
+const SchoolFeed = lazy(() => import('@pages/SchoolFeed'));
 const MyDashboard = lazy(() => import('@pages/MyDashboard'));
 const RoomConfiguration = lazy(() => import('@pages/RoomConfiguration'));
 const SeatingGeneration = lazy(() => import('@pages/SeatingGeneration'));
@@ -627,6 +628,23 @@ function AppShell() {
             <PlatformAdminRoute>
               <PlatformAuditLogs />
             </PlatformAdminRoute>
+          }
+        />
+        {/* School Feed: Office Feed for staff, Student Feed for students and parents. */}
+        <Route
+          path="/feed"
+          element={
+            <ProtectedRoute>
+              <SchoolFeed />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/feed/:feed"
+          element={
+            <ProtectedRoute>
+              <SchoolFeed />
+            </ProtectedRoute>
           }
         />
         {/* Student Portal Routes */}

@@ -18,6 +18,7 @@ import {
   Landmark,
   LayoutDashboard,
   LogOut,
+  Megaphone,
   Menu,
   Package,
   PanelLeftClose,
@@ -279,6 +280,16 @@ export default function Layout({ children }: LayoutProps) {
       ],
     },
     {
+      key: 'school-feed',
+      name: 'School Feed',
+      icon: Megaphone,
+      // Every school login except parents (their Student Feed is under Parent Portal); students get their own menu.
+      children: [
+        { name: 'Office Feed', path: '/feed/office' },
+        { name: 'Student Feed', path: '/feed/students' },
+      ],
+    },
+    {
       key: 'timetable',
       name: 'Time Table',
       icon: CalendarDays,
@@ -428,6 +439,7 @@ export default function Layout({ children }: LayoutProps) {
       roles: ['parent', 'admin'],
       children: [
         { name: 'Dashboard', path: '/parent/dashboard', permission: 'parent_intelligence.view' },
+        { name: 'School Feed', path: '/feed', roles: ['parent'] },
         { name: 'Attendance', path: '/parent/attendance', permission: 'parent_intelligence.view' },
         { name: 'Progress', path: '/parent/progress', permission: 'parent_intelligence.view' },
         { name: 'Assignments', path: '/parent/assignments', permission: 'parent_intelligence.view' },
@@ -464,6 +476,7 @@ export default function Layout({ children }: LayoutProps) {
   // courses (lessons and the course's assignments), all their assignments, and their tests.
   const studentSections: MenuSection[] = [
     { key: 'student-home', name: 'Home', icon: Home, path: '/student/dashboard' },
+    { key: 'student-feed', name: 'Feed', icon: Megaphone, path: '/feed' },
     { key: 'student-courses', name: 'My Courses', icon: BookOpen, path: '/courses', permission: 'lms.view' },
     { key: 'student-assignments', name: 'Assignments', icon: ClipboardCheck, path: '/assignments', permission: 'lms.assignments' },
     { key: 'student-tests', name: 'Tests', icon: FileQuestion, path: '/online-tests', permission: ['online_tests.attempt', 'online_tests.view'] },
@@ -475,6 +488,7 @@ export default function Layout({ children }: LayoutProps) {
     return (user?.role === 'student' ? studentSections : rawSections)
       .map((section) => {
         if (section.key === 'student-portal' && user?.role !== 'student') return null;
+        if (section.key === 'school-feed' && (user?.role === 'parent' || user?.role_key === 'parent')) return null;
         if (section.schoolAdminOnly && !isSchoolAdminUser(user)) return null;
         const isSecurityForPlatform = section.key === 'security' && isPlatformAdmin;
         const children =
