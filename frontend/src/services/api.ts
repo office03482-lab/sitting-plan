@@ -6,7 +6,7 @@ import type {
   Teacher, TimetableEntry, TimetableView, DayOfWeek, Invigilator, RoomInvigilator,
   BulkActionRequest, PlatformAuditLogListResponse, PlatformDashboardSummary, PlatformWorkflowRequestDetail,
   PlatformAuditCenterResponse, PlatformGlobalSearchResponse, PlatformHealthDashboardResponse, PlatformNotification, PlatformNotificationListResponse, PlatformOnboardingResponse, PlatformSchoolListResponse, PlatformSchoolSummary, PlatformSupportActionResponse,
-  ManageableSchoolListResponse, SchoolAboutContent, SchoolAboutResponse, SchoolBackupHistoryResponse, SchoolBrandAsset, SchoolPublicBranding, SchoolSelfServiceProfile, SchoolStorageOverview,
+  ManageableSchoolListResponse, ExamReportsResponse, SchoolAboutContent, SchoolAboutResponse, SchoolIntegration, SchoolIntegrationProvider, SchoolIntegrationUpdate, SchoolBackupHistoryResponse, SchoolBrandAsset, SchoolPublicBranding, SchoolSelfServiceProfile, SchoolStorageOverview,
   ParentGuardianLink, ParentLinkImportResult, PortalAccessStatus, BulkPortalGenerationResult, ActiveSessionRecord, AdministratorOverviewResponse,
   PortalPermissionTemplate, PortalOverviewResponse, GeneratedCredentialRecord, AccountHistoryResponse, PortalPermissionSummary, PortalRolePermissionTemplate,
   BatchAnalytics, LiveClassAttendance, LiveClassRecording, LiveClassSession, LmsAssignment, LmsAssignmentSubmission, LmsCourse, LmsCourseModule, LmsLesson, LmsProgressDashboard, LmsProgressItem, OnlineTest, OnlineTestAnalytics, OnlineTestAttempt, OnlineTestQuestion, OnlineTestQuestionBankItem, OnlineTestResult, ParentAlertsResponse, ParentDashboardResponse, ParentInsightsResponse, ParentRiskScoreResponse, PlatformAnalytics, SchoolAnalytics, StorageUploadResponse, StudentAnalytics, TestAnalyticsDetail,
@@ -2453,6 +2453,23 @@ class ApiService {
 
   async updatePlatformSchoolStatus(schoolId: string, data: Record<string, unknown>) {
     return this.api.post<PlatformSchoolSummary>(`/platform/schools/${schoolId}/status`, data);
+  }
+
+  async listSchoolIntegrations(schoolId: string) {
+    return this.api.get<SchoolIntegration[]>(`/platform/schools/${schoolId}/integrations`);
+  }
+
+  async updateSchoolIntegration(schoolId: string, provider: SchoolIntegrationProvider, data: SchoolIntegrationUpdate) {
+    return this.api.put<SchoolIntegration>(`/platform/schools/${schoolId}/integrations/${provider}`, data);
+  }
+
+  async checkSchoolIntegration(schoolId: string, provider: SchoolIntegrationProvider) {
+    // The other app may be asleep on a free plan and take up to a minute to answer.
+    return this.api.post<SchoolIntegration>(`/platform/schools/${schoolId}/integrations/${provider}/check`, {}, { timeout: 90000 });
+  }
+
+  async getExamReports() {
+    return this.api.get<ExamReportsResponse>('/exam-reports');
   }
 
   async clonePlatformSchoolSettings(data: Record<string, unknown>) {

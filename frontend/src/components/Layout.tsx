@@ -335,9 +335,11 @@ export default function Layout({ children }: LayoutProps) {
           permission: ['offline_exams', 'offline_exams.view', 'offline_exams.manage', 'offline_exams.reports'],
         },
         {
-          name: 'Reports',
-          path: '/reports',
-          permission: 'admin_office.reports',
+          // All exams with their results. (/reports is the teacher and student list export,
+          // which stays under Download Statistics.)
+          name: 'Exam Reports',
+          path: '/exam-reports',
+          permission: ['online_tests.reports', 'offline_exams.reports', 'online_tests.manage', 'offline_exams.manage'],
         },
       ],
     },

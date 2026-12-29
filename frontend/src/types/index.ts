@@ -2924,3 +2924,49 @@ export interface FeedComment {
   created_at: string;
   can_delete: boolean;
 }
+
+// ─── External exam connections (platform admin) ───
+export type SchoolIntegrationProvider = 'question_bank' | 'exam_test';
+
+export interface SchoolIntegration {
+  provider: SchoolIntegrationProvider;
+  name: string;
+  enabled: boolean;
+  base_url: string | null;
+  has_key: boolean;
+  key_hint: string | null;
+  last_checked_at: string | null;
+  last_check_ok: boolean | null;
+  last_check_message: string | null;
+  updated_at: string | null;
+}
+
+export interface SchoolIntegrationUpdate {
+  enabled?: boolean;
+  base_url?: string;
+  api_key?: string;
+  clear_key?: boolean;
+}
+
+// ─── Exam Reports ───
+export interface ExamReportItem {
+  source: 'online' | 'offline';
+  id: string;
+  title: string;
+  code: string | null;
+  batch_name: string | null;
+  date: string | null;
+  status: string | null;
+  total_marks: number | null;
+  result_id: string | null;
+  students: number;
+  average_percentage: number | null;
+  highest_score: number | null;
+  lowest_score: number | null;
+  pass_rate: number | null;
+}
+
+export interface ExamReportsResponse {
+  items: ExamReportItem[];
+  totals: { exams: number; exams_with_results: number; results: number; average_percentage: number | null };
+}

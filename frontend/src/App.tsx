@@ -57,6 +57,7 @@ const MyLearning = lazy(() => import('@pages/MyLearning'));
 const Reports = lazy(() => import('@pages/Reports'));
 const SchoolFeed = lazy(() => import('@pages/SchoolFeed'));
 const AboutUs = lazy(() => import('@pages/AboutUs'));
+const ExamReports = lazy(() => import('@pages/ExamReports'));
 const MyDashboard = lazy(() => import('@pages/MyDashboard'));
 const RoomConfiguration = lazy(() => import('@pages/RoomConfiguration'));
 const SeatingGeneration = lazy(() => import('@pages/SeatingGeneration'));
@@ -643,6 +644,14 @@ function AppShell() {
           }
         />
         {/* About Us: every signed-in member of the school reads it; a school admin edits it. */}
+        <Route
+          path="/exam-reports"
+          element={
+            <ProtectedRoute requiredPermissions={['online_tests.reports', 'offline_exams.reports', 'online_tests.manage', 'offline_exams.manage']}>
+              <ExamReports />
+            </ProtectedRoute>
+          }
+        />
         <Route
           path="/about"
           element={

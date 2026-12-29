@@ -74,6 +74,9 @@ class Settings(BaseSettings):
 
     # Security
     jwt_secret: str | None = None
+    # Encrypts the keys of connected apps (Question Bank, Exam Test). When empty, a key
+    # derived from JWT_SECRET is used; changing either one means the keys must be saved again.
+    integration_secret_key: str | None = None
     jwt_algorithm: str = "HS256"
     jwt_expiration_hours: int = 1
     access_token_expiration_minutes: int = 15

@@ -40,8 +40,9 @@ from app.schemas.subscription_api import (
     PlatformSubscriptionChangeRequest,
     PlatformSubscriptionPauseRequest,
 )
+from app.schemas.school_integrations import SchoolIntegrationResponse, SchoolIntegrationUpdateRequest
 from app.services.bulk_action_requests import _serialize_bulk_action_request
-from app.services import platform_control_plane
+from app.services import platform_control_plane, school_integrations
 from app.services.supabase_admin import create_supabase_admin_client
 from app.services.subscription_engine import (
     PlanChangeRequestService,
@@ -543,6 +544,39 @@ def update_platform_school(
     _: User = Depends(require_platform_admin),
 ):
     return platform_control_plane.update_school(school_id, payload.model_dump(exclude_none=True), actor_profile_id=str(actor.get("profile_id") or "").strip() or None)
+
+
+@router.get("/schools/{school_id}/integrations", response_model=list[SchoolIntegrationResponse])
+def list_platform_school_integrations(
+    school_id: str,
+    _: User = Depends(require_platform_admin),
+):
+    return school_integrations.list_integrations(school_id)
+
+
+@router.put("/schools/{school_id}/integrations/{provider}", response_model=SchoolIntegrationResponse)
+def update_platform_school_integration(
+    school_id: str,
+    provider: str,
+    payload: SchoolIntegrationUpdateRequest,
+    actor: dict[str, Any] = Depends(get_authenticated_actor_context),
+    _: User = Depends(require_platform_admin),
+):
+    return school_integrations.update_integration(
+        school_id,
+        provider,
+        payload.model_dump(),
+        actor_profile_id=str(actor.get("profile_id") or "").strip() or None,
+    )
+
+
+@router.post("/schools/{school_id}/integrations/{provider}/check", response_model=SchoolIntegrationResponse)
+def check_platform_school_integration(
+    school_id: str,
+    provider: str,
+    _: User = Depends(require_platform_admin),
+):
+    return school_integrations.check_connection(school_id, provider)
 
 
 @router.post("/schools/{school_id}/status", response_model=PlatformSchoolSummaryResponse)

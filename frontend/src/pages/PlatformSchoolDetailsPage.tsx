@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { apiService, getRequestErrorMessage } from '@services/api';
 import type { PlatformSchoolSummary } from '@types';
+import SchoolIntegrationsCard from '@components/SchoolIntegrationsCard';
 
 const lifecycleActions = ['active', 'suspended', 'archived', 'deleted'] as const;
 
@@ -81,6 +82,8 @@ export default function PlatformSchoolDetailsPage() {
           </div>
         </div>
       </section>
+
+      {schoolId ? <SchoolIntegrationsCard schoolId={schoolId} /> : null}
     </div>
   );
 }
