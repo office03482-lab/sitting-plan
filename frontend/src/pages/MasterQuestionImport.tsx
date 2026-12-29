@@ -1,0 +1,489 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { ArrowLeft, CheckCircle2, Download, Eye, Library, Loader2, Search, X } from 'lucide-react';
+
+import { useAuth } from '@/contexts/AuthProvider';
+import { useEffectiveSchoolId } from '@hooks/useEffectiveSchoolId';
+import { apiService, getRequestErrorMessage } from '@services/api';
+import { Hero, heroButton, inputClass } from '@/components/exams/ExamUi';
+import type { MasterImportResult, MasterQuestionPreview, MasterQuestionSummary, MasterTaxonomy } from '@types';
+
+const TYPE_LABELS: Record<string, string> = {
+  MCQ_SINGLE_CORRECT: 'Single correct',
+  MCQ_MULTIPLE_CORRECT: 'Multiple correct',
+  NUMERICAL: 'Numerical',
+  INTEGER_TYPE: 'Integer',
+  ASSERTION_REASON: 'Assertion & reason',
+  MATCH_THE_FOLLOWING: 'Match the following',
+  TRUE_FALSE: 'True / false',
+  SUBJECTIVE: 'Subjective',
+};
+
+const PAGE_SIZE = 20;
+
+/** A Question Bank picture, loaded through this app (an <img> cannot send the sign-in). */
+function MasterPicture({ path }: { path: string }) {
+  const [url, setUrl] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    let objectUrl: string | null = null;
+    apiService
+      .getMasterPicture(path)
+      .then((response) => {
+        if (!alive) return;
+        objectUrl = URL.createObjectURL(response.data);
+        setUrl(objectUrl);
+      })
+      .catch(() => { if (alive) setFailed(true); });
+    return () => {
+      alive = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [path]);
+  if (failed) return <p className="text-xs text-rose-600">A figure could not be loaded.</p>;
+  if (!url) return <div className="h-24 w-40 animate-pulse rounded-lg bg-slate-100" />;
+  return <img src={url} alt="Figure" className="max-h-64 max-w-full rounded-lg border border-slate-200 bg-white object-contain" />;
+}
+
+function PreviewPanel({ id, onClose, onImport, importing }: { id: number; onClose: () => void; onImport: (id: number) => void; importing: boolean }) {
+  const [data, setData] = useState<MasterQuestionPreview | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    setData(null);
+    setError(null);
+    apiService
+      .getMasterQuestion(id)
+      .then((response) => { if (alive) setData(response.data); })
+      .catch((requestError) => { if (alive) setError(getRequestErrorMessage(requestError, 'This question could not be loaded.')); });
+    return () => { alive = false; };
+  }, [id]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  const correct = new Set<string>(
+    data
+      ? [
+          String((data.answer_key as Record<string, unknown>).correct_option_id || ''),
+          ...(((data.answer_key as Record<string, unknown>).correct_option_ids as string[]) || []),
+        ].filter(Boolean)
+      : [],
+  );
+  const textAnswer = data
+    ? String((data.answer_key as Record<string, unknown>).expected_value ?? (((data.answer_key as Record<string, unknown>).accepted_values as string[]) || []).join(', ') ?? '')
+    : '';
+
+  return (
+    <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/40" role="dialog" aria-modal="true" aria-label="Question preview" onClick={onClose}>
+      <div className="flex h-full w-full max-w-2xl flex-col bg-white shadow-2xl" onClick={(event) => event.stopPropagation()}>
+        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-wide text-indigo-600">Preview</p>
+            <h2 className="text-lg font-semibold text-slate-900">{data?.code || `Question ${id}`}</h2>
+          </div>
+          <button type="button" onClick={onClose} className="rounded-full p-2 text-slate-500 hover:bg-slate-100" aria-label="Close preview">
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+        <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
+          {error ? <p className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{error}</p> : null}
+          {!data && !error ? <p className="text-sm text-slate-500">Loading question…</p> : null}
+          {data ? (
+            <>
+              <p className="text-xs text-slate-500">
+                {[data.subject, data.chapter, data.topic].filter(Boolean).join(' › ')} · {data.difficulty_level} · {data.marks} marks
+                {data.negative_marks ? ` (−${data.negative_marks})` : ''}
+              </p>
+              <p className="whitespace-pre-wrap text-base text-slate-900">{data.prompt_text}</p>
+              {data.picture_links.length ? (
+                <div className="flex flex-wrap gap-3">
+                  {data.picture_links.map((link) => <MasterPicture key={link} path={link} />)}
+                </div>
+              ) : null}
+              {data.option_items.length ? (
+                <ol className="space-y-2">
+                  {data.option_items.map((option, index) => (
+                    <li
+                      key={option.id}
+                      className={`rounded-lg border px-3 py-2 text-sm ${correct.has(option.id) ? 'border-emerald-300 bg-emerald-50 text-emerald-900' : 'border-slate-200 text-slate-800'}`}
+                    >
+                      <span className="mr-2 font-semibold">{String.fromCharCode(65 + index)}.</span>
+                      {option.label}
+                      {correct.has(option.id) ? <span className="ml-2 text-xs font-semibold">Correct</span> : null}
+                    </li>
+                  ))}
+                </ol>
+              ) : textAnswer ? (
+                <p className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-900">Answer: {textAnswer}</p>
+              ) : null}
+              {data.explanation || data.solution ? (
+                <div className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-700">
+                  <p className="font-semibold text-slate-900">Solution</p>
+                  <p className="whitespace-pre-wrap">{[data.explanation, data.solution].filter(Boolean).join('\n\n')}</p>
+                </div>
+              ) : null}
+              {data.notes.length ? (
+                <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">Note: this question {data.notes.join('; ')}.</p>
+              ) : null}
+              <p className="text-xs text-slate-500">Formulas show as written in the Master Question Bank. The question is added as a draft, so you can check and edit it first.</p>
+            </>
+          ) : null}
+        </div>
+        <div className="border-t border-slate-200 px-5 py-3">
+          {data?.imported_question_id ? (
+            <p className="flex items-center gap-2 text-sm font-medium text-emerald-700"><CheckCircle2 className="h-4 w-4" /> Already in your Question Bank</p>
+          ) : (
+            <button
+              type="button"
+              disabled={!data || importing}
+              onClick={() => onImport(id)}
+              className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+            >
+              {importing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />} Add this question
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default function MasterQuestionImport() {
+  const navigate = useNavigate();
+  const { authReady, sessionReady, schoolContextReady, session } = useAuth();
+  const canRun = authReady && sessionReady && schoolContextReady && !!session;
+  const schoolId = useEffectiveSchoolId();
+
+  const [enabled, setEnabled] = useState<boolean | null>(null);
+  const [taxonomy, setTaxonomy] = useState<MasterTaxonomy | null>(null);
+  const [subject, setSubject] = useState('');
+  const [chapter, setChapter] = useState('');
+  const [topic, setTopic] = useState('');
+  const [difficulty, setDifficulty] = useState('');
+  const [questionType, setQuestionType] = useState('');
+  const [searchText, setSearchText] = useState('');
+  const [appliedSearch, setAppliedSearch] = useState('');
+  const [page, setPage] = useState(1);
+  const [items, setItems] = useState<MasterQuestionSummary[]>([]);
+  const [total, setTotal] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [previewId, setPreviewId] = useState<number | null>(null);
+  const [importing, setImporting] = useState(false);
+  const [result, setResult] = useState<MasterImportResult | null>(null);
+  const requestRef = useRef(0);
+
+  // Another school: start again.
+  useEffect(() => {
+    if (!canRun) return;
+    setEnabled(null);
+    setTaxonomy(null);
+    setItems([]);
+    setSelected(new Set());
+    setResult(null);
+    setSubject('');
+    setChapter('');
+    setTopic('');
+    apiService
+      .getMasterQuestionBankStatus()
+      .then((response) => {
+        const on = Boolean(response.data?.enabled);
+        setEnabled(on);
+        if (on) {
+          apiService.getMasterTaxonomy().then((tax) => setTaxonomy(tax.data)).catch(() => setTaxonomy({ subjects: [], chapters: [], topics: [] }));
+        }
+      })
+      .catch(() => setEnabled(false));
+  }, [canRun, schoolId]);
+
+  const subjectRow = taxonomy?.subjects.find((row) => row.name === subject);
+  const chapters = useMemo(
+    () => (taxonomy?.chapters || []).filter((row) => !subjectRow || row.subject_id === subjectRow.id),
+    [taxonomy, subjectRow],
+  );
+  const chapterRow = chapters.find((row) => row.name === chapter);
+  const topics = useMemo(
+    () => (taxonomy?.topics || []).filter((row) => chapterRow && row.chapter_id === chapterRow.id),
+    [taxonomy, chapterRow],
+  );
+
+  const load = async () => {
+    const request = ++requestRef.current;
+    setLoading(true);
+    setError(null);
+    try {
+      const response = await apiService.searchMasterQuestions({
+        subject: subject || undefined,
+        chapter: chapter || undefined,
+        topic: topic || undefined,
+        difficulty: difficulty || undefined,
+        question_type: questionType || undefined,
+        search: appliedSearch || undefined,
+        page,
+        page_size: PAGE_SIZE,
+      });
+      if (request !== requestRef.current) return;
+      setItems(response.data.items || []);
+      setTotal(response.data.pagination?.total || 0);
+      setTotalPages(response.data.pagination?.totalPages || 1);
+    } catch (requestError) {
+      if (request === requestRef.current) {
+        setItems([]);
+        setError(getRequestErrorMessage(requestError, 'Questions could not be loaded from the Master Question Bank.'));
+      }
+    } finally {
+      if (request === requestRef.current) setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (enabled) void load();
+  }, [enabled, subject, chapter, topic, difficulty, questionType, appliedSearch, page]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [subject, chapter, topic, difficulty, questionType, appliedSearch]);
+
+  const selectable = items.filter((item) => !item.imported_question_id);
+  const allOnPage = selectable.length > 0 && selectable.every((item) => selected.has(item.id));
+
+  const toggle = (id: number) =>
+    setSelected((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else if (next.size < 50) next.add(id);
+      return next;
+    });
+
+  const toggleAll = () =>
+    setSelected((current) => {
+      const next = new Set(current);
+      if (allOnPage) selectable.forEach((item) => next.delete(item.id));
+      else selectable.forEach((item) => { if (next.size < 50) next.add(item.id); });
+      return next;
+    });
+
+  const runImport = async (ids: number[]) => {
+    if (!ids.length) return;
+    setImporting(true);
+    setError(null);
+    try {
+      const response = await apiService.importMasterQuestions(ids);
+      setResult(response.data);
+      setSelected(new Set());
+      setPreviewId(null);
+      const added = new Map(response.data.imported.map((item) => [item.master_id, item.question_id]));
+      const skipped = new Map(response.data.skipped.map((item) => [item.master_id, item.question_id]));
+      setItems((current) =>
+        current.map((item) => ({ ...item, imported_question_id: added.get(item.id) || skipped.get(item.id) || item.imported_question_id })),
+      );
+    } catch (requestError) {
+      setError(getRequestErrorMessage(requestError, 'The questions could not be added.'));
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  if (enabled === false) {
+    return (
+      <div className="p-4 md:p-6">
+        <div className="mx-auto max-w-2xl rounded-2xl border border-slate-200 bg-white p-8 text-center">
+          <Library className="mx-auto h-8 w-8 text-slate-400" />
+          <h1 className="mt-3 text-lg font-semibold text-slate-900">Master Question Bank is not connected</h1>
+          <p className="mt-2 text-sm text-slate-600">The platform admin can switch it on for this school. Until then, use your own Question Bank as usual.</p>
+          <button type="button" onClick={() => navigate('/question-bank')} className="mt-5 rounded-xl border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50">
+            Back to Question Bank
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-full bg-gradient-to-b from-indigo-50/60 via-slate-50 to-sky-50/40 p-4 md:p-6">
+      <div className="mx-auto max-w-7xl space-y-5">
+        <Hero
+          kicker="Question Bank"
+          title="Master Question Bank"
+          description="Pick ready questions and add them to your Question Bank. They come in as drafts, so you can check them before use."
+          actions={
+            <button type="button" onClick={() => navigate('/question-bank')} className={heroButton}>
+              <ArrowLeft className="h-4 w-4" /> Your Question Bank
+            </button>
+          }
+        />
+
+        {result ? (
+          <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900" role="status">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <p className="font-semibold">
+                {result.imported.length} added to your Question Bank as drafts
+                {result.skipped.length ? `, ${result.skipped.length} already there` : ''}
+                {result.failed.length ? `, ${result.failed.length} not added` : ''}.
+              </p>
+              <button type="button" onClick={() => setResult(null)} className="text-emerald-800 hover:underline">Close</button>
+            </div>
+            {result.imported.some((item) => item.notes.length) ? (
+              <ul className="mt-2 list-disc pl-5 text-amber-800">
+                {result.imported.filter((item) => item.notes.length).map((item) => (
+                  <li key={item.master_id}>{item.code || item.master_id}: {item.notes.join('; ')}</li>
+                ))}
+              </ul>
+            ) : null}
+            {result.failed.length ? (
+              <ul className="mt-2 list-disc pl-5 text-rose-700">
+                {result.failed.map((item) => <li key={item.master_id}>Question {item.master_id}: {item.reason}</li>)}
+              </ul>
+            ) : null}
+            <button type="button" onClick={() => navigate('/question-bank')} className="mt-3 font-semibold text-emerald-800 underline">
+              Open your Question Bank
+            </button>
+          </div>
+        ) : null}
+
+        <div className="grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 md:grid-cols-3 xl:grid-cols-6">
+          <select aria-label="Subject" className={inputClass} value={subject} onChange={(event) => { setSubject(event.target.value); setChapter(''); setTopic(''); }}>
+            <option value="">All subjects</option>
+            {(taxonomy?.subjects || []).map((row) => <option key={row.id} value={row.name}>{row.name}</option>)}
+          </select>
+          <select aria-label="Chapter" className={inputClass} value={chapter} disabled={!subject} onChange={(event) => { setChapter(event.target.value); setTopic(''); }}>
+            <option value="">{subject ? 'All chapters' : 'Choose a subject first'}</option>
+            {chapters.map((row) => <option key={row.id} value={row.name}>{row.name}</option>)}
+          </select>
+          <select aria-label="Topic" className={inputClass} value={topic} disabled={!chapter} onChange={(event) => setTopic(event.target.value)}>
+            <option value="">{chapter ? 'All topics' : 'Choose a chapter first'}</option>
+            {topics.map((row) => <option key={row.id} value={row.name}>{row.name}</option>)}
+          </select>
+          <select aria-label="Difficulty" className={inputClass} value={difficulty} onChange={(event) => setDifficulty(event.target.value)}>
+            <option value="">Any difficulty</option>
+            <option value="EASY">Easy</option>
+            <option value="MEDIUM">Medium</option>
+            <option value="HARD">Hard</option>
+          </select>
+          <select aria-label="Question type" className={inputClass} value={questionType} onChange={(event) => setQuestionType(event.target.value)}>
+            <option value="">Any type</option>
+            {Object.entries(TYPE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </select>
+          <form
+            className="relative"
+            onSubmit={(event) => { event.preventDefault(); setAppliedSearch(searchText.trim()); }}
+          >
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <input
+              aria-label="Search questions"
+              className={`${inputClass} pl-9`}
+              placeholder="Search and press Enter"
+              value={searchText}
+              onChange={(event) => setSearchText(event.target.value)}
+            />
+          </form>
+        </div>
+
+        {error ? (
+          <div className="flex flex-wrap items-center gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+            {error}
+            <button type="button" onClick={() => void load()} className="font-semibold underline">Try again</button>
+          </div>
+        ) : null}
+
+        <div className="rounded-2xl border border-slate-200 bg-white">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-3 text-sm">
+            <label className="flex items-center gap-2 font-medium text-slate-700">
+              <input type="checkbox" checked={allOnPage} onChange={toggleAll} disabled={!selectable.length} />
+              Select this page
+            </label>
+            <span className="text-slate-500">
+              {enabled === null || (loading && !items.length) ? 'Loading…' : `${total} question${total === 1 ? '' : 's'}`}
+            </span>
+          </div>
+          {!loading && !error && enabled && !items.length ? (
+            <p className="px-4 py-10 text-center text-sm text-slate-500">No question matches these filters.</p>
+          ) : null}
+          <ul className="divide-y divide-slate-100">
+            {items.map((item) => {
+              const added = Boolean(item.imported_question_id);
+              return (
+                <li key={item.id} className={`flex gap-3 px-4 py-3 ${loading ? 'opacity-60' : ''}`}>
+                  <input
+                    type="checkbox"
+                    className="mt-1"
+                    aria-label={`Select ${item.code || item.id}`}
+                    checked={selected.has(item.id)}
+                    disabled={added}
+                    onChange={() => toggle(item.id)}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="line-clamp-2 whitespace-pre-wrap text-sm text-slate-900">{item.question || '(Question with figure or table — open the preview)'}</p>
+                    <p className="mt-1 text-xs text-slate-500">
+                      {[item.code, TYPE_LABELS[item.type || ''] || item.type, item.difficulty?.toLowerCase(), [item.subject, item.chapter, item.topic].filter(Boolean).join(' › ')]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-start gap-2">
+                    {added ? <span className="rounded-full bg-emerald-50 px-2 py-1 text-xs font-semibold text-emerald-700">Added</span> : null}
+                    <button
+                      type="button"
+                      onClick={() => setPreviewId(item.id)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      <Eye className="h-3.5 w-3.5" /> Preview
+                    </button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+          {totalPages > 1 ? (
+            <div className="flex items-center justify-between border-t border-slate-200 px-4 py-3 text-sm">
+              <button type="button" disabled={page <= 1 || loading} onClick={() => setPage((p) => p - 1)} className="rounded-lg border border-slate-300 px-3 py-1.5 font-medium disabled:opacity-40">
+                Previous
+              </button>
+              <span className="text-slate-600">Page {page} of {totalPages}</span>
+              <button type="button" disabled={page >= totalPages || loading} onClick={() => setPage((p) => p + 1)} className="rounded-lg border border-slate-300 px-3 py-1.5 font-medium disabled:opacity-40">
+                Next
+              </button>
+            </div>
+          ) : null}
+        </div>
+      </div>
+
+      {selected.size ? (
+        // Stays at the bottom of the page area (beside the menu, never over it).
+        <div className="sticky bottom-0 z-30 mx-auto mt-4 max-w-7xl rounded-2xl border border-slate-200 bg-white/95 px-4 py-3 shadow-lg backdrop-blur">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="text-sm text-slate-700">
+              <span className="font-semibold">{selected.size}</span> selected{selected.size >= 50 ? ' (50 at a time)' : ''}
+            </p>
+            <div className="flex gap-2">
+              <button type="button" onClick={() => setSelected(new Set())} className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">
+                Clear
+              </button>
+              <button
+                type="button"
+                disabled={importing}
+                onClick={() => void runImport([...selected])}
+                className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+              >
+                {importing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+                {importing ? 'Adding…' : `Add ${selected.size} to my Question Bank`}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {previewId !== null ? (
+        <PreviewPanel id={previewId} importing={importing} onClose={() => setPreviewId(null)} onImport={(id) => void runImport([id])} />
+      ) : null}
+    </div>
+  );
+}

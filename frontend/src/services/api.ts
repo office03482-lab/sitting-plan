@@ -6,7 +6,7 @@ import type {
   Teacher, TimetableEntry, TimetableView, DayOfWeek, Invigilator, RoomInvigilator,
   BulkActionRequest, PlatformAuditLogListResponse, PlatformDashboardSummary, PlatformWorkflowRequestDetail,
   PlatformAuditCenterResponse, PlatformGlobalSearchResponse, PlatformHealthDashboardResponse, PlatformNotification, PlatformNotificationListResponse, PlatformOnboardingResponse, PlatformSchoolListResponse, PlatformSchoolSummary, PlatformSupportActionResponse,
-  ManageableSchoolListResponse, ExamReportsResponse, SchoolAboutContent, SchoolAboutResponse, SchoolIntegration, SchoolIntegrationProvider, SchoolIntegrationUpdate, SchoolBackupHistoryResponse, SchoolBrandAsset, SchoolPublicBranding, SchoolSelfServiceProfile, SchoolStorageOverview,
+  ManageableSchoolListResponse, ExamReportsResponse, MasterImportResult, MasterQuestionPreview, MasterQuestionSearchResponse, MasterTaxonomy, SchoolAboutContent, SchoolAboutResponse, SchoolIntegration, SchoolIntegrationProvider, SchoolIntegrationUpdate, SchoolBackupHistoryResponse, SchoolBrandAsset, SchoolPublicBranding, SchoolSelfServiceProfile, SchoolStorageOverview,
   ParentGuardianLink, ParentLinkImportResult, PortalAccessStatus, BulkPortalGenerationResult, ActiveSessionRecord, AdministratorOverviewResponse,
   PortalPermissionTemplate, PortalOverviewResponse, GeneratedCredentialRecord, AccountHistoryResponse, PortalPermissionSummary, PortalRolePermissionTemplate,
   BatchAnalytics, LiveClassAttendance, LiveClassRecording, LiveClassSession, LmsAssignment, LmsAssignmentSubmission, LmsCourse, LmsCourseModule, LmsLesson, LmsProgressDashboard, LmsProgressItem, OnlineTest, OnlineTestAnalytics, OnlineTestAttempt, OnlineTestQuestion, OnlineTestQuestionBankItem, OnlineTestResult, ParentAlertsResponse, ParentDashboardResponse, ParentInsightsResponse, ParentRiskScoreResponse, PlatformAnalytics, SchoolAnalytics, StorageUploadResponse, StudentAnalytics, TestAnalyticsDetail,
@@ -2470,6 +2470,31 @@ class ApiService {
 
   async getExamReports() {
     return this.api.get<ExamReportsResponse>('/exam-reports');
+  }
+
+  // Master Question Bank (only while the platform admin has switched it on for the school).
+  async getMasterQuestionBankStatus() {
+    return this.api.get<{ enabled: boolean }>('/question-bank/master/status');
+  }
+
+  async getMasterTaxonomy() {
+    return this.api.get<MasterTaxonomy>('/question-bank/master/taxonomy', { timeout: 90000 });
+  }
+
+  async searchMasterQuestions(params: Record<string, string | number | undefined>) {
+    return this.api.get<MasterQuestionSearchResponse>('/question-bank/master/questions', { params, timeout: 90000 });
+  }
+
+  async getMasterQuestion(id: number) {
+    return this.api.get<MasterQuestionPreview>(`/question-bank/master/questions/${id}`, { timeout: 90000 });
+  }
+
+  async getMasterPicture(path: string) {
+    return this.api.get<Blob>('/question-bank/master/picture', { params: { path }, responseType: 'blob', timeout: 90000 });
+  }
+
+  async importMasterQuestions(ids: number[]) {
+    return this.api.post<MasterImportResult>('/question-bank/master/import', { ids }, { timeout: 300000 });
   }
 
   async clonePlatformSchoolSettings(data: Record<string, unknown>) {

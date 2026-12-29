@@ -2970,3 +2970,54 @@ export interface ExamReportsResponse {
   items: ExamReportItem[];
   totals: { exams: number; exams_with_results: number; results: number; average_percentage: number | null };
 }
+
+// ─── Master Question Bank import ───
+export interface MasterQuestionSummary {
+  id: number;
+  code: string | null;
+  question: string;
+  type: string | null;
+  difficulty: string | null;
+  subject: string | null;
+  chapter: string | null;
+  topic: string | null;
+  imported_question_id: string | null;
+}
+
+export interface MasterQuestionSearchResponse {
+  items: MasterQuestionSummary[];
+  pagination: { page: number; pageSize: number; total: number; totalPages: number };
+}
+
+export interface MasterTaxonomy {
+  subjects: Array<{ id: number; code: string | null; name: string }>;
+  chapters: Array<{ id: number; code: string | null; name: string; subject_id: number | null }>;
+  topics: Array<{ id: number; code: string | null; name: string; chapter_id: number | null }>;
+}
+
+export interface MasterQuestionPreview {
+  master_id: number;
+  code: string | null;
+  imported_question_id: string | null;
+  question_type: string;
+  difficulty_level: string;
+  prompt_text: string;
+  option_items: Array<{ id: string; label: string; value: string; image_url?: string }>;
+  answer_key: Record<string, unknown>;
+  explanation: string | null;
+  solution: string | null;
+  marks: number;
+  negative_marks: number;
+  subject: string | null;
+  chapter: string | null;
+  topic: string | null;
+  question_image_url: string | null;
+  picture_links: string[];
+  notes: string[];
+}
+
+export interface MasterImportResult {
+  imported: Array<{ master_id: number; question_id: string; code: string | null; notes: string[] }>;
+  skipped: Array<{ master_id: number; question_id: string; reason: string }>;
+  failed: Array<{ master_id: number; reason: string }>;
+}

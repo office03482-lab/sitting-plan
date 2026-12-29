@@ -6,12 +6,13 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile, status
 from pydantic import BaseModel
 
-from app.middleware.auth import get_authenticated_user, user_has_permission
+from app.middleware.auth import get_authenticated_actor_context, get_authenticated_user, user_has_permission
 from app.middleware.tenant_context import TenantContext, get_tenant_context
 from app.models import User
+from app.services import master_question_bank
 from app.services import supabase_question_bank as qb_service
 
 
@@ -317,3 +318,64 @@ def api_restore_version(question_id: str, version_id: str, tenant: TenantContext
 @router.get("/questions/{question_id}/history")
 def api_list_history(question_id: str, tenant: TenantContext = Depends(get_tenant_context), limit: int = 50):
     return qb_service.list_history(question_id, _school_id(tenant), limit)
+
+
+# ─── Master Question Bank (only while the platform admin has switched it on) ──
+
+@router.get("/master/status")
+def api_master_status(tenant: TenantContext = Depends(get_tenant_context)):
+    return master_question_bank.status(_school_id(tenant))
+
+
+@router.get("/master/taxonomy")
+def api_master_taxonomy(tenant: TenantContext = Depends(get_tenant_context)):
+    return master_question_bank.taxonomy(_school_id(tenant))
+
+
+@router.get("/master/questions")
+def api_master_questions(
+    subject: str | None = Query(default=None, max_length=120),
+    chapter: str | None = Query(default=None, max_length=120),
+    topic: str | None = Query(default=None, max_length=120),
+    difficulty: str | None = Query(default=None, max_length=20),
+    question_type: str | None = Query(default=None, max_length=40),
+    search: str | None = Query(default=None, max_length=200),
+    page: int = Query(default=1, ge=1, le=10000),
+    page_size: int = Query(default=20, ge=1, le=50),
+    tenant: TenantContext = Depends(get_tenant_context),
+):
+    return master_question_bank.search(
+        _school_id(tenant),
+        {
+            "subject": subject, "chapter": chapter, "topic": topic, "difficulty": difficulty,
+            "question_type": question_type, "search": search, "page": page, "page_size": page_size,
+        },
+    )
+
+
+@router.get("/master/questions/{master_id}")
+def api_master_question(master_id: int, tenant: TenantContext = Depends(get_tenant_context)):
+    return master_question_bank.preview(_school_id(tenant), master_id)
+
+
+@router.get("/master/picture")
+def api_master_picture(path: str = Query(..., max_length=500), tenant: TenantContext = Depends(get_tenant_context)):
+    body, content_type = master_question_bank.picture(_school_id(tenant), path)
+    return Response(content=body, media_type=content_type, headers={"Cache-Control": "private, max-age=300", "X-Content-Type-Options": "nosniff"})
+
+
+class MasterImportRequest(BaseModel):
+    ids: list[int]
+
+
+@router.post("/master/import")
+def api_master_import(
+    body: MasterImportRequest,
+    tenant: TenantContext = Depends(get_tenant_context),
+    actor: dict = Depends(get_authenticated_actor_context),
+):
+    return master_question_bank.import_questions(
+        _school_id(tenant),
+        body.ids,
+        str(actor.get("profile_id") or "").strip() or None,
+    )

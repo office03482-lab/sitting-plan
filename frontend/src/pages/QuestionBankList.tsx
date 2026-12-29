@@ -19,6 +19,7 @@ import {
   Square,
   Trash2,
   Upload,
+  Library,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 
@@ -186,6 +187,18 @@ export default function QuestionBankList() {
     if (!canRunRequests) return;
     void loadQuestions();
   }, [canRunRequests, filterDifficulty, filterSubject]);
+
+  // "From Master Question Bank" shows only while the platform admin has switched it on.
+  const [masterBankOn, setMasterBankOn] = useState(false);
+  useEffect(() => {
+    if (!canRunRequests) return;
+    let alive = true;
+    apiService
+      .getMasterQuestionBankStatus()
+      .then((response) => { if (alive) setMasterBankOn(Boolean(response.data?.enabled)); })
+      .catch(() => { if (alive) setMasterBankOn(false); });
+    return () => { alive = false; };
+  }, [canRunRequests]);
 
   useEffect(() => {
     setCurrentPage(1);
@@ -446,6 +459,11 @@ export default function QuestionBankList() {
                 {importing ? 'Importing…' : 'Import (.xlsx)'}
                 <input ref={fileInputRef} type="file" accept=".xlsx" className="hidden" onChange={handleBulkImport} disabled={importing} />
               </label>
+              {masterBankOn ? (
+                <button type="button" onClick={() => navigate('/question-bank/master')} className={heroButton}>
+                  <Library className="h-4 w-4" /> From Master Bank
+                </button>
+              ) : null}
               <button type="button" onClick={handleExportSelected} className={heroButton}>
                 <FileUp className="h-4 w-4" /> Export CSV
               </button>
