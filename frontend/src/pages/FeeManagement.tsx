@@ -6,7 +6,7 @@
  * (a receipt is made) → follow up overdue students on WhatsApp.
  * Everything is saved on the server (/api/fees); nothing is kept in the browser.
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -1178,10 +1178,12 @@ const PaymentsSection = ({ refreshKey, openReceipt }: { refreshKey: number; open
   const [error, setError] = useState('');
 
   useEffect(() => {
+    let current = true;
     setRows(null);
     apiService.listFeePayments({ date_from: from || undefined, date_to: to || undefined })
-      .then((response) => setRows(response.data as PaymentRow[]))
-      .catch((err) => { setRows([]); setError(errorOf(err, 'Could not load payments.')); });
+      .then((response) => { if (current) setRows(response.data as PaymentRow[]); })
+      .catch((err) => { if (current) { setRows([]); setError(errorOf(err, 'Could not load payments.')); } });
+    return () => { current = false; };
   }, [from, to, refreshKey]);
 
   // One line per receipt (a receipt can cover several installments).
@@ -1292,20 +1294,35 @@ export default function FeeManagement() {
   const [loadError, setLoadError] = useState('');
   const [loaded, setLoaded] = useState(false);
 
+  // Answers for a school that is no longer open are dropped (a platform admin can switch school).
+  const requestRef = useRef(0);
   const reload = useCallback(() => {
     setLoadError('');
+    const request = ++requestRef.current;
     Promise.all([apiService.getFeeDashboard(), apiService.listFeePlans(), apiService.listFeeStudents()])
       .then(([dash, planResponse, studentResponse]) => {
+        if (request !== requestRef.current) return;
         setDashboard(dash.data as Dashboard);
         setPlans(planResponse.data as Plan[]);
         setStudents(studentResponse.data as StudentDue[]);
         setLoaded(true);
       })
-      .catch((err) => setLoadError(errorOf(err, 'Could not load Fee Management.')));
+      .catch((err) => { if (request === requestRef.current) setLoadError(errorOf(err, 'Could not load Fee Management.')); });
     setRefreshKey((value) => value + 1);
   }, []);
 
-  useEffect(() => { reload(); }, [reload, schoolId]);
+  // Another school: forget everything of the last one before loading.
+  useEffect(() => {
+    setLoaded(false);
+    setDashboard(null);
+    setPlans([]);
+    setStudents([]);
+    setOpenStudentId('');
+    setCollectPreset(null);
+    setReceiptNo('');
+    setBanner(null);
+    reload();
+  }, [reload, schoolId]);
 
   useEffect(() => {
     if (!schoolId) return;
