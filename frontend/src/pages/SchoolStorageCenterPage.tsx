@@ -31,7 +31,7 @@ export default function SchoolStorageCenterPage() {
         const response = await apiService.getSchoolStorageOverview();
         setStorage(response.data);
       } catch (requestError: any) {
-        setError(getRequestErrorMessage(requestError, 'Storage center load nahi ho paaya.'));
+        setError(getRequestErrorMessage(requestError, 'Could not load the storage center.'));
       }
     })();
   }, []);

@@ -1238,7 +1238,7 @@ export default function SeatingPlanManagement() {
             <div className="w-full max-w-sm rounded-lg bg-white p-6 shadow-lg">
               <h3 className="mb-2 text-lg font-semibold text-gray-900">Delete Seating Plan?</h3>
               <p className="mb-6 text-sm text-gray-600">
-                {getPlanRoom(deletePlanConfirm)} ka selected seating plan permanently delete ho jayega.
+                The seating plan for {getPlanRoom(deletePlanConfirm)} will be deleted permanently.
               </p>
               <div className="flex justify-end gap-3">
                 <button

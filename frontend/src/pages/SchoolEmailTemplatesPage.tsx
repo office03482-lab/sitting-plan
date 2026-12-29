@@ -25,7 +25,7 @@ export default function SchoolEmailTemplatesPage() {
         const response = await apiService.getSchoolSelfServiceProfile();
         setTemplates(response.data.email_templates || {});
       } catch (requestError: any) {
-        setError(getRequestErrorMessage(requestError, 'Email templates load nahi ho paaye.'));
+        setError(getRequestErrorMessage(requestError, 'Could not load email templates.'));
       }
     })();
   }, []);
@@ -38,7 +38,7 @@ export default function SchoolEmailTemplatesPage() {
       setMessage('Email templates updated.');
       setError(null);
     } catch (requestError: any) {
-      setError(getRequestErrorMessage(requestError, 'Email templates save nahi ho paaye.'));
+      setError(getRequestErrorMessage(requestError, 'Could not save email templates.'));
     } finally {
       setSaving(false);
     }

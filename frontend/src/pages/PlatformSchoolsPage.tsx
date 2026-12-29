@@ -30,7 +30,7 @@ export default function PlatformSchoolsPage() {
       setSchools(response.data.items || []);
       setError(null);
     } catch (requestError: any) {
-      setError(getRequestErrorMessage(requestError, 'Schools load nahi ho paaye.'));
+      setError(getRequestErrorMessage(requestError, 'Could not load schools.'));
     }
   };
 

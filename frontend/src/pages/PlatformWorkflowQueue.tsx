@@ -54,7 +54,7 @@ export default function PlatformWorkflowQueue() {
       setRequests(response.data || []);
       setError(null);
     } catch (requestError: any) {
-      setError(getRequestErrorMessage(requestError, 'Workflow queue load nahi ho paayi.'));
+      setError(getRequestErrorMessage(requestError, 'Could not load the workflow queue.'));
     } finally {
       setLoading(false);
     }
@@ -71,7 +71,7 @@ export default function PlatformWorkflowQueue() {
       const response = await apiService.getPlatformWorkflowRequestDetail(requestId);
       setDetails(response.data);
     } catch (requestError: any) {
-      setError(getRequestErrorMessage(requestError, 'Request details load nahi ho paaye.'));
+      setError(getRequestErrorMessage(requestError, 'Could not load request details.'));
       setDetails(null);
     } finally {
       setDetailsLoading(false);
@@ -88,7 +88,7 @@ export default function PlatformWorkflowQueue() {
       }
       setError(null);
     } catch (requestError: any) {
-      setError(getRequestErrorMessage(requestError, 'Request approve nahi ho paayi.'));
+      setError(getRequestErrorMessage(requestError, 'Could not approve the request.'));
     } finally {
       setActingId(null);
     }
@@ -106,7 +106,7 @@ export default function PlatformWorkflowQueue() {
       }
       setError(null);
     } catch (requestError: any) {
-      setError(getRequestErrorMessage(requestError, 'Request reject nahi ho paayi.'));
+      setError(getRequestErrorMessage(requestError, 'Could not reject the request.'));
     } finally {
       setActingId(null);
     }
@@ -120,7 +120,7 @@ export default function PlatformWorkflowQueue() {
             <p className="text-sm font-semibold uppercase tracking-[0.28em] text-sky-700">Platform Administration</p>
             <h1 className="mt-3 text-3xl font-bold text-slate-900">Workflow Queue</h1>
             <p className="mt-3 max-w-3xl text-sm text-slate-500">
-              Existing workflow requests ko review, approve, reject, aur inspect karne ke liye central queue.
+              One queue to review, approve, reject and inspect workflow requests.
             </p>
           </div>
           <div className="flex flex-wrap gap-3">
@@ -177,10 +177,10 @@ export default function PlatformWorkflowQueue() {
           </div>
           <div className="divide-y divide-slate-100">
             {loading ? (
-              <div className="px-4 py-8 text-center text-sm text-slate-500">Workflow queue load ho rahi hai...</div>
+              <div className="px-4 py-8 text-center text-sm text-slate-500">Loading workflow queue...</div>
             ) : null}
             {!loading && !requests.length ? (
-              <div className="px-4 py-8 text-center text-sm text-slate-500">Is tab mein koi request nahi mili.</div>
+              <div className="px-4 py-8 text-center text-sm text-slate-500">No requests in this tab.</div>
             ) : null}
             {!loading && requests.map((request) => (
               <div key={request.id} className="grid grid-cols-[1fr_0.9fr_0.8fr_1.1fr_1fr_0.8fr_1.1fr] gap-4 px-4 py-3 text-sm text-slate-700">
@@ -251,7 +251,7 @@ export default function PlatformWorkflowQueue() {
             </div>
 
             {detailsLoading ? (
-              <div className="py-10 text-center text-sm text-slate-500">Request details load ho rahe hain...</div>
+              <div className="py-10 text-center text-sm text-slate-500">Loading request details...</div>
             ) : null}
 
             {details ? (
@@ -326,7 +326,7 @@ export default function PlatformWorkflowQueue() {
                       ))}
                       {!details.events.length ? (
                         <div className="rounded-2xl border border-dashed border-slate-300 px-4 py-6 text-center text-sm text-slate-500">
-                          Status history available nahi hai.
+                          No status history yet.
                         </div>
                       ) : null}
                     </div>

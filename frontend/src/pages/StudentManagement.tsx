@@ -1149,13 +1149,13 @@ export default function StudentManagement() {
       failureCount: 0,
       percent: 15,
       unit: 'students',
-      detail: 'Bulk delete request chal rahi hai. Complete hote hi table refresh hoga.',
+      detail: 'Bulk delete is running. The table refreshes when it finishes.',
     });
     try {
       const response = await apiService.deleteAllStudents(true); // is_admin=true
       if (response.data?.mode === 'approval_required') {
         setDeleteAllConfirm(false);
-        setMessage(response.data?.message || 'Delete all students request bhej di gayi hai.');
+        setMessage(response.data?.message || 'Delete request for all students sent.');
         setOperationProgress({
           kind: 'delete-all',
           status: 'success',
@@ -1167,7 +1167,7 @@ export default function StudentManagement() {
           failureCount: 0,
           percent: 100,
           unit: 'students',
-          detail: response.data?.message || 'Bulk delete request create ho gayi hai.',
+          detail: response.data?.message || 'Bulk delete request created.',
         });
         scheduleOperationProgressReset();
         return;
@@ -1187,7 +1187,7 @@ export default function StudentManagement() {
         failureCount: 0,
         percent: 100,
         unit: 'students',
-        detail: 'Delete successful. Local table immediately clear kar diya gaya hai.',
+        detail: 'Deleted. The table has been cleared.',
       });
       bumpStudentRefreshToken();
       setDeleteAllConfirm(false);
@@ -1220,7 +1220,7 @@ export default function StudentManagement() {
         failureCount: totalStudents || 1,
         percent: 100,
         unit: 'students',
-        detail: error?.response?.data?.detail || 'Bulk delete request complete nahi ho paayi.',
+        detail: error?.response?.data?.detail || 'Could not complete the bulk delete.',
       });
       scheduleOperationProgressReset();
     } finally {
@@ -2432,7 +2432,7 @@ export default function StudentManagement() {
                 <p className="mt-1 text-sm text-blue-700">
                   {selectedBatch
                     ? `Current batch "${selectedBatch}" has ${students.filter((student) => getStudentBatchLabel(student) === selectedBatch).length} student(s).`
-                    : 'Batch-wise transfer ke liye pehle source batch filter select karo.'}
+                    : 'To move a whole batch, first select the source batch in the filter.'}
                 </p>
               </div>
               <div className="flex flex-col gap-3 sm:flex-row sm:items-end">

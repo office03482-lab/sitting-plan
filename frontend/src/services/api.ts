@@ -6,7 +6,7 @@ import type {
   Teacher, TimetableEntry, TimetableView, DayOfWeek, Invigilator, RoomInvigilator,
   BulkActionRequest, PlatformAuditLogListResponse, PlatformDashboardSummary, PlatformWorkflowRequestDetail,
   PlatformAuditCenterResponse, PlatformGlobalSearchResponse, PlatformHealthDashboardResponse, PlatformNotification, PlatformNotificationListResponse, PlatformOnboardingResponse, PlatformSchoolListResponse, PlatformSchoolSummary, PlatformSupportActionResponse,
-  ManageableSchoolListResponse, SchoolBackupHistoryResponse, SchoolBrandAsset, SchoolPublicBranding, SchoolSelfServiceProfile, SchoolStorageOverview,
+  ManageableSchoolListResponse, SchoolAboutContent, SchoolAboutResponse, SchoolBackupHistoryResponse, SchoolBrandAsset, SchoolPublicBranding, SchoolSelfServiceProfile, SchoolStorageOverview,
   ParentGuardianLink, ParentLinkImportResult, PortalAccessStatus, BulkPortalGenerationResult, ActiveSessionRecord, AdministratorOverviewResponse,
   PortalPermissionTemplate, PortalOverviewResponse, GeneratedCredentialRecord, AccountHistoryResponse, PortalPermissionSummary, PortalRolePermissionTemplate,
   BatchAnalytics, LiveClassAttendance, LiveClassRecording, LiveClassSession, LmsAssignment, LmsAssignmentSubmission, LmsCourse, LmsCourseModule, LmsLesson, LmsProgressDashboard, LmsProgressItem, OnlineTest, OnlineTestAnalytics, OnlineTestAttempt, OnlineTestQuestion, OnlineTestQuestionBankItem, OnlineTestResult, ParentAlertsResponse, ParentDashboardResponse, ParentInsightsResponse, ParentRiskScoreResponse, PlatformAnalytics, SchoolAnalytics, StorageUploadResponse, StudentAnalytics, TestAnalyticsDetail,
@@ -89,7 +89,7 @@ export function getRequestErrorMessage(error: any, fallback: string): string {
     return '';
   }
   if (isRequestTimeoutError(error)) {
-    return 'Server abhi wake-up ya slow response state me ho sakta hai. Humne safe retry kiya, lekin response abhi bhi time par nahi mila. Kripya thodi der me phir try karo.';
+    return 'The server may be starting up or responding slowly. We retried safely, but it still did not answer in time. Please try again in a moment.';
   }
   if (isMissingSchoolContextError(error)) {
     return getMissingSchoolContextMessage('This module');
@@ -1848,6 +1848,14 @@ class ApiService {
 
   async updateSchoolMessagingTemplates(templates: Record<string, string>) {
     return this.api.put<SchoolSelfServiceProfile>('/school-self-service/messaging-templates', { templates });
+  }
+
+  async getSchoolAbout() {
+    return this.api.get<SchoolAboutResponse>('/school-self-service/about');
+  }
+
+  async updateSchoolAbout(data: Partial<SchoolAboutContent>) {
+    return this.api.put<SchoolAboutResponse>('/school-self-service/about', data);
   }
 
   async uploadSchoolBrandAsset(assetType: string, file: File, schoolId?: string) {

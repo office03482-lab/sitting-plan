@@ -15,6 +15,7 @@ import {
   FileQuestion,
   GraduationCap,
   Home,
+  Info,
   Landmark,
   LayoutDashboard,
   LogOut,
@@ -120,6 +121,7 @@ const SECTION_COLOR: Record<string, string> = {
   reports: '#0d9488',
   settings: '#64748b',
   security: '#475569',
+  about: '#2563eb',
 };
 
 
@@ -476,6 +478,8 @@ export default function Layout({ children }: LayoutProps) {
         { name: 'Users & Access', path: '/admin/portal-access', permission: 'admin_office.access_control' },
       ],
     },
+    // Every login of a school (staff, parents) can read the school's About Us page.
+    { key: 'about', name: 'About Us', icon: Info, path: '/about' },
   ];
 
   // A student gets four plain stops instead of the staff modules: what to do today, their
@@ -486,6 +490,7 @@ export default function Layout({ children }: LayoutProps) {
     { key: 'student-courses', name: 'My Courses', icon: BookOpen, path: '/courses', permission: 'lms.view' },
     { key: 'student-assignments', name: 'Assignments', icon: ClipboardCheck, path: '/assignments', permission: 'lms.assignments' },
     { key: 'student-tests', name: 'Tests', icon: FileQuestion, path: '/online-tests', permission: ['online_tests.attempt', 'online_tests.view'] },
+    { key: 'student-about', name: 'About Us', icon: Info, path: '/about' },
   ];
 
   const sections = useMemo(() => {

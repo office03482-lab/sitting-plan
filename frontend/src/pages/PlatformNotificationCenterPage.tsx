@@ -36,7 +36,7 @@ export default function PlatformNotificationCenterPage() {
       const response = await apiService.listPlatformNotifications();
       setNotifications(response.data.items || []);
     } catch (requestError: any) {
-      setError(getRequestErrorMessage(requestError, 'Notifications load nahi ho paaye.'));
+      setError(getRequestErrorMessage(requestError, 'Could not load notifications.'));
     }
   };
 
@@ -75,7 +75,7 @@ export default function PlatformNotificationCenterPage() {
       resetForm();
       await loadNotifications();
     } catch (requestError: any) {
-      setError(getRequestErrorMessage(requestError, 'Notification create nahi ho paayi.'));
+      setError(getRequestErrorMessage(requestError, 'Could not create the notification.'));
       setConfirmOpen(false);
     } finally {
       setSending(false);

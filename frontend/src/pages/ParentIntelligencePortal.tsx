@@ -36,7 +36,7 @@ export default function ParentIntelligencePortal() {
       setInsights(items.flatMap((child) => child.insights || []));
       setAlerts(items.flatMap((child) => child.alerts || []));
     } catch (requestError) {
-      setError(getRequestErrorMessage(requestError, 'Parent intelligence portal load nahi ho paya.'));
+      setError(getRequestErrorMessage(requestError, 'Could not load the parent portal.'));
     } finally {
       setLoading(false);
     }
@@ -68,7 +68,7 @@ export default function ParentIntelligencePortal() {
   const handleAcknowledgeAlert = async (alert: ParentAlert) => {
     const alertId = String(alert.id || '');
     if (!alertId) {
-      setBanner('Alert snapshot acknowledge ke liye persisted alert id available nahi hai.');
+      setBanner('This alert cannot be acknowledged because it has not been saved yet.');
       return;
     }
     try {
@@ -77,7 +77,7 @@ export default function ParentIntelligencePortal() {
       setBanner('Alert acknowledged successfully.');
       await loadPortal();
     } catch (requestError) {
-      setError(getRequestErrorMessage(requestError, 'Alert acknowledge nahi ho paya.'));
+      setError(getRequestErrorMessage(requestError, 'Could not acknowledge the alert.'));
     } finally {
       setWorkingKey('');
     }
@@ -90,9 +90,9 @@ export default function ParentIntelligencePortal() {
         student_id: studentId,
         message: 'Parent portal se academic progress review request.',
       });
-      setBanner('Teacher contact request log ho gaya.');
+      setBanner('Teacher contact request sent.');
     } catch (requestError) {
-      setError(getRequestErrorMessage(requestError, 'Teacher contact request fail ho gaya.'));
+      setError(getRequestErrorMessage(requestError, 'Could not send the teacher contact request.'));
     } finally {
       setWorkingKey('');
     }
@@ -106,16 +106,16 @@ export default function ParentIntelligencePortal() {
         preferred_date: new Date().toISOString().slice(0, 10),
         note: 'Parent portal se performance review meeting request.',
       });
-      setBanner('Meeting request log ho gayi.');
+      setBanner('Meeting request sent.');
     } catch (requestError) {
-      setError(getRequestErrorMessage(requestError, 'Meeting request submit nahi hui.'));
+      setError(getRequestErrorMessage(requestError, 'Could not send the meeting request.'));
     } finally {
       setWorkingKey('');
     }
   };
 
   if (loading) {
-    return <LoadingSpinner message="Parent intelligence portal load ho raha hai..." />;
+    return <LoadingSpinner message="Loading parent portal..." />;
   }
 
   return (
@@ -123,7 +123,7 @@ export default function ParentIntelligencePortal() {
       <div>
         <h1 className="text-2xl font-bold text-slate-900">Parent Intelligence Portal</h1>
         <p className="mt-1 text-sm text-slate-600">
-          Attendance, tests, LMS progress, live classes, assignments, aur risk signals ko ek combined parent view mein surface kiya gaya hai.
+          Attendance, tests, course progress, live classes, assignments and alerts in one place.
         </p>
       </div>
 

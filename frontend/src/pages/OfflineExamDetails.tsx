@@ -524,7 +524,7 @@ export default function OfflineExamDetails() {
               ) : filteredQuestionBankItems.length === 0 ? (
                 <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50 py-12 text-center">
                   <p className="text-sm font-medium text-slate-600">No bank questions found</p>
-                  <p className="mt-1 text-sm text-slate-400">Search ko change karke dekhiye ya question bank mein questions add kijiye.</p>
+                  <p className="mt-1 text-sm text-slate-400">Try a different search or add questions to the question bank.</p>
                 </div>
               ) : (
                 <div className="space-y-3">
@@ -586,7 +586,7 @@ export default function OfflineExamDetails() {
 
             <div className="flex items-center justify-between border-t border-slate-200 px-5 py-4">
               <p className="text-sm text-slate-500">
-                Selected questions exam paper ke end mein append honge.
+                Selected questions are added at the end of the exam paper.
               </p>
               <div className="flex gap-2">
                 <button

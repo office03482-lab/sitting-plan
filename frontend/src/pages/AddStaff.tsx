@@ -478,7 +478,7 @@ export default function AddStaff() {
 
   const handleOpenCamera = async () => {
     if (!navigator.mediaDevices?.getUserMedia) {
-      setCameraError('Camera browser mein supported nahi hai.');
+      setCameraError('This browser does not support the camera.');
       return;
     }
 
@@ -495,7 +495,7 @@ export default function AddStaff() {
         }
       }, 0);
     } catch {
-      setCameraError('Camera open nahi ho paaya. Permission allow karke dobara try karo.');
+      setCameraError('Could not open the camera. Allow camera permission and try again.');
     }
   };
 
@@ -524,19 +524,19 @@ export default function AddStaff() {
 
     if (!formData.firstName.trim()) {
       setMessageType('error');
-      setMessage('Name required hai. First name bharna zaroori hai.');
+      setMessage('Name is required. Please enter the first name.');
       return;
     }
 
     if (formData.staffType === 'teaching' && !formData.subject.trim()) {
       setMessageType('error');
-      setMessage('Teaching staff ke liye subject required hai.');
+      setMessage('Subject is required for teaching staff.');
       return;
     }
 
     if (formData.staffType === 'non_teaching' && !formData.employeeId.trim()) {
       setMessageType('error');
-      setMessage('Non-teaching staff ke liye employee ID required hai.');
+      setMessage('Employee ID is required for non-teaching staff.');
       return;
     }
 
@@ -550,7 +550,7 @@ export default function AddStaff() {
         .map((record) => `${record.fullName} (${record.staffType === 'teaching' ? 'Teaching' : 'Non-Teaching'})`)
         .join(', ');
       const shouldContinue = window.confirm(
-        `Same name ke ${duplicateNameMatches.length} record already mil gaye: ${duplicateSummary}. Kya aap phir bhi save karna chahte hain?`
+        `${duplicateNameMatches.length} record(s) with the same name already exist: ${duplicateSummary}. Do you still want to save?`
       );
       if (!shouldContinue) {
         return;
@@ -827,7 +827,7 @@ export default function AddStaff() {
     } catch (error: any) {
       const detail = error?.response?.data?.detail;
       setMessageType('error');
-      setMessage(typeof detail === 'string' ? detail : 'Staff save nahi ho paya.');
+      setMessage(typeof detail === 'string' ? detail : 'Could not save the staff member.');
     } finally {
       setSaving(false);
     }
@@ -842,8 +842,8 @@ export default function AddStaff() {
               <h1 className="text-2xl font-bold text-slate-900">{editingRecord ? 'Edit Staff' : 'Add Staff'}</h1>
               <p className="mt-1 text-sm text-slate-500">
                 {editingRecord
-                  ? 'Yahan aap staff ki poori filled details edit kar sakte ho.'
-                  : 'Teaching, non-teaching, peon, driver, guard aur other staff categories ke liye ek hi structured form.'}
+                  ? 'Edit all details of this staff member here.'
+                  : 'One form for teaching, non-teaching, peon, driver, guard and other staff.'}
               </p>
             </div>
             <div className="flex flex-wrap gap-2">

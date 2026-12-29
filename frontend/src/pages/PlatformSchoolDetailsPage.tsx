@@ -16,7 +16,7 @@ export default function PlatformSchoolDetailsPage() {
       setSchool(response.data);
       setError(null);
     } catch (requestError: any) {
-      setError(getRequestErrorMessage(requestError, 'School detail load nahi ho paaya.'));
+      setError(getRequestErrorMessage(requestError, 'Could not load school details.'));
     }
   };
 
@@ -29,7 +29,7 @@ export default function PlatformSchoolDetailsPage() {
       const response = await apiService.updatePlatformSchoolStatus(schoolId, { status });
       setSchool(response.data);
     } catch (requestError: any) {
-      setError(getRequestErrorMessage(requestError, 'School status update nahi ho paaya.'));
+      setError(getRequestErrorMessage(requestError, 'Could not update the school status.'));
     }
   };
 

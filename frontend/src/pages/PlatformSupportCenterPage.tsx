@@ -25,7 +25,7 @@ export default function PlatformSupportCenterPage() {
         setSchools(response.data.items || []);
         setSelectedSchoolId((current) => current || response.data.items?.[0]?.id || '');
       } catch (requestError: any) {
-        setError(getRequestErrorMessage(requestError, 'Schools list load nahi ho paayi.'));
+        setError(getRequestErrorMessage(requestError, 'Could not load the school list.'));
       }
     };
     void load();
@@ -37,7 +37,7 @@ export default function PlatformSupportCenterPage() {
       setResult(response.data);
       setError(null);
     } catch (requestError: any) {
-      setError(getRequestErrorMessage(requestError, 'Support action run nahi ho paaya.'));
+      setError(getRequestErrorMessage(requestError, 'Could not run the support action.'));
     }
   };
 

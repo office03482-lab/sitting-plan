@@ -156,7 +156,7 @@ export default function NonTeachingManagement() {
         <section className="rounded-3xl bg-white p-6 shadow-sm">
           <h1 className="text-3xl font-bold text-slate-900">Non Teaching Management</h1>
           <p className="mt-2 text-sm text-slate-600">
-            Non-teaching attendance data yahan exam modules se auto-sync hota hai.
+            Non-teaching attendance syncs here automatically from the exam modules.
           </p>
         </section>
 

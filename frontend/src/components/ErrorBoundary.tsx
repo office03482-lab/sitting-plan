@@ -61,7 +61,7 @@ export class ErrorBoundary extends Component<Props, State> {
       <div className="min-h-screen bg-slate-100 px-4 py-10">
         <div className="mx-auto max-w-3xl rounded-3xl border border-rose-200 bg-white p-6 shadow-sm">
           <p className="text-sm font-semibold text-rose-600">Application Error</p>
-          <h1 className="mt-2 text-2xl font-bold text-slate-900">Page crash ho gayi thi, white screen nahi aayegi ab.</h1>
+          <h1 className="mt-2 text-2xl font-bold text-slate-900">Something went wrong on this page.</h1>
           <p className="mt-3 text-sm text-slate-600">{this.state.errorMessage || 'Unknown runtime error'}</p>
           {this.state.stack ? (
             <pre className="mt-4 max-h-80 overflow-auto rounded-2xl bg-slate-950 p-4 text-xs text-slate-100 whitespace-pre-wrap">

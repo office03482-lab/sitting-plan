@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class SchoolBrandingPayload(BaseModel):
@@ -154,3 +154,144 @@ class PublicSchoolBrandingResponse(BaseModel):
     theme: str
     subdomain: str | None = None
     custom_domain: str | None = None
+
+
+# ---------------------------------------------------------------------------
+# About Us page
+# ---------------------------------------------------------------------------
+
+def _web_link(value: str | None) -> str | None:
+    """Empty, or an http(s) web address. Anything else (javascript:, data:, ...) is refused."""
+    if value is None:
+        return None
+    text = value.strip()
+    if not text:
+        return ""
+    lowered = text.lower()
+    if lowered.startswith(("http://", "https://")):
+        return text
+    if "://" in lowered or lowered.startswith(("javascript:", "data:", "vbscript:", "file:")):
+        raise ValueError("Use a web address that starts with https://")
+    return f"https://{text}"
+
+
+class SchoolAboutGalleryItem(BaseModel):
+    url: str = Field(..., max_length=1000)
+    caption: str = Field(default="", max_length=150)
+
+    @field_validator("url")
+    @classmethod
+    def _check_url(cls, value: str) -> str:
+        link = _web_link(value)
+        if not link:
+            raise ValueError("Photo address is missing")
+        return link
+
+
+class SchoolAboutSocial(BaseModel):
+    facebook: str = Field(default="", max_length=300)
+    instagram: str = Field(default="", max_length=300)
+    youtube: str = Field(default="", max_length=300)
+    x: str = Field(default="", max_length=300)
+    linkedin: str = Field(default="", max_length=300)
+    whatsapp: str = Field(default="", max_length=30)
+
+    @field_validator("facebook", "instagram", "youtube", "x", "linkedin")
+    @classmethod
+    def _check_link(cls, value: str) -> str:
+        return _web_link(value) or ""
+
+    @field_validator("whatsapp")
+    @classmethod
+    def _check_whatsapp(cls, value: str) -> str:
+        text = value.strip()
+        digits = "".join(ch for ch in text if ch.isdigit())
+        if text and len(digits) < 10:
+            raise ValueError("Enter a WhatsApp number with at least 10 digits")
+        return text
+
+
+class SchoolAboutShow(BaseModel):
+    introduction: bool = True
+    principal: bool = True
+    vision_mission: bool = True
+    facilities: bool = True
+    achievements: bool = True
+    gallery: bool = True
+    contact: bool = True
+    social: bool = True
+    help: bool = True
+
+
+class SchoolAboutPayload(BaseModel):
+    introduction: str | None = Field(default=None, max_length=5000)
+    principal_message: str | None = Field(default=None, max_length=5000)
+    principal_photo_url: str | None = Field(default=None, max_length=1000)
+    vision: str | None = Field(default=None, max_length=2000)
+    mission: str | None = Field(default=None, max_length=2000)
+    facilities: list[str] | None = Field(default=None, max_length=40)
+    achievements: list[str] | None = Field(default=None, max_length=40)
+    gallery: list[SchoolAboutGalleryItem] | None = Field(default=None, max_length=24)
+    map_link: str | None = Field(default=None, max_length=1000)
+    office_hours: str | None = Field(default=None, max_length=200)
+    social: SchoolAboutSocial | None = None
+    help_name: str | None = Field(default=None, max_length=120)
+    help_phone: str | None = Field(default=None, max_length=30)
+    help_email: str | None = Field(default=None, max_length=200)
+    show: SchoolAboutShow | None = None
+
+    @field_validator("principal_photo_url", "map_link")
+    @classmethod
+    def _check_links(cls, value: str | None) -> str | None:
+        return _web_link(value)
+
+    @field_validator("facilities", "achievements")
+    @classmethod
+    def _check_items(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        items = [item.strip() for item in value if item and item.strip()]
+        if any(len(item) > 300 for item in items):
+            raise ValueError("Keep each item under 300 characters")
+        return items
+
+
+class SchoolAboutIdentity(BaseModel):
+    school_name: str = ""
+    short_name: str = ""
+    portal_name: str = ""
+    tagline: str = ""
+    logo_url: str = ""
+    banner_url: str = ""
+    principal_name: str = ""
+    established_year: int | None = None
+    address: str = ""
+    phone: str = ""
+    email: str = ""
+    website: str = ""
+
+
+class SchoolAboutContent(BaseModel):
+    introduction: str = ""
+    principal_message: str = ""
+    principal_photo_url: str = ""
+    vision: str = ""
+    mission: str = ""
+    facilities: list[str] = Field(default_factory=list)
+    achievements: list[str] = Field(default_factory=list)
+    gallery: list[dict[str, str]] = Field(default_factory=list)
+    map_link: str = ""
+    office_hours: str = ""
+    social: dict[str, str] = Field(default_factory=dict)
+    help_name: str = ""
+    help_phone: str = ""
+    help_email: str = ""
+    show: dict[str, bool] = Field(default_factory=dict)
+
+
+class SchoolAboutResponse(BaseModel):
+    school_id: str
+    school: SchoolAboutIdentity
+    about: SchoolAboutContent
+    updated_at: str | None = None
+    can_edit: bool = False

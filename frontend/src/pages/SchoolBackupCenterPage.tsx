@@ -16,7 +16,7 @@ export default function SchoolBackupCenterPage() {
       setItems(response.data.items || []);
       setError(null);
     } catch (requestError: any) {
-      setError(getRequestErrorMessage(requestError, 'Backup history load nahi ho paayi.'));
+      setError(getRequestErrorMessage(requestError, 'Could not load backup history.'));
     }
   };
 
@@ -36,7 +36,7 @@ export default function SchoolBackupCenterPage() {
       setError(null);
       setNotes('');
     } catch (requestError: any) {
-      setError(getRequestErrorMessage(requestError, `${type} request submit nahi ho paayi.`));
+      setError(getRequestErrorMessage(requestError, `Could not send the ${type} request.`));
     } finally {
       setLoadingAction(null);
     }

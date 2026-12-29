@@ -25,7 +25,7 @@ export default function SchoolPreferencesPage() {
       setPreferences(response.data.preferences || {});
       setDomainSettings(response.data.domain_settings || {});
     } catch (requestError: any) {
-      setError(getRequestErrorMessage(requestError, 'Preferences load nahi ho paayi.'));
+      setError(getRequestErrorMessage(requestError, 'Could not load preferences.'));
     }
   };
 
@@ -46,7 +46,7 @@ export default function SchoolPreferencesPage() {
       setMessage('School preferences updated.');
       setError(null);
     } catch (requestError: any) {
-      setError(getRequestErrorMessage(requestError, 'Preferences save nahi ho paayi.'));
+      setError(getRequestErrorMessage(requestError, 'Could not save preferences.'));
     } finally {
       setSaving(false);
     }

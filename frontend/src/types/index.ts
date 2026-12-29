@@ -664,6 +664,60 @@ export interface SchoolSelfServiceProfile {
   school_summary: SchoolSummary;
 }
 
+export type SchoolAboutSectionKey =
+  | 'introduction'
+  | 'principal'
+  | 'vision_mission'
+  | 'facilities'
+  | 'achievements'
+  | 'gallery'
+  | 'contact'
+  | 'social'
+  | 'help';
+
+export type SchoolAboutSocialKey = 'facebook' | 'instagram' | 'youtube' | 'x' | 'linkedin' | 'whatsapp';
+
+export interface SchoolAboutContent {
+  introduction: string;
+  principal_message: string;
+  principal_photo_url: string;
+  vision: string;
+  mission: string;
+  facilities: string[];
+  achievements: string[];
+  gallery: Array<{ url: string; caption: string }>;
+  map_link: string;
+  office_hours: string;
+  social: Record<SchoolAboutSocialKey, string>;
+  help_name: string;
+  help_phone: string;
+  help_email: string;
+  show: Record<SchoolAboutSectionKey, boolean>;
+}
+
+export interface SchoolAboutIdentity {
+  school_name: string;
+  short_name: string;
+  portal_name: string;
+  tagline: string;
+  logo_url: string;
+  banner_url: string;
+  principal_name: string;
+  established_year: number | null;
+  address: string;
+  phone: string;
+  email: string;
+  website: string;
+}
+
+export interface SchoolAboutResponse {
+  school_id: string;
+  school: SchoolAboutIdentity;
+  about: SchoolAboutContent;
+  updated_at: string | null;
+  can_edit: boolean;
+}
+
 export interface AuthState {
   user: User | null;
   token: string | null;

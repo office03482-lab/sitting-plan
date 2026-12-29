@@ -426,7 +426,7 @@ export default function InvigilatorManagement() {
 
   const handleDeleteAllAssignments = async () => {
     if (!activeAssignments.length) return;
-    if (!window.confirm('All invigilator assignments delete karne hain?')) return;
+    if (!window.confirm('Delete all invigilator assignments?')) return;
 
     try {
       setDeletingAllAssignments(true);
@@ -434,7 +434,7 @@ export default function InvigilatorManagement() {
 
       if (persistedAssignments.length === 0) {
         setAssignments([]);
-        showMessage('Visible assignments cleared. Backend refresh/restart ke baad full sync ho jayega.', 'success');
+        showMessage('Visible assignments cleared. Everything will sync after the next refresh.', 'success');
         return;
       }
 
@@ -499,13 +499,13 @@ export default function InvigilatorManagement() {
             <div className="rounded-xl border border-gray-100 bg-white p-6 shadow-lg">
               <h2 className="text-2xl font-bold text-gray-900">Available Staff</h2>
               <p className="mt-1 text-sm text-gray-600">
-                Staff Add se create hua teaching aur non-teaching staff yahin se assign hoga.
+                Assign teaching and non-teaching staff added through Add Staff from here.
               </p>
               <p className="mt-1 text-sm text-gray-600">
                 Teaching: {teachingOptions.length} | Non Teaching: {nonTeachingOptions.length}
               </p>
               <p className="mt-1 text-xs text-slate-500">
-                Active backend staff yahan automatically show hoga. `Add Staff` se add kiya hua staff bhi isi list mein aayega.
+                Active staff appear here automatically, including staff added through `Add Staff`.
               </p>
 
               <div className="mt-6 grid gap-4 md:grid-cols-2">
@@ -623,7 +623,7 @@ export default function InvigilatorManagement() {
                           ))}
                         </div>
                       ) : (
-                        <p className="mt-1 text-xs text-blue-700">Abhi is room par koi invigilator assigned nahi hai.</p>
+                        <p className="mt-1 text-xs text-blue-700">No invigilator is assigned to this room yet.</p>
                       )}
                     </div>
                   ) : null}
@@ -737,7 +737,7 @@ export default function InvigilatorManagement() {
             <div className="mb-6 flex items-center justify-between">
               <div>
                 <h2 className="text-2xl font-bold text-gray-900">Assigned Invigilators List</h2>
-                <p className="mt-1 text-sm text-gray-600">Room-wise live assignment view. Assign hote hi yahan update ho jayega.</p>
+                <p className="mt-1 text-sm text-gray-600">Live room-wise view. It updates as soon as you assign someone.</p>
               </div>
               <div className="rounded-full bg-indigo-50 px-4 py-2 text-sm font-semibold text-indigo-700">
                 Rooms with assignments: {roomWiseAssignments.length}
@@ -746,7 +746,7 @@ export default function InvigilatorManagement() {
 
             {roomWiseAssignments.length === 0 ? (
               <div className="rounded-lg border border-dashed border-gray-300 px-6 py-8 text-center text-gray-500">
-                Koi room assignment available nahi hai.
+                No room assignments yet.
               </div>
             ) : (
               <div className="space-y-4">
@@ -843,7 +843,7 @@ export default function InvigilatorManagement() {
                   ))
                 ) : (
                   <div className="px-4 py-8 text-center text-sm text-slate-500">
-                    Export ke liye abhi koi assignment available nahi hai.
+                    There are no assignments to export yet.
                   </div>
                 )}
               </div>

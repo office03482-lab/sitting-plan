@@ -258,7 +258,7 @@ export default function StaffDirectory() {
     } catch (error) {
       console.error('Failed to load staff directory from Supabase', error);
       setRecords([]);
-      showMessage(getRequestErrorMessage(error, 'Staff directory Supabase se load nahi ho paayi.'), 'error');
+      showMessage(getRequestErrorMessage(error, 'Could not load the staff directory.'), 'error');
     } finally {
       setRecordsLoaded(true);
     }
@@ -360,15 +360,15 @@ export default function StaffDirectory() {
     event.preventDefault();
     if (!editingRecord || !editForm) return;
     if (!editForm.fullName.trim()) {
-      showMessage('Name required hai.', 'error');
+      showMessage('Name is required.', 'error');
       return;
     }
     if (editForm.staffType === 'teaching' && !editForm.subject.trim()) {
-      showMessage('Teaching staff ke liye subject required hai.', 'error');
+      showMessage('Subject is required for teaching staff.', 'error');
       return;
     }
     if (editForm.staffType === 'non_teaching' && !editForm.employeeId.trim()) {
-      showMessage('Non-teaching staff ke liye employee ID required hai.', 'error');
+      showMessage('Employee ID is required for non-teaching staff.', 'error');
       return;
     }
 
@@ -378,7 +378,7 @@ export default function StaffDirectory() {
         .map((record) => `${record.fullName} (${record.staffType === 'teaching' ? 'Teaching' : 'Non-Teaching'})`)
         .join(', ');
       const shouldContinue = window.confirm(
-        `Same name ke ${duplicateNameMatches.length} record already mil gaye: ${duplicateSummary}. Kya aap phir bhi save karna chahte hain?`
+        `${duplicateNameMatches.length} record(s) with the same name already exist: ${duplicateSummary}. Do you still want to save?`
       );
       if (!shouldContinue) {
         return;
@@ -517,7 +517,7 @@ export default function StaffDirectory() {
 
   const handleDeleteAll = async () => {
     if (!filtered.length) return;
-    if (!window.confirm(`Current filtered staff records ${isPlatformSuperAdmin ? 'delete' : 'delete request'} karne hain?`)) return;
+    if (!window.confirm(`${isPlatformSuperAdmin ? 'Delete' : 'Send a delete request for'} the staff records in the current filter?`)) return;
 
     try {
       setSaving(true);
@@ -528,7 +528,7 @@ export default function StaffDirectory() {
         category: category === 'all' ? undefined : category,
       });
       if (response.data?.mode === 'approval_required') {
-        showMessage(response.data?.message || 'Delete all staff request bhej di gayi hai.');
+        showMessage(response.data?.message || 'Delete request for all staff sent.');
         return;
       }
       await loadRecords(true);
@@ -547,7 +547,7 @@ export default function StaffDirectory() {
           <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
             <div>
               <h1 className="text-3xl font-bold text-slate-900">Staff Directory</h1>
-              <p className="mt-2 text-sm text-slate-500">Add Staff aur Bulk Upload se jo staff create hoga, woh yahan dikhai dega.</p>
+              <p className="mt-2 text-sm text-slate-500">Staff added through Add Staff and Bulk Upload appear here.</p>
             </div>
             <div className="flex flex-wrap gap-3">
               <button
@@ -604,7 +604,7 @@ export default function StaffDirectory() {
             <div className="mt-6 rounded-2xl border border-amber-200 bg-amber-50 p-4">
               <div className="flex flex-col gap-2">
                 <p className="text-sm font-semibold text-amber-900">
-                  Same-name alert: {duplicateGroups.length} name group{duplicateGroups.length > 1 ? 's' : ''} me duplicate entries mili hain.
+                  Same-name alert: {duplicateGroups.length} name group{duplicateGroups.length > 1 ? 's' : ''} have duplicate entries.
                 </p>
                 {duplicateGroups.map((group) => (
                   <p key={group.normalizedName} className="text-sm text-amber-800">
@@ -801,7 +801,7 @@ export default function StaffDirectory() {
             )
           ) : (
             <div className="rounded-2xl border border-dashed border-slate-300 px-6 py-10 text-center text-sm text-slate-500">
-              {recordsLoaded ? 'Staff directory mein abhi koi matching record nahi hai.' : 'Loading staff...'}
+              {recordsLoaded ? 'No matching staff records.' : 'Loading staff...'}
             </div>
           )}
         </section>
@@ -813,7 +813,7 @@ export default function StaffDirectory() {
             <div className="flex items-center justify-between gap-4">
               <div>
                 <h3 className="text-2xl font-bold text-slate-900">Edit Staff</h3>
-                <p className="mt-1 text-sm text-slate-500">Directory aur supported backend fields dono update honge.</p>
+                <p className="mt-1 text-sm text-slate-500">This updates the staff record everywhere.</p>
               </div>
               <button type="button" onClick={closeEdit} className="rounded-full p-2 text-slate-500 hover:bg-slate-100">
                 <X className="h-5 w-5" />
@@ -832,7 +832,7 @@ export default function StaffDirectory() {
                         {(editForm.fullName.trim().charAt(0).toUpperCase() || 'S')}
                       </div>
                     )}
-                    <p className="text-sm text-slate-500">Photo optional hai. Chaaho to upload karo, nahi to bina photo ke bhi save ho jayega.</p>
+                    <p className="text-sm text-slate-500">Photo is optional. You can save without one.</p>
                   </div>
                   <div className="flex flex-wrap gap-2">
                     <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100">

@@ -23,7 +23,7 @@ export default function SchoolSmsTemplatesPage() {
         const response = await apiService.getSchoolSelfServiceProfile();
         setTemplates(response.data.messaging_templates || {});
       } catch (requestError: any) {
-        setError(getRequestErrorMessage(requestError, 'SMS templates load nahi ho paaye.'));
+        setError(getRequestErrorMessage(requestError, 'Could not load SMS templates.'));
       }
     })();
   }, []);
@@ -36,7 +36,7 @@ export default function SchoolSmsTemplatesPage() {
       setMessage('SMS / WhatsApp templates updated.');
       setError(null);
     } catch (requestError: any) {
-      setError(getRequestErrorMessage(requestError, 'SMS templates save nahi ho paaye.'));
+      setError(getRequestErrorMessage(requestError, 'Could not save SMS templates.'));
     } finally {
       setSaving(false);
     }

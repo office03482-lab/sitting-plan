@@ -537,7 +537,7 @@ export default function Dashboard() {
         });
         console.warn('Backend not available, using default statistics:', error);
         if (!dashboardMountedRef.current) return;
-        setLoadError('Dashboard data load nahi ho paya.');
+        setLoadError('Could not load dashboard data.');
         setDashboardAvailability({
           students: false,
           teachers: false,
@@ -712,7 +712,7 @@ export default function Dashboard() {
                 <p className="text-sm uppercase tracking-[0.28em] text-slate-500">Dashboard</p>
                 <h1 className="mt-3 text-3xl font-bold text-slate-900">Institute Workspace</h1>
                 <p className="mt-3 max-w-2xl text-slate-600">
-                  Aapke assigned modules yahan se quickly access ho sakte hain. Role ke hisab se cards automatically show honge.
+                  Open your assigned modules from here. Cards appear based on your role.
                 </p>
               </div>
               <div className="rounded-3xl bg-slate-100 px-5 py-4 text-sm text-slate-600">
@@ -753,7 +753,7 @@ export default function Dashboard() {
 
           {!hasAnyModule ? (
             <div className="mt-8 rounded-[1.8rem] border border-amber-200 bg-amber-50 p-5 text-amber-900">
-              No module assigned yet. Admin se power assign karne ke baad dashboard cards dikhenge.
+              No module assigned yet. Cards will appear here once an admin gives you access.
             </div>
           ) : null}
         </main>

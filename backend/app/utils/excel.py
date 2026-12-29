@@ -965,9 +965,9 @@ def create_inventory_material_template() -> BytesIO:
     instruction_sheet['A4'] = "Mapping: TARGET -> Set Name, DESCRIPTION -> Material Name, SUBJECT -> Subject, CLASS -> Batch/Class, QTY -> Opening Stock"
     instruction_sheet['A5'] = "Optional extra columns: SUPPLIER NAME, STOCK IN DATE, LOW STOCK THRESHOLD, UNIT TYPE, IS ACTIVE"
     instruction_sheet['A6'] = "Each row is one separate inventory item. Different descriptions will stay separate."
-    instruction_sheet['A7'] = "If SUPPLIER NAME and QTY diye honge, import ke time stock-in entry automatically create ho jayegi."
+    instruction_sheet['A7'] = "If SUPPLIER NAME and QTY are filled in, a stock-in entry is created automatically on import."
     instruction_sheet['A8'] = "Example image logic: JEE (Adv) + Periodic Table & Periodicity + Chemistry + CLASS-XI + 50"
-    instruction_sheet['A9'] = "Aise multiple rows upload karne par supplier summary aur stock total row-wise sum hoga."
+    instruction_sheet['A9'] = "When several such rows are uploaded, supplier totals and stock are added up row by row."
     instruction_sheet.column_dimensions['A'].width = 120
 
     output = BytesIO()

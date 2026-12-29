@@ -29,7 +29,7 @@ export default function SchoolPortalSettingsPage() {
         const response = await apiService.getSchoolSelfServiceProfile();
         setForm(normalizePortalSettings(response.data.portal_settings || {}));
       } catch (requestError: any) {
-        setError(getRequestErrorMessage(requestError, 'Portal settings load nahi ho paaye.'));
+        setError(getRequestErrorMessage(requestError, 'Could not load portal settings.'));
       }
     })();
   }, []);
@@ -63,7 +63,7 @@ export default function SchoolPortalSettingsPage() {
       setMessage('Portal settings updated.');
       setError(null);
     } catch (requestError: any) {
-      setError(getRequestErrorMessage(requestError, 'Portal settings save nahi ho paaye.'));
+      setError(getRequestErrorMessage(requestError, 'Could not save portal settings.'));
     } finally {
       setSaving(false);
     }

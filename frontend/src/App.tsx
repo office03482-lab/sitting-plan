@@ -56,6 +56,7 @@ const LearningHubOverview = lazy(() => import('@pages/LearningHubOverview'));
 const MyLearning = lazy(() => import('@pages/MyLearning'));
 const Reports = lazy(() => import('@pages/Reports'));
 const SchoolFeed = lazy(() => import('@pages/SchoolFeed'));
+const AboutUs = lazy(() => import('@pages/AboutUs'));
 const MyDashboard = lazy(() => import('@pages/MyDashboard'));
 const RoomConfiguration = lazy(() => import('@pages/RoomConfiguration'));
 const SeatingGeneration = lazy(() => import('@pages/SeatingGeneration'));
@@ -91,7 +92,7 @@ const NotForStudents = ({ children }: { children: JSX.Element }) => {
 };
 
 function RouteFallback() {
-  return <LoadingSpinner message="Page load ho rahi hai..." />;
+  return <LoadingSpinner message="Loading page..." />;
 }
 
 function SchoolAdminRoute({
@@ -639,6 +640,15 @@ function AppShell() {
             <PlatformAdminRoute>
               <PlatformAuditLogs />
             </PlatformAdminRoute>
+          }
+        />
+        {/* About Us: every signed-in member of the school reads it; a school admin edits it. */}
+        <Route
+          path="/about"
+          element={
+            <ProtectedRoute>
+              <AboutUs />
+            </ProtectedRoute>
           }
         />
         {/* School Feed: Office Feed for staff, Student Feed for students and parents. */}

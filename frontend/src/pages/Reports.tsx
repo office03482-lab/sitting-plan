@@ -94,8 +94,8 @@ const Reports: React.FC = () => {
 
       if (failedSections.length > 0) {
         const detailedFailures = [
-          teachersCountRes.status !== 'fulfilled' ? `Teachers: ${getRequestErrorMessage(teachersCountRes.reason, 'Teachers report data load nahi hua.')}` : null,
-          studentsCountRes.status !== 'fulfilled' ? `Students: ${getRequestErrorMessage(studentsCountRes.reason, 'Students report data load nahi hua.')}` : null,
+          teachersCountRes.status !== 'fulfilled' ? `Teachers: ${getRequestErrorMessage(teachersCountRes.reason, 'Could not load teacher report data.')}` : null,
+          studentsCountRes.status !== 'fulfilled' ? `Students: ${getRequestErrorMessage(studentsCountRes.reason, 'Could not load student report data.')}` : null,
         ].filter(Boolean);
         setAlert({
           type: 'error',
@@ -369,9 +369,9 @@ ${studentRows
       <div className="mt-8 bg-blue-50 rounded-lg p-6">
         <h3 className="text-lg font-semibold text-blue-900 mb-2">Export Information</h3>
         <ul className="text-sm text-blue-800 space-y-1">
-          <li>- Seating plan exports ab `Seating Plan Management → Export Center` me available hain.</li>
-          <li>- Timetable report aur export options ab `Timetable Management` page me shift kar diye gaye hain.</li>
-          <li>- Teacher aur student exports ko simple text/CSV form me waise hi rakha gaya hai.</li>
+          <li>- Seating plan exports are now in `Seating Plan Management → Export Center`.</li>
+          <li>- Timetable reports and exports are now on the `Timetable Management` page.</li>
+          <li>- Teacher and student exports stay here as simple text/CSV files.</li>
         </ul>
       </div>
     </div>

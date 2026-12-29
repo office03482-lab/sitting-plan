@@ -151,11 +151,11 @@ const materialWorkflowFlow: Array<{
   title: string;
   description: string;
 }> = [
-  { step: 1, title: 'Select Material', description: 'Catalog se material choose karo ya naya material start karo.' },
-  { step: 2, title: 'Enter Details', description: 'Existing detail fields ko clean groups me bharo.' },
-  { step: 3, title: 'Stock Information', description: 'Stock-related settings aur batch mapping review karo.' },
-  { step: 4, title: 'Review', description: 'Save se pehle entered data confirm karo.' },
-  { step: 5, title: 'Complete', description: 'Existing save ke baad success state yahin show hogi.' },
+  { step: 1, title: 'Select Material', description: 'Choose a material from the catalog or start a new one.' },
+  { step: 2, title: 'Enter Details', description: 'Fill in the details, grouped clearly.' },
+  { step: 3, title: 'Stock Information', description: 'Review stock settings and batch mapping.' },
+  { step: 4, title: 'Review', description: 'Check the details before saving.' },
+  { step: 5, title: 'Complete', description: 'You will see the result here after saving.' },
 ];
 
 const initialReportFilters = {
@@ -2099,7 +2099,7 @@ export default function InventoryManagement() {
               open={activeMaterialOverlay === 'material'}
               mode="workspace"
               title="Material Master"
-              description={editingMaterialId ? 'Existing material ko focused workflow me update karo.' : 'Add ya manage material using one focused step at a time.'}
+              description={editingMaterialId ? 'Update this material one step at a time.' : 'Add or manage a material one step at a time.'}
               onClose={closeMaterialWorkflow}
             >
               <div className="grid gap-5">
@@ -2167,7 +2167,7 @@ export default function InventoryManagement() {
                         <div className="flex items-center justify-between gap-3">
                           <div>
                             <p className="text-sm font-semibold text-slate-900">Categories</p>
-                            <p className="text-xs text-slate-500">Subject list se catalog narrow karo.</p>
+                            <p className="text-xs text-slate-500">Narrow the catalog by subject.</p>
                           </div>
                           <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-600">{groupedCatalog.length}</span>
                         </div>
@@ -2245,7 +2245,7 @@ export default function InventoryManagement() {
 
                       <div className="rounded-[1.25rem] border border-slate-200 bg-white p-4">
                         <p className="text-sm font-semibold text-slate-900">Selected Material</p>
-                        <p className="mt-1 text-xs text-slate-500">Current selection yahan verify karo.</p>
+                        <p className="mt-1 text-xs text-slate-500">Check the current selection here.</p>
                         <div className="mt-4 space-y-3">
                           <div>
                             <p className="text-xs uppercase tracking-wide text-slate-500">Subject</p>
@@ -2357,7 +2357,7 @@ export default function InventoryManagement() {
                           <div className="flex items-center justify-between gap-3">
                             <div>
                               <p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">Connected Batches</p>
-                              <p className="mt-1 text-sm text-slate-600">Existing batch mapping yahin select karo.</p>
+                              <p className="mt-1 text-sm text-slate-600">Select the batch mapping here.</p>
                             </div>
                             <button type="button" onClick={() => navigate('/batches')} className={infoButtonClass}>
                               Manage Batches
@@ -2482,7 +2482,7 @@ export default function InventoryManagement() {
               open={activeMaterialOverlay === 'upload'}
               mode="modal"
               title="Bulk Material Upload"
-              description="Template download karo, file choose karo, aur import result yahin dekho."
+              description="Download the template, choose your file, and see the import result here."
               onClose={() => setActiveMaterialOverlay(null)}
             >
               <div className="grid gap-4 md:grid-cols-[1.05fr,0.95fr]">
@@ -2490,7 +2490,7 @@ export default function InventoryManagement() {
                   <div className="flex items-center justify-between gap-3">
                     <div>
                       <p className="text-sm font-semibold text-slate-900">Upload File</p>
-                      <p className="text-xs text-slate-500">Excel template use karke direct import karo.</p>
+                      <p className="text-xs text-slate-500">Import directly using the Excel template.</p>
                     </div>
                     <button type="button" onClick={handleDownloadMaterialTemplate} className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white">
                       Download
@@ -2504,7 +2504,7 @@ export default function InventoryManagement() {
                     className="mt-4 block w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-700 file:mr-4 file:rounded-lg file:border-0 file:bg-slate-900 file:px-4 file:py-2 file:text-white"
                   />
                   <p className="mt-3 text-xs text-slate-500">
-                    {materialImportFile ? `Selected: ${materialImportFile.name}` : 'Template choose karke file select karo.'}
+                    {materialImportFile ? `Selected: ${materialImportFile.name}` : 'Choose the filled template file.'}
                   </p>
                   <button
                     type="button"
@@ -2543,7 +2543,7 @@ export default function InventoryManagement() {
                     </div>
                   ) : (
                     <div className="mt-4 rounded-xl bg-slate-50 px-4 py-5 text-sm text-slate-500">
-                      Import ke baad yahan imported, updated, skipped, aur errors ka summary show hoga.
+                      After import, a summary of imported, updated, skipped and failed rows appears here.
                     </div>
                   )}
                 </div>
@@ -2554,7 +2554,7 @@ export default function InventoryManagement() {
               open={activeMaterialOverlay === 'history'}
               mode="modal"
               title={selectedHistoryMaterial ? `${selectedHistoryMaterial.name} Trail` : 'Stock Trail'}
-              description="Selected material ka latest stock-in aur stock-out movement."
+              description="Latest stock-in and stock-out for the selected material."
               onClose={() => setActiveMaterialOverlay(null)}
             >
               <div className="space-y-3">
@@ -2705,7 +2705,7 @@ export default function InventoryManagement() {
                           </div>
                         ) : (
                           <div className="mt-3 rounded-xl bg-white/80 px-3 py-3 text-sm text-slate-500">
-                            Is supplier ke against abhi tak koi stock-in entry record nahi hui hai.
+                            No stock-in entries recorded for this supplier yet.
                           </div>
                         )}
                       </div>
@@ -2893,7 +2893,7 @@ export default function InventoryManagement() {
                   <input required disabled={!canManageInventory} type="date" value={stockOutForm.date} onChange={(e) => setStockOutForm({ ...stockOutForm, date: e.target.value })} className="rounded-xl border border-slate-200 px-4 py-3" />
                   <div className="rounded-2xl border border-slate-200 p-4">
                     <p className="text-sm font-semibold text-slate-900">Batch Names</p>
-                    <p className="mt-1 text-xs text-slate-500">Multiple batches select kar sakte ho. Entered quantity har selected batch ke liye apply hogi.</p>
+                    <p className="mt-1 text-xs text-slate-500">You can select several batches. The quantity applies to each selected batch.</p>
                     <div className="mt-4 flex flex-wrap gap-2">
                       {connectedBatchOptions.filter((batch) => batch.is_active).map((batch) => {
                         const selected = stockOutForm.batch_ids.includes(String(batch.id));
@@ -2928,7 +2928,7 @@ export default function InventoryManagement() {
                   </div>
                   <div className="rounded-2xl border border-slate-200 p-4">
                     <p className="text-sm font-semibold text-slate-900">Books / Materials</p>
-                    <p className="mt-1 text-xs text-slate-500">Multiple materials select kar sakte ho. Quantity har selected material ke liye har selected batch par apply hogi.</p>
+                    <p className="mt-1 text-xs text-slate-500">You can select several materials. The quantity applies to each selected material in each selected batch.</p>
                     <div className="mt-4 flex max-h-40 flex-wrap gap-2 overflow-y-auto">
                       {stockOutMaterialOptions.map((item) => {
                         const selected = stockOutForm.material_ids.includes(String(item.id));
@@ -3001,7 +3001,7 @@ export default function InventoryManagement() {
                   </select>
                   <div className="rounded-2xl border border-slate-200 p-4">
                     <p className="text-sm font-semibold text-slate-900">Students in Selected Batch</p>
-                    <p className="mt-1 text-xs text-slate-500">Yahin se choose karo kis student ko kaunsa material/set issue hua.</p>
+                    <p className="mt-1 text-xs text-slate-500">Choose which material or set each student received.</p>
                     <div className="mt-4 flex max-h-48 flex-wrap gap-2 overflow-y-auto">
                       {studentIssueBatchStudents.length ? studentIssueBatchStudents.map((student) => {
                         const selected = studentIssueForm.student_ids.includes(String(student.id));
@@ -3028,7 +3028,7 @@ export default function InventoryManagement() {
                           </button>
                         );
                       }) : (
-                        <div className="rounded-xl bg-slate-50 px-4 py-3 text-sm text-slate-500">Batch select karte hi students yahan show honge.</div>
+                        <div className="rounded-xl bg-slate-50 px-4 py-3 text-sm text-slate-500">Select a batch to see its students here.</div>
                       )}
                     </div>
                     <p className="mt-3 text-xs text-slate-500">
@@ -3037,7 +3037,7 @@ export default function InventoryManagement() {
                   </div>
                   <div className="rounded-2xl border border-slate-200 p-4">
                     <p className="text-sm font-semibold text-slate-900">Books / Materials</p>
-                    <p className="mt-1 text-xs text-slate-500">Yahan multiple materials select ho sakte hain. Same quantity har selected student aur har selected material par apply hogi.</p>
+                    <p className="mt-1 text-xs text-slate-500">You can select several materials. The same quantity applies to each selected student and material.</p>
                     <div className="mt-4 flex max-h-40 flex-wrap gap-2 overflow-y-auto">
                       {studentIssueMaterialOptions.map((item) => {
                         const selected = studentIssueForm.material_ids.includes(String(item.id));

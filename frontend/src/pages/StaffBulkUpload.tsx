@@ -24,12 +24,12 @@ export default function StaffBulkUpload() {
 
   const instructions = useMemo(
     () => [
-      'Template Add Staff form ke hisaab se aligned hai.',
-      'File ko `.xlsx` format me hi upload karo.',
-      '`STAFF TYPE` me `teaching` ya `non_teaching` use karo.',
-      '`FIRST NAME` aur `EMPLOYEE ID` required hain.',
-      'Teaching row ke liye `SUBJECT` ya `DEPARTMENT` dena zaroori hai.',
-      'Source sheet ke extra columns upload ke waqt notes/metadata me preserve ho jayenge.',
+      'The template matches the Add Staff form.',
+      'Upload the file in `.xlsx` format only.',
+      'Use `teaching` or `non_teaching` in `STAFF TYPE`.',
+      '`FIRST NAME` and `EMPLOYEE ID` are required.',
+      'A teaching row needs a `SUBJECT` or `DEPARTMENT`.',
+      'Extra columns in your sheet are kept as notes when you upload.',
     ],
     []
   );
@@ -99,7 +99,7 @@ export default function StaffBulkUpload() {
           <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
             <div>
               <h1 className="text-3xl font-bold text-slate-900">Staff Bulk Upload</h1>
-              <p className="mt-2 text-sm text-slate-500">Form-aligned Excel template download karo, fill karo, aur direct `.xlsx` upload karo.</p>
+              <p className="mt-2 text-sm text-slate-500">Download the Excel template, fill it in, and upload the `.xlsx` file.</p>
             </div>
             <div className="flex flex-wrap gap-3">
               <button
@@ -137,7 +137,7 @@ export default function StaffBulkUpload() {
                 <UploadCloud className="h-6 w-6 text-indigo-600" />
               </div>
               <div>
-                <p className="text-sm font-semibold text-slate-900">{uploading ? 'Uploading...' : 'Staff workbook choose karo'}</p>
+                <p className="text-sm font-semibold text-slate-900">{uploading ? 'Uploading...' : 'Choose staff workbook'}</p>
                 <p className="mt-1 text-xs text-slate-500">{fileName || 'Supported format: .xlsx'}</p>
               </div>
               <input type="file" accept=".xlsx" className="hidden" onChange={handleFileSelected} />

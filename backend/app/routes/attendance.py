@@ -681,7 +681,7 @@ def create_student(
     school_id = tenant.school_id
     raise HTTPException(
         status_code=400,
-        detail="Student Management se student add/edit karein. Attendance module auto-sync karta hai.",
+        detail="Add or edit students in Student Management. Attendance syncs automatically.",
     )
 
 
@@ -712,7 +712,7 @@ def create_staff(
     school_id = tenant.school_id
     raise HTTPException(
         status_code=400,
-        detail="Manage Teacher se staff add/edit karein. Attendance module auto-sync karta hai.",
+        detail="Add or edit staff in Staff Management. Attendance syncs automatically.",
     )
 
 

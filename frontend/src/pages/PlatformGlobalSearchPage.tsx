@@ -13,7 +13,7 @@ export default function PlatformGlobalSearchPage() {
       setItems(response.data.items || []);
       setError(null);
     } catch (requestError: any) {
-      setError(getRequestErrorMessage(requestError, 'Global search run nahi ho paaya.'));
+      setError(getRequestErrorMessage(requestError, 'Could not run the search.'));
     }
   };
 

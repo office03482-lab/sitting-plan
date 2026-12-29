@@ -40,7 +40,7 @@ export default function PlatformSchoolPicker({ mode, value, onChange }: Props) {
       setSchools(response.data.items || []);
       fetchedRef.current = true;
     } catch (requestError: any) {
-      setError(getRequestErrorMessage(requestError, 'Schools load nahi ho paaye.'));
+      setError(getRequestErrorMessage(requestError, 'Could not load schools.'));
     } finally {
       setLoading(false);
     }

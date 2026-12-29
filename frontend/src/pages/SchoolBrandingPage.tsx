@@ -149,7 +149,7 @@ export default function SchoolBrandingPage() {
           setSelectedSchoolId(activeSchoolId);
         }
       } catch (requestError: any) {
-        setSchoolsError(getRequestErrorMessage(requestError, 'Schools load nahi ho paaye.'));
+        setSchoolsError(getRequestErrorMessage(requestError, 'Could not load schools.'));
         setManageableSchools([]);
       } finally {
         setSchoolsLoading(false);
@@ -213,7 +213,7 @@ export default function SchoolBrandingPage() {
         setForm({});
         setProfile(null);
         setLoadedSnapshot(toSnapshot({}));
-        setError(getRequestErrorMessage(requestError, 'School branding load nahi ho paayi.'));
+        setError(getRequestErrorMessage(requestError, 'Could not load school branding.'));
       } finally {
         if (profileRequestRef.current === requestId) {
           setLoading(false);
@@ -277,7 +277,7 @@ export default function SchoolBrandingPage() {
       setError(null);
       return true;
     } catch (requestError: any) {
-      setError(getRequestErrorMessage(requestError, 'Branding save nahi ho paayi.'));
+      setError(getRequestErrorMessage(requestError, 'Could not save branding.'));
       return false;
     } finally {
       setSaving(false);
@@ -301,7 +301,7 @@ export default function SchoolBrandingPage() {
       setMessage(`${label} uploaded.`);
       setError(null);
     } catch (requestError: any) {
-      setError(getRequestErrorMessage(requestError, `${label} upload nahi ho paaya.`));
+      setError(getRequestErrorMessage(requestError, `Could not upload ${label}.`));
       setMessage(null);
     } finally {
       setUploadingAsset(null);

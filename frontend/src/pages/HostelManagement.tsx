@@ -275,7 +275,7 @@ export default function HostelManagement() {
   const handleCreateHostel = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!hostelForm.name.trim()) {
-      setMessage('Hostel name required hai.', 'error');
+      setMessage('Hostel name is required.', 'error');
       return;
     }
 
@@ -357,11 +357,11 @@ export default function HostelManagement() {
     const roomNumber = roomForm.room_number.trim();
     const totalBeds = Number(roomForm.total_beds) || 0;
     if (!roomNumber) {
-      setMessage('Room number required hai.', 'error');
+      setMessage('Room number is required.', 'error');
       return;
     }
     if (totalBeds <= 0) {
-      setMessage('Total beds 1 ya usse zyada hone chahiye.', 'error');
+      setMessage('Total beds must be 1 or more.', 'error');
       return;
     }
 
@@ -388,15 +388,15 @@ export default function HostelManagement() {
     const nextRoomNumber = editingRoom.room_number.trim();
     const nextBeds = Number(editingRoom.total_beds);
     if (!nextRoomNumber) {
-      setMessage('Room number required hai.', 'error');
+      setMessage('Room number is required.', 'error');
       return;
     }
     if (!Number.isFinite(nextBeds) || nextBeds <= 0) {
-      setMessage('Total beds 1 ya usse zyada hone chahiye.', 'error');
+      setMessage('Total beds must be 1 or more.', 'error');
       return;
     }
     if (nextBeds < room.occupied_beds) {
-      setMessage(`Room ${room.room_number} mein ${room.occupied_beds} students hain: beds ${room.occupied_beds} se kam nahi ho sakte.`, 'error');
+      setMessage(`Room ${room.room_number} has ${room.occupied_beds} students: beds cannot be fewer than ${room.occupied_beds}.`, 'error');
       return;
     }
     setSavingRoom(true);
@@ -454,7 +454,7 @@ export default function HostelManagement() {
     const selection = getMoveSelection(request);
     const selectedHostelId = selection.hostelId || String(request.hostel_id || '');
     if (!selectedHostelId) {
-      setMessage('Move ke liye hostel select karo.', 'error');
+      setMessage('Select a hostel to move to.', 'error');
       return;
     }
 
@@ -494,7 +494,7 @@ export default function HostelManagement() {
   };
 
   const handleVacateAllocation = async (requestId: string | number) => {
-    const confirmed = confirm('Is student ko hostel se vacate karna confirm hai?');
+    const confirmed = confirm('Vacate this student from the hostel?');
     if (!confirmed) return;
     setApprovingRequestId(requestId);
     try {
@@ -550,7 +550,7 @@ export default function HostelManagement() {
       <div className="mx-auto max-w-7xl space-y-6">
         <div className="rounded-3xl bg-white p-6 shadow-sm">
           <h1 className="text-3xl font-bold text-slate-900">Hostel Management</h1>
-          <p className="mt-2 text-sm text-slate-500">Hostel create karo, total rooms do, aur request approval yahin se manage karo.</p>
+          <p className="mt-2 text-sm text-slate-500">Create hostels, set total rooms and approve requests here.</p>
         </div>
 
         {notice ? (
@@ -834,7 +834,7 @@ export default function HostelManagement() {
           <div className="flex items-center justify-between">
             <div>
               <h2 className="text-xl font-semibold text-slate-900">Approval Queue</h2>
-              <p className="text-sm text-slate-500">Student request approve karte hi seat count auto reduce ho jayega.</p>
+              <p className="text-sm text-slate-500">Approving a student request reduces the free seat count automatically.</p>
             </div>
             <div className="rounded-full bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-700">Pending {pendingRequests.length}</div>
           </div>
@@ -895,7 +895,7 @@ export default function HostelManagement() {
                       Reject
                     </button>
                   </div>
-                  {availableRooms.length === 0 ? <p className="mt-3 text-sm text-rose-600">Is hostel me abhi koi room seat available nahi hai.</p> : null}
+                  {availableRooms.length === 0 ? <p className="mt-3 text-sm text-rose-600">No room seats are free in this hostel right now.</p> : null}
                 </div>
               );
             })}
@@ -907,7 +907,7 @@ export default function HostelManagement() {
           <div className="flex items-center justify-between">
             <div>
               <h2 className="text-xl font-semibold text-slate-900">Active Allocations</h2>
-              <p className="text-sm text-slate-500">Sirf active hostel allocations yahan dikhengi. Vacated ya rejected requests history me jayengi.</p>
+              <p className="text-sm text-slate-500">Only active hostel allocations are shown here. Vacated or rejected requests move to history.</p>
             </div>
             <div className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700">Active {activeAllocations.length}</div>
           </div>
@@ -976,7 +976,7 @@ export default function HostelManagement() {
           <div className="flex items-center justify-between">
             <div>
               <h2 className="text-xl font-semibold text-slate-900">Allocation History</h2>
-              <p className="text-sm text-slate-500">Approved, vacated, aur rejected request trail yahan visible rahega.</p>
+              <p className="text-sm text-slate-500">Approved, vacated and rejected requests are listed here.</p>
             </div>
             <div className="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-700">History {allocationHistory.length}</div>
           </div>
@@ -1020,7 +1020,7 @@ export default function HostelManagement() {
 
         <section className="rounded-3xl bg-white p-6 shadow-sm">
           <h2 className="text-xl font-semibold text-slate-900">Reports</h2>
-          <p className="text-sm text-slate-500">Hostel occupancy, allocation, aur vacancy reports yahan se dekhein aur export karein.</p>
+          <p className="text-sm text-slate-500">View and export hostel occupancy, allocation and vacancy reports.</p>
           <div className="mt-4 flex flex-wrap gap-2">
             {(['occupancy', 'allocation', 'vacancy'] as const).map((rt) => (
               <button

@@ -227,12 +227,12 @@ async function normalizeAuthError(error: unknown): Promise<Error> {
       const diagnostics = await diagnoseSupabaseConnectivityError();
       if (!diagnostics.reachable) {
         return new Error(
-          'Supabase server tak request nahi pahunch rahi. Internet, browser firewall/extension, ya Supabase project URL/availability check karo.'
+          'Could not reach the Supabase server. Check your internet connection, browser firewall or extensions, and the Supabase project URL.'
         );
       }
 
       return new Error(
-        `Supabase reachable hai (health ${diagnostics.status}), lekin auth request fail ho rahi hai. Browser network tab me /auth/v1/token request check karo.`
+        `Supabase is reachable (health ${diagnostics.status}), but the sign-in request is failing. Check the /auth/v1/token request in the browser's network tab.`
       );
     }
     return error;

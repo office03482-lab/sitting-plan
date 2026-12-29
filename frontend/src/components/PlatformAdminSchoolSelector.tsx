@@ -29,7 +29,7 @@ export default function PlatformAdminSchoolSelector({ returnPath, trigger }: Pro
       setSchools(res.data.items || []);
     } catch (err: any) {
       if (err?.code !== 'ERR_CANCELED') {
-        setError(getRequestErrorMessage(err, 'Schools load nahi ho paaye.'));
+        setError(getRequestErrorMessage(err, 'Could not load schools.'));
       }
     } finally {
       if (!signal?.aborted) setLoading(false);

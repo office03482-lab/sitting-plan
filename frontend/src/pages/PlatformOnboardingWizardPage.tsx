@@ -105,7 +105,7 @@ export default function PlatformOnboardingWizardPage() {
       setResult(response.data);
       setError(null);
     } catch (requestError: any) {
-      setError(getRequestErrorMessage(requestError, 'Onboarding wizard complete nahi ho paaya.'));
+      setError(getRequestErrorMessage(requestError, 'Could not finish onboarding.'));
     } finally {
       setLoading(false);
     }
@@ -170,7 +170,7 @@ export default function PlatformOnboardingWizardPage() {
       );
       setError(null);
     } catch (requestError: any) {
-      setError(getRequestErrorMessage(requestError, 'Temporary password regenerate nahi ho paaya.'));
+      setError(getRequestErrorMessage(requestError, 'Could not create a new temporary password.'));
     }
   };
 

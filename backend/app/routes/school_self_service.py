@@ -11,6 +11,8 @@ from app.schemas.school_self_service import (
     ManageableSchoolListResponse,
     PublicSchoolBrandingResponse,
     SchoolBackupHistoryResponse,
+    SchoolAboutPayload,
+    SchoolAboutResponse,
     SchoolBackupRequestPayload,
     SchoolBrandAssetResponse,
     SchoolBrandingPayload,
@@ -38,6 +40,7 @@ from app.services.school_self_service import (
     upload_school_brand_asset,
 )
 from app.services.bulk_action_requests import is_platform_admin_user
+from app.services.school_about import get_about, update_about
 router = APIRouter(prefix="/api/school-self-service", tags=["School Self Service"])
 
 
@@ -45,10 +48,9 @@ def _role_key(user: User) -> str:
     return str(getattr(user, "role_key", "") or "").strip().lower()
 
 
-def require_school_admin_user(user: User = Depends(get_authenticated_user)) -> User:
-    from app.services.bulk_action_requests import is_platform_admin_user
+def _is_school_admin_user(user: User) -> bool:
     role_key = _role_key(user)
-    if (
+    return bool(
         is_platform_admin_user(user)
         or role_key == "school_admin"
         or (getattr(user, "role", None) == UserRole.ADMIN and role_key != "platform_admin")
@@ -56,7 +58,11 @@ def require_school_admin_user(user: User = Depends(get_authenticated_user)) -> U
         # The old Settings page was merged into School Self-Service: whoever could edit
         # school settings keeps access here.
         or user_has_permission(user, "settings")
-    ):
+    )
+
+
+def require_school_admin_user(user: User = Depends(get_authenticated_user)) -> User:
+    if _is_school_admin_user(user):
         return user
     raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only School Admin can manage school self-service settings")
 
@@ -214,3 +220,27 @@ def request_school_restore(
 ):
     school_id = tenant.school_id
     return request_restore(school_id, payload.notes, actor_profile_id=str(actor.get("profile_id") or "").strip() or None)
+
+
+# About Us: every signed-in member of the school can read it; only a school admin edits it.
+@router.get("/about", response_model=SchoolAboutResponse)
+def get_school_about(
+    tenant: TenantContext = Depends(get_tenant_context),
+    user: User = Depends(get_authenticated_user),
+):
+    return {**get_about(tenant.school_id), "can_edit": _is_school_admin_user(user)}
+
+
+@router.put("/about", response_model=SchoolAboutResponse)
+def update_school_about(
+    payload: SchoolAboutPayload,
+    tenant: TenantContext = Depends(get_tenant_context),
+    actor: dict[str, Any] = Depends(get_authenticated_actor_context),
+    _: User = Depends(require_school_admin_user),
+):
+    result = update_about(
+        tenant.school_id,
+        payload.model_dump(exclude_unset=True),
+        actor_profile_id=str(actor.get("profile_id") or "").strip() or None,
+    )
+    return {**result, "can_edit": True}
