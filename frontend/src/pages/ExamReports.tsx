@@ -7,9 +7,9 @@ import { useEffectiveSchoolId } from '@hooks/useEffectiveSchoolId';
 import { apiService, getRequestErrorMessage } from '@services/api';
 import type { ExamReportItem, ExamReportsResponse } from '@types';
 
-type SourceFilter = 'all' | 'online' | 'offline';
+type SourceFilter = 'all' | 'online' | 'offline' | 'exam_test';
 
-const SOURCE_LABEL: Record<ExamReportItem['source'], string> = { online: 'Online test', offline: 'Offline exam' };
+const SOURCE_LABEL: Record<ExamReportItem['source'], string> = { online: 'Online test', offline: 'Offline exam', exam_test: 'Exam Test' };
 
 const fmt = (value: number | null | undefined, suffix = '') =>
   value === null || value === undefined ? '-' : `${Number.isInteger(value) ? value : value.toFixed(1)}${suffix}`;
@@ -149,6 +149,7 @@ export default function ExamReports() {
           <option value="all">All exams</option>
           <option value="online">Online tests</option>
           <option value="offline">Offline exams</option>
+          <option value="exam_test">Exam Test</option>
         </select>
         <label className="flex items-center gap-2 text-sm text-gray-700">
           <input type="checkbox" checked={onlyWithResults} onChange={(event) => setOnlyWithResults(event.target.checked)} />
@@ -184,7 +185,7 @@ export default function ExamReports() {
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <p className="truncate font-semibold text-gray-900">{item.title}</p>
-                      <p className="text-xs text-gray-500">{SOURCE_LABEL[item.source]} · {item.batch_name || 'All batches'} · {fmtDate(item.date)}</p>
+                      <p className="text-xs text-gray-500">{SOURCE_LABEL[item.source]} · {item.batch_name || (item.source === 'exam_test' ? 'Exam Test students' : 'All batches')} · {fmtDate(item.date)}</p>
                     </div>
                     {link ? <Link to={link} className="shrink-0 text-sm font-semibold text-blue-700">Open</Link> : null}
                   </div>
@@ -223,14 +224,20 @@ export default function ExamReports() {
                           {SOURCE_LABEL[item.source]}{item.code ? ` · ${item.code}` : ''}{item.total_marks ? ` · ${fmt(item.total_marks)} marks` : ''}
                         </p>
                       </td>
-                      <td className="px-4 py-3 text-gray-700">{item.batch_name || 'All batches'}</td>
+                      <td className="px-4 py-3 text-gray-700">{item.batch_name || (item.source === 'exam_test' ? '-' : 'All batches')}</td>
                       <td className="px-4 py-3 text-gray-700">{fmtDate(item.date)}</td>
                       <td className="px-4 py-3 text-right font-medium">{item.students}</td>
                       <td className="px-4 py-3 text-right">{fmt(item.average_percentage, '%')}</td>
                       <td className="px-4 py-3 text-right">{fmt(item.highest_score)} / {fmt(item.lowest_score)}</td>
                       <td className="px-4 py-3 text-right" title={item.pass_rate === null ? 'No pass marks set for this exam' : undefined}>{fmt(item.pass_rate, '%')}</td>
                       <td className="px-4 py-3 text-right">
-                        {link ? <Link to={link} className="font-semibold text-blue-700 hover:underline">Open</Link> : <span className="text-xs text-gray-400">No results yet</span>}
+                        {link ? (
+                          <Link to={link} className="font-semibold text-blue-700 hover:underline">Open</Link>
+                        ) : item.source === 'exam_test' ? (
+                          <span className="text-xs text-gray-500">In Exam Test</span>
+                        ) : (
+                          <span className="text-xs text-gray-400">No results yet</span>
+                        )}
                       </td>
                     </tr>
                   );

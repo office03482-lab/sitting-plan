@@ -81,6 +81,8 @@ def _get(connection: dict[str, Any], path: str, params: dict[str, Any] | None = 
         raise HTTPException(status_code=502, detail="Could not reach the Master Question Bank.") from exc
     if response.status_code >= 400:
         raise _refusal(response)
+    if path != "/api/v1/assets" and "json" not in response.headers.get("content-type", "").lower():
+        raise HTTPException(status_code=502, detail="The saved Question Bank link is its website, not its server. Ask the platform admin to save the backend link.")
     return response
 
 

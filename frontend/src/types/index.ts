@@ -2950,7 +2950,7 @@ export interface SchoolIntegrationUpdate {
 
 // ─── Exam Reports ───
 export interface ExamReportItem {
-  source: 'online' | 'offline';
+  source: 'online' | 'offline' | 'exam_test';
   id: string;
   title: string;
   code: string | null;
@@ -3020,4 +3020,45 @@ export interface MasterImportResult {
   imported: Array<{ master_id: number; question_id: string; code: string | null; notes: string[] }>;
   skipped: Array<{ master_id: number; question_id: string; reason: string }>;
   failed: Array<{ master_id: number; reason: string }>;
+}
+
+// ─── Exam Test connection ───
+export interface ExamTestBatch {
+  id: string;
+  name: string;
+  class_name: string | null;
+  section: string | null;
+  academic_session: string | null;
+  student_count: number;
+}
+
+export interface ExamTestTest {
+  id: number;
+  name: string;
+  code: string;
+  subject: string | null;
+  class_name: string | null;
+  date: string | null;
+  start_time: string | null;
+  duration: number | null;
+  delivery_mode: string;
+  total_questions: number | null;
+  schedule_status: string;
+  assigned_students: number;
+}
+
+export interface ExamTestSyncResult {
+  batches: { created?: number; updated?: number };
+  students: { created: number; updated: number; skipped: Array<{ name: string; reason: string }> };
+}
+
+export interface ExamTestStudentTest {
+  test_id: number;
+  name: string;
+  subject: string | null;
+  date: string | null;
+  start_time: string | null;
+  duration: number | null;
+  availability: 'available' | 'upcoming' | 'in_progress' | 'submitted' | 'ended';
+  result_released: boolean;
 }

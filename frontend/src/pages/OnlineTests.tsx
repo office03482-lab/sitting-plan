@@ -17,6 +17,7 @@ import {
   Trash2,
   Trophy,
   Users,
+  ExternalLink,
 } from 'lucide-react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 
@@ -44,6 +45,7 @@ import {
   StatCard,
 } from '@/components/exams/ExamUi';
 import { testWindowState } from '@/utils/examinations';
+import StudentExamTestCard from '@/components/exams/StudentExamTestCard';
 
 type Row = Record<string, unknown>;
 
@@ -82,6 +84,17 @@ export default function OnlineTests() {
   const canViewTeacherDashboard = isTeacher;
   const canViewSchoolDashboard = isAdmin && !isPlatformAdmin;
   const effectiveSchoolId = useEffectiveSchoolId();
+  // "Exam Test" shows for staff only while the platform admin has switched it on.
+  const [examTestOn, setExamTestOn] = useState(false);
+  useEffect(() => {
+    if (!canManage) return;
+    let alive = true;
+    apiService
+      .getExamTestStatus()
+      .then((response) => { if (alive) setExamTestOn(Boolean(response.data?.enabled)); })
+      .catch(() => { if (alive) setExamTestOn(false); });
+    return () => { alive = false; };
+  }, [canManage, effectiveSchoolId]);
 
   const [tests, setTests] = useState<OnlineTest[]>([]);
   const [attempts, setAttempts] = useState<OnlineTestAttempt[]>([]);
@@ -279,6 +292,11 @@ export default function OnlineTests() {
                 <Link to="/online-tests/create" className={heroButton}>
                   <Plus size={16} /> Create test
                 </Link>
+                {examTestOn ? (
+                  <Link to="/exam-test" className={heroButton}>
+                    <ExternalLink size={16} /> Exam Test
+                  </Link>
+                ) : null}
               </>
             ) : null}
           </>
@@ -287,6 +305,8 @@ export default function OnlineTests() {
 
       {banner ? <Notice type={noticeType(banner.type)} message={banner.message} onClose={() => setBanner(null)} /> : null}
       {error ? <Notice type="error" message={error} onClose={() => setError('')} /> : null}
+
+      {isStudent ? <StudentExamTestCard schoolId={effectiveSchoolId} /> : null}
 
       {loading ? (
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">

@@ -19,6 +19,7 @@ import {
   SkeletonCards,
   StatCard,
 } from '@/components/exams/ExamUi';
+import MathText from '@components/MathText';
 
 type AnalyticsRow = Record<string, unknown>;
 
@@ -187,7 +188,7 @@ export default function OnlineTestResults() {
                   .map((item, index) => (
                     <div key={String(item.question_id || index)}>
                       <div className="flex items-center justify-between gap-3 text-sm">
-                        <p className="line-clamp-1 text-slate-800">{String(item.prompt_text || 'Question')}</p>
+                        <MathText as="p" className="line-clamp-1 text-slate-800" text={String(item.prompt_text || 'Question')} />
                         <span className="shrink-0 font-semibold text-slate-700">{String(item.correct_rate || 0)}% correct</span>
                       </div>
                       <div className="mt-1">

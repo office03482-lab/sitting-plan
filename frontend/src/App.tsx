@@ -41,6 +41,7 @@ const OfflineExamQuestionBuilder = lazy(() => import('@pages/OfflineExamQuestion
 const QuestionBankList = lazy(() => import('@pages/QuestionBankList'));
 const QuestionBuilder = lazy(() => import('@pages/QuestionBuilder'));
 const MasterQuestionImport = lazy(() => import('@pages/MasterQuestionImport'));
+const ExamTestConnect = lazy(() => import('@pages/ExamTestConnect'));
 const ParentIntelligencePortal = lazy(() => import('@pages/ParentIntelligencePortal'));
 const ParentDashboard = lazy(() => import('@pages/ParentDashboard'));
 const ParentAcademicProgress = lazy(() => import('@pages/ParentAcademicProgress'));
@@ -453,6 +454,14 @@ function AppShell() {
                A plain 'online_tests' would also let a student with online_tests.attempt in. */
             <ProtectedRoute requiredPermissions={['online_tests.manage']}>
               <QuestionBankList />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/exam-test"
+          element={
+            <ProtectedRoute requiredPermissions={['online_tests.manage', 'offline_exams.manage']}>
+              <ExamTestConnect />
             </ProtectedRoute>
           }
         />

@@ -21,6 +21,7 @@ import {
   StatCard,
 } from '@/components/exams/ExamUi';
 import { formatCountdown, hasAnswer, optionDisplayText, seededShuffle, testWindowState } from '@/utils/examinations';
+import MathText from '@components/MathText';
 
 type ResponseDraft = {
   question_id: string;
@@ -290,7 +291,7 @@ export default function OnlineTestTake() {
                   }}
                 />
                 <div className="min-w-0">
-                  <span className="whitespace-pre-wrap">{label}</span>
+                  <MathText className="whitespace-pre-wrap" text={label} />
                   {imageUrl ? <img src={imageUrl} alt={label} className="mt-2 max-h-28 rounded-lg border border-slate-200 object-contain" /> : null}
                 </div>
               </label>
@@ -488,7 +489,7 @@ export default function OnlineTestTake() {
                 <p className="text-xs font-semibold uppercase tracking-[0.18em] text-indigo-600">
                   Question {currentIndex + 1} of {orderedQuestions.length}
                 </p>
-                <h2 className="mt-2 whitespace-pre-wrap text-lg font-semibold text-slate-900">{currentQuestion?.prompt_text}</h2>
+                <MathText as="h2" className="mt-2 block whitespace-pre-wrap text-lg font-semibold text-slate-900" text={currentQuestion?.prompt_text} />
                 {String(currentQuestion?.metadata?.question_image_url || '') ? (
                   <img
                     src={String(currentQuestion?.metadata?.question_image_url)}

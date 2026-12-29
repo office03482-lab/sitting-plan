@@ -28,6 +28,7 @@ import { useAuth } from '@/contexts/AuthProvider';
 import { apiService, getRequestErrorMessage } from '@services/api';
 import { Hero, heroButton, inputClass, SkeletonCards, StatCard } from '@/components/exams/ExamUi';
 import { optionDisplayText, resolveCorrectOptionIds } from '@/utils/examinations';
+import MathText from '@components/MathText';
 
 type BankOption = {
   id?: string;
@@ -748,7 +749,7 @@ export default function QuestionBankList() {
                           </select>
                         </div>
 
-                        <p className="text-base font-semibold leading-7 text-slate-900">{question.prompt_text || 'No prompt'}</p>
+                        <MathText as="p" className="whitespace-pre-wrap text-base font-semibold leading-7 text-slate-900" text={question.prompt_text || 'No prompt'} />
 
                         {options.length ? (
                           <div className="mt-4 grid gap-2 sm:grid-cols-2">
@@ -762,7 +763,7 @@ export default function QuestionBankList() {
                                 }`}
                               >
                                 {isCorrectOption(question, option) ? <span className="mr-2 font-semibold text-emerald-700">✓</span> : null}
-                                <span>{optionDisplayText(option)}</span>
+                                <MathText text={optionDisplayText(option)} />
                               </div>
                             ))}
                           </div>
@@ -776,7 +777,7 @@ export default function QuestionBankList() {
                             <p className="mt-2 text-sm font-medium text-emerald-900">{resolveAnswerText(question)}</p>
                             {question.explanation ? (
                               <p className="mt-3 rounded-xl border border-emerald-100 bg-white px-3 py-2 text-sm leading-6 text-slate-700">
-                                {question.explanation}
+                                <MathText className="whitespace-pre-wrap" text={question.explanation} />
                               </p>
                             ) : null}
                           </div>

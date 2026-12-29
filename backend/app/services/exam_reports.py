@@ -84,8 +84,52 @@ def summarize(results: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def list_exam_reports(school_id: str, in_scope: Callable[[dict[str, Any]], bool]) -> dict[str, Any]:
-    """in_scope(exam_row) decides what this viewer may see (teachers: their own batches)."""
+def _exam_test_items(school_id: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Tests taken in the Exam Test app (results brought in with "Get results")."""
+    rows = _all_rows(
+        lambda: _client()
+        .table("external_exam_results")
+        .select("id,external_test_id,test_name,test_code,test_date,marks_obtained,max_marks,percentage")
+        .eq("school_id", school_id)
+        .eq("provider", "exam_test")
+        .order("id")
+    )
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for row in rows:
+        grouped.setdefault(str(row.get("external_test_id")), []).append(row)
+    items = []
+    results: list[dict[str, Any]] = []
+    for test_id, group in grouped.items():
+        shaped = [
+            {"score_obtained": r.get("marks_obtained"), "max_score": r.get("max_marks"), "percentage": r.get("percentage"), "metadata": {}}
+            for r in group
+        ]
+        results.extend(shaped)
+        first = group[0]
+        items.append({
+            "source": "exam_test",
+            "id": test_id,
+            "title": first.get("test_name") or "Exam Test test",
+            "code": first.get("test_code"),
+            "batch_name": None,
+            "date": first.get("test_date"),
+            "status": "released",
+            "total_marks": _num(first.get("max_marks")),
+            "result_id": None,
+            **summarize(shaped),
+        })
+    return items, results
+
+
+def list_exam_reports(
+    school_id: str,
+    in_scope: Callable[[dict[str, Any]], bool],
+    include_exam_test: bool = False,
+) -> dict[str, Any]:
+    """in_scope(exam_row) decides what this viewer may see (teachers: their own batches).
+
+    Exam Test results carry no batch here, so only school-wide viewers see them.
+    """
     batches = {
         str(row.get("id")): row.get("name")
         for row in _all_rows(lambda: _client().table("batches").select("id,name").eq("school_id", school_id).order("id"))
@@ -147,9 +191,17 @@ def list_exam_reports(school_id: str, in_scope: Callable[[dict[str, Any]], bool]
             "result_id": None,
             **summarize(offline_results.get(exam_id, [])),
         })
+    external_results: list[dict[str, Any]] = []
+    if include_exam_test:
+        external_items, external_results = _exam_test_items(school_id)
+        items.extend(external_items)
     items.sort(key=lambda item: str(item.get("date") or ""), reverse=True)
 
-    all_results = [r for group in online_results.values() for r in group] + [r for group in offline_results.values() for r in group]
+    all_results = (
+        [r for group in online_results.values() for r in group]
+        + [r for group in offline_results.values() for r in group]
+        + external_results
+    )
     overall = summarize(all_results)
     return {
         "items": items,

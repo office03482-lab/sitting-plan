@@ -46,6 +46,7 @@ import {
   getChaptersForSubject,
   getTopicsForChapter,
 } from './questionBank/taxonomyData';
+import MathText from '@components/MathText';
 
 type ActiveTool = 'formula' | 'history' | null;
 type RightPanelView = 'tools' | 'preview';
@@ -807,7 +808,7 @@ export default function QuestionBuilder() {
                     <span className="ml-auto rounded bg-slate-100 px-1.5 py-0.5 text-[9px] font-bold text-slate-600">{currentDraft?.marks} marks</span>
                   </div>
                   <p className="text-[12px] leading-relaxed text-slate-800">
-                    {currentDraft?.prompt_text || <span className="italic text-slate-400">Start typing to preview...</span>}
+                    {currentDraft?.prompt_text ? <MathText className="whitespace-pre-wrap" text={currentDraft.prompt_text} /> : <span className="italic text-slate-400">Start typing to preview...</span>}
                   </p>
                   {currentDraft?.question_image_url && (
                     <img src={currentDraft.question_image_url} alt="" className="max-h-32 rounded-lg border border-slate-200 object-contain" />
@@ -830,7 +831,7 @@ export default function QuestionBuilder() {
                   )}
                   {currentDraft?.explanation && (
                     <div className="rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-[10px] text-amber-800">
-                      <span className="font-bold">Explanation: </span>{currentDraft.explanation}
+                      <span className="font-bold">Explanation: </span><MathText text={currentDraft.explanation} />
                     </div>
                   )}
                 </div>

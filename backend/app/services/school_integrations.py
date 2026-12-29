@@ -241,6 +241,12 @@ def check_connection(school_id: str, provider: str) -> dict[str, Any]:
                 follow_redirects=False,
             )
             ok, message = _check_message(provider, response.status_code)
+            # A website answers every path with its page (200, HTML): that is not the API.
+            if ok and "json" not in response.headers.get("content-type", "").lower():
+                ok, message = False, (
+                    f"This link opens the {spec['name']} website, not its server (API). "
+                    "Use the backend link (the Render service that runs the server)."
+                )
         except httpx.TimeoutException:
             ok, message = False, f"{spec['name']} did not answer in time. It may be waking up; try again."
         except httpx.HTTPError:

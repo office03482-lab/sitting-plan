@@ -7,6 +7,7 @@ import { useEffectiveSchoolId } from '@hooks/useEffectiveSchoolId';
 import { apiService, getRequestErrorMessage } from '@services/api';
 import { Hero, heroButton, inputClass } from '@/components/exams/ExamUi';
 import type { MasterImportResult, MasterQuestionPreview, MasterQuestionSummary, MasterTaxonomy } from '@types';
+import MathText from '@components/MathText';
 
 const TYPE_LABELS: Record<string, string> = {
   MCQ_SINGLE_CORRECT: 'Single correct',
@@ -100,7 +101,7 @@ function PreviewPanel({ id, onClose, onImport, importing }: { id: number; onClos
                 {[data.subject, data.chapter, data.topic].filter(Boolean).join(' › ')} · {data.difficulty_level} · {data.marks} marks
                 {data.negative_marks ? ` (−${data.negative_marks})` : ''}
               </p>
-              <p className="whitespace-pre-wrap text-base text-slate-900">{data.prompt_text}</p>
+              <MathText as="p" className="whitespace-pre-wrap text-base text-slate-900" text={data.prompt_text} />
               {data.picture_links.length ? (
                 <div className="flex flex-wrap gap-3">
                   {data.picture_links.map((link) => <MasterPicture key={link} path={link} />)}
@@ -114,7 +115,7 @@ function PreviewPanel({ id, onClose, onImport, importing }: { id: number; onClos
                       className={`rounded-lg border px-3 py-2 text-sm ${correct.has(option.id) ? 'border-emerald-300 bg-emerald-50 text-emerald-900' : 'border-slate-200 text-slate-800'}`}
                     >
                       <span className="mr-2 font-semibold">{String.fromCharCode(65 + index)}.</span>
-                      {option.label}
+                      <MathText text={option.label} />
                       {correct.has(option.id) ? <span className="ml-2 text-xs font-semibold">Correct</span> : null}
                     </li>
                   ))}
@@ -125,7 +126,7 @@ function PreviewPanel({ id, onClose, onImport, importing }: { id: number; onClos
               {data.explanation || data.solution ? (
                 <div className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-700">
                   <p className="font-semibold text-slate-900">Solution</p>
-                  <p className="whitespace-pre-wrap">{[data.explanation, data.solution].filter(Boolean).join('\n\n')}</p>
+                  <MathText as="p" className="whitespace-pre-wrap" text={[data.explanation, data.solution].filter(Boolean).join('\n\n')} />
                 </div>
               ) : null}
               {data.notes.length ? (
@@ -421,7 +422,7 @@ export default function MasterQuestionImport() {
                     onChange={() => toggle(item.id)}
                   />
                   <div className="min-w-0 flex-1">
-                    <p className="line-clamp-2 whitespace-pre-wrap text-sm text-slate-900">{item.question || '(Question with figure or table — open the preview)'}</p>
+                    <MathText as="p" className="line-clamp-2 whitespace-pre-wrap text-sm text-slate-900" text={item.question || '(Question with figure or table — open the preview)'} />
                     <p className="mt-1 text-xs text-slate-500">
                       {[item.code, TYPE_LABELS[item.type || ''] || item.type, item.difficulty?.toLowerCase(), [item.subject, item.chapter, item.topic].filter(Boolean).join(' › ')]
                         .filter(Boolean)

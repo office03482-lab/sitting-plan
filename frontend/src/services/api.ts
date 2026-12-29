@@ -6,7 +6,7 @@ import type {
   Teacher, TimetableEntry, TimetableView, DayOfWeek, Invigilator, RoomInvigilator,
   BulkActionRequest, PlatformAuditLogListResponse, PlatformDashboardSummary, PlatformWorkflowRequestDetail,
   PlatformAuditCenterResponse, PlatformGlobalSearchResponse, PlatformHealthDashboardResponse, PlatformNotification, PlatformNotificationListResponse, PlatformOnboardingResponse, PlatformSchoolListResponse, PlatformSchoolSummary, PlatformSupportActionResponse,
-  ManageableSchoolListResponse, ExamReportsResponse, MasterImportResult, MasterQuestionPreview, MasterQuestionSearchResponse, MasterTaxonomy, SchoolAboutContent, SchoolAboutResponse, SchoolIntegration, SchoolIntegrationProvider, SchoolIntegrationUpdate, SchoolBackupHistoryResponse, SchoolBrandAsset, SchoolPublicBranding, SchoolSelfServiceProfile, SchoolStorageOverview,
+  ManageableSchoolListResponse, ExamReportsResponse, ExamTestBatch, ExamTestStudentTest, ExamTestSyncResult, ExamTestTest, MasterImportResult, MasterQuestionPreview, MasterQuestionSearchResponse, MasterTaxonomy, SchoolAboutContent, SchoolAboutResponse, SchoolIntegration, SchoolIntegrationProvider, SchoolIntegrationUpdate, SchoolBackupHistoryResponse, SchoolBrandAsset, SchoolPublicBranding, SchoolSelfServiceProfile, SchoolStorageOverview,
   ParentGuardianLink, ParentLinkImportResult, PortalAccessStatus, BulkPortalGenerationResult, ActiveSessionRecord, AdministratorOverviewResponse,
   PortalPermissionTemplate, PortalOverviewResponse, GeneratedCredentialRecord, AccountHistoryResponse, PortalPermissionSummary, PortalRolePermissionTemplate,
   BatchAnalytics, LiveClassAttendance, LiveClassRecording, LiveClassSession, LmsAssignment, LmsAssignmentSubmission, LmsCourse, LmsCourseModule, LmsLesson, LmsProgressDashboard, LmsProgressItem, OnlineTest, OnlineTestAnalytics, OnlineTestAttempt, OnlineTestQuestion, OnlineTestQuestionBankItem, OnlineTestResult, ParentAlertsResponse, ParentDashboardResponse, ParentInsightsResponse, ParentRiskScoreResponse, PlatformAnalytics, SchoolAnalytics, StorageUploadResponse, StudentAnalytics, TestAnalyticsDetail,
@@ -2491,6 +2491,39 @@ class ApiService {
 
   async getMasterPicture(path: string) {
     return this.api.get<Blob>('/question-bank/master/picture', { params: { path }, responseType: 'blob', timeout: 90000 });
+  }
+
+  // Exam Test (only while the platform admin has switched it on for the school).
+  async getExamTestStatus() {
+    return this.api.get<{ enabled: boolean }>('/exam-test/status');
+  }
+
+  async listExamTestBatches() {
+    return this.api.get<ExamTestBatch[]>('/exam-test/batches');
+  }
+
+  async syncExamTestStudents(batchIds: string[]) {
+    return this.api.post<ExamTestSyncResult>('/exam-test/sync', { batch_ids: batchIds }, { timeout: 180000 });
+  }
+
+  async listExamTestTests() {
+    return this.api.get<ExamTestTest[]>('/exam-test/tests', { timeout: 120000 });
+  }
+
+  async assignExamTestTest(testId: number, batchIds: string[]) {
+    return this.api.post<{ assigned: number; already: number; batches_not_sent: string[] }>(`/exam-test/tests/${testId}/assign`, { batch_ids: batchIds }, { timeout: 120000 });
+  }
+
+  async fetchExamTestResults() {
+    return this.api.post<{ results: number; tests: number; synced_at: string }>('/exam-test/results/fetch', {}, { timeout: 180000 });
+  }
+
+  async getMyExamTestTests() {
+    return this.api.get<{ enabled: boolean; tests: ExamTestStudentTest[]; message?: string }>('/exam-test/my-tests', { timeout: 120000 });
+  }
+
+  async openMyExamTest() {
+    return this.api.post<{ url: string }>('/exam-test/my-tests/open', {}, { timeout: 120000 });
   }
 
   async importMasterQuestions(ids: number[]) {

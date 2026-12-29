@@ -56,4 +56,4 @@ def api_exam_reports(
 ) -> dict[str, Any]:
     school_id = tenant.school_id
     scope = _widest_scope(user, actor, school_id)
-    return list_exam_reports(school_id, lambda row: _test_in_scope(row, scope))
+    return list_exam_reports(school_id, lambda row: _test_in_scope(row, scope), include_exam_test=scope.is_school_wide)

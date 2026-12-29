@@ -16,6 +16,7 @@
   "dependencies": {
     "@supabase/supabase-js": "^2.105.4",
     "axios": "^1.6.0",
+    "katex": "^0.16.47",
     "lucide-react": "^0.294.0",
     "playwright": "^1.61.1",
     "react": "^18.2.0",

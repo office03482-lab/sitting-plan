@@ -161,13 +161,20 @@ def test_check_connection_saves_a_plain_answer(store, monkeypatch, code, ok, wor
 
     def fake_get(url, headers, **_k):
         seen.update(url=url, headers=headers)
-        return httpx.Response(code)
+        return httpx.Response(code, json={}) if code == 200 else httpx.Response(code)
 
     monkeypatch.setattr(si.httpx, "get", fake_get)
     view = si.check_connection("A", "exam_test")
     assert seen["url"] == "https://exam.example.com/integrations/sitting-plan/status"
     assert seen["headers"]["X-Integration-Key"] == KEY
     assert view["last_check_ok"] is ok and words in view["last_check_message"]
+
+
+def test_website_link_is_not_taken_for_the_api(store, monkeypatch):
+    si.update_integration("A", "question_bank", {"base_url": "https://qb-site.example.com", "api_key": KEY}, "admin")
+    monkeypatch.setattr(si.httpx, "get", lambda *a, **k: httpx.Response(200, html="<!doctype html><title>Question Bank</title>"))
+    view = si.check_connection("A", "question_bank")
+    assert view["last_check_ok"] is False and "website" in view["last_check_message"]
 
 
 def test_check_connection_when_app_is_down(store, monkeypatch):
