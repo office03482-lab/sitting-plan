@@ -23,6 +23,8 @@ from app.config import settings
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
+from app.services import account_guard  # noqa: E402
+
 
 def require_user_management_access(
     request: Request,
@@ -824,7 +826,7 @@ def list_administrator_users(
 def create_role_user(
     payload: UserRolePowerCreate,
     tenant: TenantContext = Depends(get_tenant_context),
-    _: User = Depends(require_user_management_access),
+    actor_user: User = Depends(require_user_management_access),
 ):
     school_id = tenant.school_id
     username = payload.username.strip().lower()
@@ -833,6 +835,7 @@ def create_role_user(
         raise HTTPException(status_code=400, detail="Username is required")
 
     role_value = validate_access_control_role(payload.role)
+    account_guard.assert_may_manage_role(actor_user, target_profile_id=None, current_role=None, next_role=role_value)
     user_type = coerce_user_type_for_role(role_value, payload.user_type)
     permissions = normalize_permissions(payload.permissions)
     if not permissions:
@@ -877,6 +880,8 @@ def create_role_user(
         if not existing_rows:
             raise HTTPException(status_code=400, detail="Username or email already exists") from exc
         existing_profile = dict(existing_rows[0])
+        # A login of another school (or a platform admin) is never taken over by this school.
+        account_guard.assert_may_attach_existing(actor_user, existing_profile, school_id, supabase)
         profile_id = _normalize_supabase_text(existing_profile.get("id"))
     if not profile_id:
         raise HTTPException(status_code=500, detail="Failed to create user account")
@@ -978,6 +983,15 @@ def update_role_user(
         role = {}
     current_role = _selected_role_from_supabase_role(role)
     next_role = validate_access_control_role(payload.role) if payload.role is not None else current_role
+    account_guard.assert_may_manage_role(actor_user, target_profile_id=user_id, current_role=current_role, next_role=next_role)
+    # Password, name and active state live on the shared login; the role is this school's own.
+    account_guard.assert_may_change_account(
+        actor_user,
+        user_id,
+        school_id,
+        credentials=bool((payload.password or "").strip()) or payload.full_name is not None or payload.is_active is not None,
+        supabase=supabase,
+    )
     # The staff record this login belongs to: checked before anything is changed.
     current_link = _staff_links_by_profile(school_id, supabase).get(user_id)
     if payload.staff_member_id is not None:
@@ -1073,7 +1087,7 @@ def update_role_user(
 def delete_role_user(
     user_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
-    _: User = Depends(require_user_management_access),
+    actor_user: User = Depends(require_user_management_access),
 ):
     school_id = tenant.school_id
     supabase = create_supabase_admin_client()
@@ -1086,6 +1100,8 @@ def delete_role_user(
         role = role[0] if role else {}
     if not isinstance(role, dict):
         role = {}
+    account_guard.assert_may_manage_role(actor_user, target_profile_id=user_id, current_role=_selected_role_from_supabase_role(role), next_role=None)
+    account_guard.assert_may_change_account(actor_user, user_id, school_id, credentials=False, supabase=supabase)
     if _selected_role_from_supabase_role(role) in ADMIN_ROLE_VALUES and _count_active_admins(membership_rows) < 2:
         raise HTTPException(status_code=400, detail="At least one active admin user must remain")
 
@@ -1097,11 +1113,20 @@ def delete_role_user(
 def reset_role_user_password(
     user_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
-    _: User = Depends(require_user_management_access),
+    actor_user: User = Depends(require_user_management_access),
 ):
     school_id = tenant.school_id
     supabase = create_supabase_admin_client()
     membership = _find_membership_or_404(school_id, user_id, supabase)
+    target_role = membership.get("roles")
+    target_role = target_role[0] if isinstance(target_role, list) and target_role else target_role
+    account_guard.assert_may_manage_role(
+        actor_user,
+        target_profile_id=None,
+        current_role=_selected_role_from_supabase_role(target_role if isinstance(target_role, dict) else None),
+        next_role=None,
+    )
+    account_guard.assert_may_change_account(actor_user, user_id, school_id, credentials=True, supabase=supabase)
     profile = membership.get("profiles")
     if isinstance(profile, list):
         profile = profile[0] if profile else {}

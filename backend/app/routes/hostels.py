@@ -25,6 +25,7 @@ from app.services.supabase_hostels import (
     get_vacancy_report_data as supabase_get_vacancy_report_data,
 )
 from app.schemas import HostelCreate, HostelReportResponse, HostelReportRow, HostelResponse, HostelUpdate, HostelRoomCreate, HostelRoomResponse, HostelRoomUpdate
+from app.utils.spreadsheet_safety import neutralize_workbook, safe_csv_dict, safe_csv_row
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/hostels", tags=["Hostels"])
@@ -228,6 +229,7 @@ def _build_hostel_excel(rows: list[dict[str, Any]], sheet_name: str) -> BytesIO:
         sheet.append(["message"])
         sheet.append(["No records found"])
     buffer = BytesIO()
+    neutralize_workbook(workbook)
     workbook.save(buffer)
     buffer.seek(0)
     return buffer
@@ -240,7 +242,7 @@ def _build_hostel_csv(rows: list[dict[str, Any]]) -> BytesIO:
         writer = csv.DictWriter(text_buffer, fieldnames=headers, extrasaction="ignore")
         writer.writeheader()
         for row in rows:
-            writer.writerow({header: row.get(header, "") for header in headers})
+            writer.writerow(safe_csv_dict({header: row.get(header, "") for header in headers}))
     else:
         writer = csv.writer(text_buffer)
         writer.writerow(["message"])

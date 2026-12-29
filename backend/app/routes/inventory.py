@@ -96,6 +96,7 @@ from app.utils.excel import (
     create_inventory_material_template,
     parse_inventory_material_excel,
 )
+from app.utils.spreadsheet_safety import neutralize_workbook, safe_csv_dict, safe_csv_row
 
 router = APIRouter(
     prefix="/api/inventory",
@@ -177,6 +178,7 @@ def build_excel_report(report_type: str, rows: List[Dict[str, object]]) -> Bytes
         worksheet.append(["No records found"])
 
     buffer = BytesIO()
+    neutralize_workbook(workbook)
     workbook.save(buffer)
     buffer.seek(0)
     return buffer
@@ -189,7 +191,7 @@ def build_csv_report(rows: List[Dict[str, object]]) -> BytesIO:
         writer = csv.DictWriter(text_buffer, fieldnames=headers, extrasaction="ignore")
         writer.writeheader()
         for row in rows:
-            writer.writerow({header: row.get(header, "") for header in headers})
+            writer.writerow(safe_csv_dict({header: row.get(header, "") for header in headers}))
     else:
         writer = csv.writer(text_buffer)
         writer.writerow(["message"])

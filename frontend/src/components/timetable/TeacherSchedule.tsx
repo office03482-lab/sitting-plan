@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Download, UserRound, X } from 'lucide-react';
 import type { DayOfWeek, Teacher, TimetableView } from '../../types';
 import { WEEK_DAYS, isBreakOrSelfStudy, isEntryActiveOn, normalizeTime, subjectSolid } from '../../utils/timetable';
+import { csvCell } from '@/utils/csvCell';
 
 /**
  * One teacher's week while the timetable is being made: every period of the school
@@ -28,7 +29,6 @@ const formatDate = (dateKey?: string) => {
   return y && m && d ? `${d}/${m}/${y}` : dateKey;
 };
 
-const csvCell = (value: string) => (/[",\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value);
 
 type SheetRow = {
   key: string;

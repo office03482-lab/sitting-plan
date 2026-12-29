@@ -10,6 +10,7 @@ from typing import Dict, List, Tuple
 
 import openpyxl
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from app.utils.spreadsheet_safety import neutralize_workbook, safe_csv_dict, safe_csv_row
 
 logger = logging.getLogger(__name__)
 
@@ -735,6 +736,7 @@ def create_student_excel_template() -> BytesIO:
         worksheet.column_dimensions[column].width = min(max_length + 2, 28)
 
     output = BytesIO()
+    neutralize_workbook(workbook)
     workbook.save(output)
     output.seek(0)
     return output
@@ -971,6 +973,7 @@ def create_inventory_material_template() -> BytesIO:
     instruction_sheet.column_dimensions['A'].width = 120
 
     output = BytesIO()
+    neutralize_workbook(workbook)
     workbook.save(output)
     output.seek(0)
     return output
@@ -1176,6 +1179,7 @@ def create_seating_plan_template() -> BytesIO:
         worksheet.column_dimensions[column].width = min(max_length + 2, 50)
 
     output = BytesIO()
+    neutralize_workbook(workbook)
     workbook.save(output)
     output.seek(0)
     return output
@@ -1196,6 +1200,7 @@ def create_seating_export_excel(plan_data: Dict, room_data: Dict) -> BytesIO:
     )
 
     output = BytesIO()
+    neutralize_workbook(workbook)
     workbook.save(output)
     output.seek(0)
     return output
@@ -1217,6 +1222,7 @@ def create_multi_room_seating_export_excel(room_plans: List[Dict]) -> BytesIO:
     _build_room_summary_sheet(summary_sheet, room_plans, title_override=title_override)
 
     output = BytesIO()
+    neutralize_workbook(workbook)
     workbook.save(output)
     output.seek(0)
     return output

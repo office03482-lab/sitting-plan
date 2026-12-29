@@ -182,3 +182,11 @@ describe('edit form helpers', () => {
     expect(assignmentDeleteMessage({ title: 'HW', submission_count: 3 })).toContain('Its 3 student submissions and marks');
   });
 });
+
+describe('videoSource refuses unsafe links', () => {
+  it('never plays javascript: or data: links', () => {
+    expect(videoSource('javascript:alert(1)')).toBeNull();
+    expect(videoSource(' JavaScript:alert(document.cookie)')).toBeNull();
+    expect(videoSource('data:text/html,<script>alert(1)</script>')).toBeNull();
+  });
+});

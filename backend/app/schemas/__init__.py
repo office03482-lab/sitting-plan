@@ -4,12 +4,40 @@ Pydantic validation schemas
 import re
 from uuid import UUID
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import AliasChoices, BaseModel, BeforeValidator, ConfigDict, Field, field_validator, model_validator
 from datetime import date, datetime
-from typing import Optional, List, Dict, Any
+from typing import Annotated, Optional, List, Dict, Any
 from enum import Enum
 
 from app.models import DoorLocation, LeaveStatus, LeaveType
+
+
+_SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:(?!\d)")
+
+
+def _safe_link(value: Any) -> Any:
+    """A link shown to users (video, attachment, meeting...): http(s) only.
+
+    "javascript:", "data:" and other schemes are dropped, so a stored link can never run
+    script in the app. A link typed without a scheme ("www.youtube.com/...") gets https://.
+    """
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text or text.startswith("/") and not text.startswith("//"):
+        return text
+    lowered = text.lower()
+    if lowered.startswith(("http://", "https://")):
+        return text
+    if text.startswith("//"):
+        return "https:" + text
+    if _SCHEME_RE.match(text):
+        return None
+    return "https://" + text
+
+
+SafeLink = Annotated[Optional[str], BeforeValidator(_safe_link)]
+SafeLinkRequired = Annotated[str, BeforeValidator(lambda value: _safe_link(value) or "")]
 
 ISO_DATE_PREFIX_RE = re.compile(r"(\d{4}-\d{2}-\d{2})")
 
@@ -759,10 +787,10 @@ class TimetableEntryBase(BaseModel):
     online_platform: Optional[str] = None
     online_link: Optional[str] = None
     online_provider: Optional[str] = None
-    meeting_link: Optional[str] = None
+    meeting_link: SafeLink = None
     meeting_id: Optional[str] = None
     meeting_password: Optional[str] = None
-    recording_url: Optional[str] = None
+    recording_url: SafeLink = None
     notes: Optional[str] = None
     day_of_week: DayOfWeek
     start_time: str = Field(..., pattern=r'^([01]?[0-9]|2[0-3]):[0-5][0-9]$')  # HH:MM format
@@ -788,10 +816,10 @@ class TimetableEntryUpdate(BaseModel):
     online_platform: Optional[str] = None
     online_link: Optional[str] = None
     online_provider: Optional[str] = None
-    meeting_link: Optional[str] = None
+    meeting_link: SafeLink = None
     meeting_id: Optional[str] = None
     meeting_password: Optional[str] = None
-    recording_url: Optional[str] = None
+    recording_url: SafeLink = None
     notes: Optional[str] = None
     day_of_week: Optional[DayOfWeek] = None
     start_time: Optional[str] = Field(None, pattern=r'^([01]?[0-9]|2[0-3]):[0-5][0-9]$')
@@ -832,10 +860,10 @@ class TimetableView(BaseModel):
     online_platform: Optional[str] = None
     online_link: Optional[str] = None
     online_provider: Optional[str] = None
-    meeting_link: Optional[str] = None
+    meeting_link: SafeLink = None
     meeting_id: Optional[str] = None
     meeting_password: Optional[str] = None
-    recording_url: Optional[str] = None
+    recording_url: SafeLink = None
     notes: Optional[str] = None
     start_date: Optional[date] = None
     end_date: Optional[date] = None
@@ -2298,13 +2326,13 @@ class LiveClassSessionBase(BaseModel):
     module_id: Optional[str] = None
     lesson_id: Optional[str] = None
     provider: str = "google_meet"
-    meeting_link: Optional[str] = None
+    meeting_link: SafeLink = None
     meeting_id: Optional[str] = None
     meeting_password: Optional[str] = None
     scheduled_start_at: Optional[datetime] = None
     scheduled_end_at: Optional[datetime] = None
-    notes_url: Optional[str] = None
-    recording_url: Optional[str] = None
+    notes_url: SafeLink = None
+    recording_url: SafeLink = None
     metadata: Dict[str, Any] = Field(default_factory=dict)
 
 
@@ -2322,7 +2350,7 @@ class LiveClassSessionResponse(BaseModel):
     session_date: date
     provider: str
     provider_session_id: Optional[str] = None
-    meeting_link: Optional[str] = None
+    meeting_link: SafeLink = None
     meeting_id: Optional[str] = None
     meeting_password: Optional[str] = None
     scheduled_start_at: Optional[datetime] = None
@@ -2330,8 +2358,8 @@ class LiveClassSessionResponse(BaseModel):
     actual_start_at: Optional[datetime] = None
     actual_end_at: Optional[datetime] = None
     status: str
-    notes_url: Optional[str] = None
-    recording_url: Optional[str] = None
+    notes_url: SafeLink = None
+    recording_url: SafeLink = None
     metadata: Dict[str, Any] = Field(default_factory=dict)
     is_active: bool
     created_at: Optional[datetime] = None
@@ -2382,8 +2410,8 @@ class LiveClassAttendanceResponse(BaseModel):
 
 class LiveClassRecordingCreate(BaseModel):
     title: str
-    recording_url: str
-    notes_url: Optional[str] = None
+    recording_url: SafeLinkRequired
+    notes_url: SafeLink = None
     duration_seconds: int = 0
     course_id: Optional[str] = None
     module_id: Optional[str] = None
@@ -2399,8 +2427,8 @@ class LiveClassRecordingResponse(BaseModel):
     module_id: Optional[str] = None
     lesson_id: Optional[str] = None
     title: str
-    recording_url: str
-    notes_url: Optional[str] = None
+    recording_url: SafeLinkRequired
+    notes_url: SafeLink = None
     duration_seconds: int
     published_at: Optional[datetime] = None
     metadata: Dict[str, Any] = Field(default_factory=dict)
@@ -2425,7 +2453,7 @@ class StudyTaskResponse(BaseModel):
     chapter_name: Optional[str] = None
     recommended_resource_type: Optional[str] = None
     recommended_resource_id: Optional[str] = None
-    recommended_resource_url: Optional[str] = None
+    recommended_resource_url: SafeLink = None
     estimated_minutes: int = 0
     priority: int = 1
     status: str = "pending"
@@ -2437,7 +2465,7 @@ class StudyTaskResponse(BaseModel):
 class LmsLessonResourceBase(BaseModel):
     resource_type: str = "pdf"
     title: str
-    resource_url: Optional[str] = None
+    resource_url: SafeLink = None
     text_content: Optional[str] = None
     file_size_bytes: Optional[int] = None
     metadata: Dict[str, Any] = Field(default_factory=dict)
@@ -2451,7 +2479,7 @@ class LmsLessonResourceCreate(LmsLessonResourceBase):
 class LmsLessonResourceUpdate(BaseModel):
     resource_type: Optional[str] = None
     title: Optional[str] = None
-    resource_url: Optional[str] = None
+    resource_url: SafeLink = None
     text_content: Optional[str] = None
     file_size_bytes: Optional[int] = None
     metadata: Optional[Dict[str, Any]] = None
@@ -2474,7 +2502,7 @@ class LmsLessonBase(BaseModel):
     title: str
     description: Optional[str] = None
     lesson_type: str = "video"
-    video_url: Optional[str] = None
+    video_url: SafeLink = None
     content_text: Optional[str] = None
     duration_seconds: int = 0
     display_order: int = 1
@@ -2491,7 +2519,7 @@ class LmsLessonUpdate(BaseModel):
     title: Optional[str] = None
     description: Optional[str] = None
     lesson_type: Optional[str] = None
-    video_url: Optional[str] = None
+    video_url: SafeLink = None
     content_text: Optional[str] = None
     duration_seconds: Optional[int] = None
     display_order: Optional[int] = None
@@ -2509,7 +2537,7 @@ class LmsLessonResponse(BaseModel):
     title: str
     description: Optional[str] = None
     lesson_type: str
-    video_url: Optional[str] = None
+    video_url: SafeLink = None
     content_text: Optional[str] = None
     duration_seconds: int
     display_order: int
@@ -2560,8 +2588,8 @@ class LmsCourseBase(BaseModel):
     course_code: Optional[str] = None
     subject_id: Optional[str] = None
     batch_id: Optional[str] = None
-    thumbnail_url: Optional[str] = None
-    intro_video_url: Optional[str] = None
+    thumbnail_url: SafeLink = None
+    intro_video_url: SafeLink = None
     target_class_name: Optional[str] = None
     target_section: Optional[str] = None
     visibility: str = "batch"
@@ -2580,8 +2608,8 @@ class LmsCourseUpdate(BaseModel):
     course_code: Optional[str] = None
     subject_id: Optional[str] = None
     batch_id: Optional[str] = None
-    thumbnail_url: Optional[str] = None
-    intro_video_url: Optional[str] = None
+    thumbnail_url: SafeLink = None
+    intro_video_url: SafeLink = None
     target_class_name: Optional[str] = None
     target_section: Optional[str] = None
     visibility: Optional[str] = None
@@ -2599,8 +2627,8 @@ class LmsCourseResponse(BaseModel):
     course_code: Optional[str] = None
     subject_id: Optional[str] = None
     batch_id: Optional[str] = None
-    thumbnail_url: Optional[str] = None
-    intro_video_url: Optional[str] = None
+    thumbnail_url: SafeLink = None
+    intro_video_url: SafeLink = None
     target_class_name: Optional[str] = None
     target_section: Optional[str] = None
     visibility: str
@@ -2622,7 +2650,7 @@ class LmsAssignmentBase(BaseModel):
     lesson_id: Optional[str] = None
     title: str
     description: Optional[str] = None
-    attachment_url: Optional[str] = None
+    attachment_url: SafeLink = None
     due_at: Optional[datetime] = None
     max_score: float = 100
     status: str = "draft"
@@ -2640,7 +2668,7 @@ class LmsAssignmentUpdate(BaseModel):
     lesson_id: Optional[str] = None
     title: Optional[str] = None
     description: Optional[str] = None
-    attachment_url: Optional[str] = None
+    attachment_url: SafeLink = None
     due_at: Optional[datetime] = None
     max_score: Optional[float] = None
     status: Optional[str] = None
@@ -2652,7 +2680,7 @@ class LmsAssignmentUpdate(BaseModel):
 
 class LmsAssignmentSubmissionCreate(BaseModel):
     submission_text: Optional[str] = None
-    attachment_url: Optional[str] = None
+    attachment_url: SafeLink = None
     submission_files: List[Dict[str, Any]] = Field(default_factory=list)
     metadata: Dict[str, Any] = Field(default_factory=dict)
 
@@ -2669,7 +2697,7 @@ class LmsAssignmentSubmissionResponse(BaseModel):
     assignment_id: str
     student_id: str
     submission_text: Optional[str] = None
-    attachment_url: Optional[str] = None
+    attachment_url: SafeLink = None
     submission_files: List[Dict[str, Any]] = Field(default_factory=list)
     status: str
     score_awarded: Optional[float] = None
@@ -2690,7 +2718,7 @@ class LmsAssignmentResponse(BaseModel):
     lesson_id: Optional[str] = None
     title: str
     description: Optional[str] = None
-    attachment_url: Optional[str] = None
+    attachment_url: SafeLink = None
     due_at: Optional[datetime] = None
     max_score: float
     status: str

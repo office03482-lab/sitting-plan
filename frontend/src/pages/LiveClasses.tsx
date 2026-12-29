@@ -29,6 +29,7 @@ import {
   sortTimetableForLive,
   timetableOptionLabel,
 } from '../utils/liveClasses';
+import { safeUrl } from '@/utils/safeUrl';
 
 type BannerState = { type: 'success' | 'error' | 'warning' | 'info'; message: string } | null;
 
@@ -248,7 +249,8 @@ export default function LiveClasses() {
     if (action === 'delete' && !window.confirm(`Delete the live class for ${label}? This cannot be undone.`)) return;
     if (action === 'end' && !window.confirm(`End the live class for ${label} now? Students still in it get their time counted up to now.`)) return;
     // Open the meeting tab straight from the click, so the browser does not block it as a pop-up.
-    const meetingTab = action === 'join' && sessionItem.meeting_link ? window.open('', '_blank') : null;
+    const meetingTab = action === 'join' && safeUrl(sessionItem.meeting_link) ? window.open('', '_blank') : null;
+    if (meetingTab) meetingTab.opener = null;
     try {
       setSaving(true);
       if (action === 'start') await apiService.startLiveClass(sessionId);
@@ -257,7 +259,7 @@ export default function LiveClasses() {
       else if (action === 'leave') await apiService.leaveLiveClass(sessionId);
       else if (action === 'cancel') await apiService.cancelLiveClass(sessionId);
       else await apiService.deleteLiveClass(sessionId);
-      if (meetingTab && sessionItem.meeting_link) meetingTab.location.href = sessionItem.meeting_link;
+      if (meetingTab && safeUrl(sessionItem.meeting_link)) meetingTab.location.href = safeUrl(sessionItem.meeting_link) as string;
       const labelMap = {
         start: `Live class started for ${label}.`,
         end: `Live class ended for ${label}. Attendance is saved.`,
@@ -545,7 +547,7 @@ export default function LiveClasses() {
 
                 <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1.5 text-sm">
                   {sessionItem.meeting_link && sessionItem.status !== 'cancelled' && !canJoin ? (
-                    <a href={sessionItem.meeting_link} target="_blank" rel="noreferrer" className="flex items-center gap-1.5 font-semibold text-blue-700 hover:underline">
+                    <a href={safeUrl(sessionItem.meeting_link)} target="_blank" rel="noreferrer" className="flex items-center gap-1.5 font-semibold text-blue-700 hover:underline">
                       <LinkIcon className="h-4 w-4" /> Open meeting link
                     </a>
                   ) : null}
@@ -553,12 +555,12 @@ export default function LiveClasses() {
                     <span className="text-xs font-medium text-amber-700">No meeting link yet. Schedule again with a link to add one.</span>
                   ) : null}
                   {sessionItem.recording_url ? (
-                    <a href={sessionItem.recording_url} target="_blank" rel="noreferrer" className="flex items-center gap-1.5 font-semibold text-emerald-700 hover:underline">
+                    <a href={safeUrl(sessionItem.recording_url)} target="_blank" rel="noreferrer" className="flex items-center gap-1.5 font-semibold text-emerald-700 hover:underline">
                       <Video className="h-4 w-4" /> View recording
                     </a>
                   ) : null}
                   {sessionItem.notes_url ? (
-                    <a href={sessionItem.notes_url} target="_blank" rel="noreferrer" className="flex items-center gap-1.5 font-semibold text-violet-700 hover:underline">
+                    <a href={safeUrl(sessionItem.notes_url)} target="_blank" rel="noreferrer" className="flex items-center gap-1.5 font-semibold text-violet-700 hover:underline">
                       <LinkIcon className="h-4 w-4" /> Download notes
                     </a>
                   ) : null}
@@ -637,7 +639,7 @@ export default function LiveClasses() {
                             event.target.value = '';
                             if (file) void handleRecordingAssetUpload(sessionItem.id, 'recording', file);
                           }} />
-                        {recordingForm.recording_url ? <a href={recordingForm.recording_url} target="_blank" rel="noreferrer" className="mt-2 inline-block text-sm font-semibold text-violet-700">Preview: {recordingForm.recording_file_name || 'recording'}</a> : null}
+                        {recordingForm.recording_url ? <a href={safeUrl(recordingForm.recording_url)} target="_blank" rel="noreferrer" className="mt-2 inline-block text-sm font-semibold text-violet-700">Preview: {recordingForm.recording_file_name || 'recording'}</a> : null}
                         {uploadingAssetKey === `${sessionItem.id}-recording` ? <p className="mt-2 text-xs text-slate-500">Uploading... {uploadProgress[`${sessionItem.id}-recording`] || 0}%</p> : null}
                       </div>
                       <div className="rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm">
@@ -648,7 +650,7 @@ export default function LiveClasses() {
                             event.target.value = '';
                             if (file) void handleRecordingAssetUpload(sessionItem.id, 'notes', file);
                           }} />
-                        {recordingForm.notes_url ? <a href={recordingForm.notes_url} target="_blank" rel="noreferrer" className="mt-2 inline-block text-sm font-semibold text-violet-700">Preview: {recordingForm.notes_file_name || 'notes'}</a> : null}
+                        {recordingForm.notes_url ? <a href={safeUrl(recordingForm.notes_url)} target="_blank" rel="noreferrer" className="mt-2 inline-block text-sm font-semibold text-violet-700">Preview: {recordingForm.notes_file_name || 'notes'}</a> : null}
                         {uploadingAssetKey === `${sessionItem.id}-notes` ? <p className="mt-2 text-xs text-slate-500">Uploading... {uploadProgress[`${sessionItem.id}-notes`] || 0}%</p> : null}
                       </div>
                     </div>

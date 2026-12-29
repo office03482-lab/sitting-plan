@@ -56,6 +56,8 @@ from app.services.supabase_account_security import (
     set_account_enabled,
     update_user_permissions,
 )
+from app.services import account_guard
+
 router = APIRouter(prefix="/api/account-security", tags=["Account Security"])
 
 
@@ -307,7 +309,7 @@ def api_sign_in_verify_code(payload: SignInCodeRequest, request: Request, db: Se
 def api_reset_two_step(
     profile_id: str,
     tenant: TenantContext = Depends(get_tenant_context),
-    _: User = Depends(require_access_control_user),
+    user: User = Depends(require_access_control_user),
     actor: dict = Depends(get_authenticated_actor_context),
 ) -> dict[str, Any]:
     """For a staff member who lost their phone: removes their authenticator so that, at the next
@@ -324,6 +326,8 @@ def api_reset_two_step(
     )
     if not member:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="This person is not a member of your school")
+    # The authenticator is global: never for a login of another school or a platform admin.
+    account_guard.assert_may_change_account(user, profile_id, tenant.school_id, credentials=True, supabase=admin)
     headers = {"apikey": settings.supabase_service_role_key or "", "Authorization": f"Bearer {settings.supabase_service_role_key or ''}"}
     base = f"{(settings.supabase_url or '').rstrip('/')}/auth/v1/admin/users/{profile_id}"
     try:
@@ -567,10 +571,11 @@ def api_update_user_permissions(
     payload: dict[str, Any] = Body(default_factory=dict),
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict[str, Any] = Depends(get_authenticated_actor_context),
-    _: User = Depends(require_access_control_user),
+    user: User = Depends(require_access_control_user),
 ):
     payload = _ensure_dict_payload(payload)
     school_id = tenant.school_id
+    account_guard.assert_may_change_account(user, profile_id, school_id, credentials=False)
     return update_user_permissions(
         school_id,
         profile_id,
@@ -588,10 +593,11 @@ def api_reset_user_permissions_to_template(
     payload: dict[str, Any] = Body(default_factory=dict),
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict[str, Any] = Depends(get_authenticated_actor_context),
-    _: User = Depends(require_access_control_user),
+    user: User = Depends(require_access_control_user),
 ):
     payload = _ensure_dict_payload(payload)
     school_id = tenant.school_id
+    account_guard.assert_may_change_account(user, profile_id, school_id, credentials=False)
     return reset_user_permissions_to_template(
         school_id,
         profile_id,

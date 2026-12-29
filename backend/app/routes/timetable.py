@@ -51,6 +51,7 @@ from app.services.supabase_timetable import (
     update_timetable_entry as update_timetable_entry_supabase,
 )
 from app.utils.dashboard_tracing import begin_dashboard_request, finish_dashboard_request
+from app.utils.spreadsheet_safety import neutralize_workbook, safe_csv_dict, safe_csv_row
 
 router = APIRouter()
 utility_router = APIRouter()
@@ -565,6 +566,7 @@ def create_timetable_excel(entries: list[TimetableView], view_by: str, session_m
         worksheet.column_dimensions[column].width = width
 
     buffer = BytesIO()
+    neutralize_workbook(workbook)
     workbook.save(buffer)
     buffer.seek(0)
     return buffer
@@ -1020,6 +1022,7 @@ def download_timetable_template():
     ws.column_dimensions["H"].width = 20
     ws.column_dimensions["I"].width = 12
     stream = BytesIO()
+    neutralize_workbook(wb)
     wb.save(stream)
     stream.seek(0)
     return StreamingResponse(

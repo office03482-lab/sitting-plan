@@ -1,6 +1,8 @@
 """Centralized auth abuse protection, auditing, OTP, and refresh token handling."""
 from __future__ import annotations
 
+import logging
+
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import json
@@ -259,6 +261,8 @@ def register_failure(
 ) -> None:
     capabilities = _get_schema_capabilities(db)
     if not capabilities.has_auth_throttles:
+        # Wrong passwords are then not counted at all: say so loudly instead of silently.
+        logging.getLogger(__name__).error("auth.throttle_table_missing: sign-in failures are not being limited")
         return
     now = utcnow()
     lockout_until = now + timedelta(minutes=settings.auth_lockout_minutes)

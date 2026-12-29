@@ -531,7 +531,7 @@ export default function HostelManagement() {
   const handleExportReport = async (format: 'pdf' | 'excel' | 'csv') => {
     try {
       const res = await apiService.exportHostelReport({ report_type: reportType, export_format: format, school_id: effectiveSchoolId });
-      const blob = new Blob([res.data], { type: res.headers['content-type'] || 'application/octet-stream' });
+      const blob = new Blob([res.data], { type: String(res.headers['content-type'] || 'application/octet-stream') });
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;

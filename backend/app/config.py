@@ -1,4 +1,5 @@
 """Application configuration."""
+import os
 from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -217,6 +218,11 @@ class Settings(BaseSettings):
             if self.environment == "production":
                 raise ValueError("DATABASE_URL must be set in production.")
             self.database_url = f"sqlite:///{DEFAULT_DEV_DB_PATH.as_posix()}"
+
+        # On Render the server is always the live one: never with development defaults
+        # (a guessable JWT secret, debug on, API docs open).
+        if os.environ.get("RENDER") and self.environment != "production":
+            raise ValueError("ENVIRONMENT must be 'production' on Render.")
 
         if not self.jwt_secret:
             if self.environment == "production":

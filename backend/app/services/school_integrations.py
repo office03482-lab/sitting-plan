@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import ipaddress
+import socket
 from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import urlparse
@@ -74,6 +76,18 @@ def _check_provider(provider: str) -> str:
     return key
 
 
+def _private_host(host: str) -> bool:
+    try:
+        addresses = {info[4][0] for info in socket.getaddrinfo(host, None)}
+    except OSError:
+        return True
+    for address in addresses:
+        ip = ipaddress.ip_address(address.split("%")[0])
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast or ip.is_unspecified:
+            return True
+    return False
+
+
 def clean_base_url(value: str | None) -> str | None:
     """https link of the other app; http only for a local copy on this computer."""
     text = str(value or "").strip().rstrip("/")
@@ -94,6 +108,10 @@ def clean_base_url(value: str | None) -> str | None:
         raise HTTPException(status_code=400, detail="The app link must start with https://")
     if parsed.username or parsed.password or parsed.query or parsed.fragment:
         raise HTTPException(status_code=400, detail="Enter only the app link, without a login, ? or #.")
+    # On the live server the other app must be on the internet, never this server's own
+    # network (loopback, private, link-local, metadata addresses).
+    if settings.is_production and _private_host(host):
+        raise HTTPException(status_code=400, detail="The app link must be a public internet address.")
     path = parsed.path.rstrip("/")
     return f"{parsed.scheme}://{parsed.netloc}{path}"
 

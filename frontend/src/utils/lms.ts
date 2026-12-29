@@ -1,5 +1,7 @@
 /** Learning Hub helpers: video URLs, due dates, submission payloads, progress maths. */
 
+import { safeUrl } from './safeUrl';
+
 export type VideoSource = { kind: 'file' | 'embed'; src: string };
 
 const VIDEO_FILE_PATTERN = /\.(mp4|webm|mov|m4v)(\?|#|$)/i;
@@ -10,14 +12,15 @@ const VIDEO_FILE_PATTERN = /\.(mp4|webm|mov|m4v)(\?|#|$)/i;
  * inside an iframe, so they are turned into their embed address.
  */
 export function videoSource(rawUrl?: string | null): VideoSource | null {
-  const url = String(rawUrl || '').trim();
+  // Only http(s) or this app's own paths: a "javascript:" link in an iframe would run in the app.
+  const url = safeUrl(rawUrl);
   if (!url) return null;
   if (VIDEO_FILE_PATTERN.test(url)) return { kind: 'file', src: url };
   let parsed: URL;
   try {
-    parsed = new URL(url);
+    parsed = new URL(url, globalThis.location?.origin ?? 'http://localhost');
   } catch {
-    return { kind: 'embed', src: url };
+    return null;
   }
   const host = parsed.hostname.replace(/^www\.|^m\./, '').toLowerCase();
   if (host === 'youtu.be') {

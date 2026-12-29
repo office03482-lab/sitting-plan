@@ -115,6 +115,12 @@ except ImportError:
 if settings.tenant_context_enabled:
     app.add_middleware(TenantContextMiddleware)
 
+# Requests bigger than their route ever needs are refused before they are read
+# (added before CORS, so the 413 still carries CORS headers).
+from app.middleware.body_limit import BodySizeLimitMiddleware  # noqa: E402
+
+app.add_middleware(BodySizeLimitMiddleware)
+
 # Add CORS middleware (strict configuration)
 app.add_middleware(
     CORSMiddleware,

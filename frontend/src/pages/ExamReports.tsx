@@ -6,6 +6,7 @@ import { useAuth } from '@/contexts/AuthProvider';
 import { useEffectiveSchoolId } from '@hooks/useEffectiveSchoolId';
 import { apiService, getRequestErrorMessage } from '@services/api';
 import type { ExamReportItem, ExamReportsResponse } from '@types';
+import { csvCell } from '@/utils/csvCell';
 
 type SourceFilter = 'all' | 'online' | 'offline' | 'exam_test';
 
@@ -20,7 +21,7 @@ const fmtDate = (value: string | null) => {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
 };
 
-const csvField = (value: unknown) => `"${String(value ?? '').replace(/"/g, '""')}"`;
+const csvField = csvCell;
 
 function detailLink(item: ExamReportItem): string | null {
   if (item.source === 'offline') return `/offline-exams/details/${item.id}`;

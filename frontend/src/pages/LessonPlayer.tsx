@@ -17,6 +17,7 @@ import { useAuth } from '@/contexts/AuthProvider';
 import { apiService, getRequestErrorMessage } from '@services/api';
 import type { LmsLesson, LmsProgressDashboard } from '@types';
 import { clampPercent, formatDuration, videoSource } from '@/utils/lms';
+import { safeUrl } from '@/utils/safeUrl';
 
 export default function LessonPlayer() {
   const { id = '' } = useParams();
@@ -157,7 +158,7 @@ export default function LessonPlayer() {
             </div>
           ) : null}
           {video?.kind === 'embed' && lesson.video_url ? (
-            <a href={lesson.video_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-700 hover:text-indigo-900">
+            <a href={safeUrl(lesson.video_url)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-700 hover:text-indigo-900">
               <ExternalLink size={12} /> Video not loading? Open it in a new tab
             </a>
           ) : null}
@@ -180,7 +181,7 @@ export default function LessonPlayer() {
                       <Pill tone="violet">{resource.resource_type}</Pill>
                     </div>
                     {resource.resource_url ? (
-                      <a href={resource.resource_url} target="_blank" rel="noreferrer" className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-indigo-600 px-3 py-2 text-xs font-semibold text-white hover:bg-indigo-500">
+                      <a href={safeUrl(resource.resource_url)} target="_blank" rel="noreferrer" className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-indigo-600 px-3 py-2 text-xs font-semibold text-white hover:bg-indigo-500">
                         {resource.is_downloadable ? <Download size={14} /> : <ExternalLink size={14} />}
                         {resource.is_downloadable ? 'Download' : 'Open'}
                       </a>

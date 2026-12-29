@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 import mimetypes
 from pathlib import Path
 from uuid import uuid4
@@ -108,6 +110,19 @@ UPLOAD_BUCKETS: dict[str, dict[str, Any]] = {
 }
 
 
+def _safe_folder(folder: str) -> str:
+    """A folder name from the caller: letters, digits, - and _ in each part; never "..".
+
+    The file always stays under the school's own folder.
+    """
+    parts = []
+    for part in str(folder).replace("\\", "/").split("/"):
+        cleaned = re.sub(r"[^A-Za-z0-9_-]", "_", part.strip())[:60]
+        if cleaned and cleaned.strip("_"):
+            parts.append(cleaned)
+    return "/".join(parts[:4]) or "files"
+
+
 def _storage():
     return get_supabase_admin_client().storage
 
@@ -164,7 +179,7 @@ async def upload_file_to_supabase_storage(
     config = UPLOAD_BUCKETS[category]
 
     bucket = str(config["bucket"])
-    path_prefix = folder.strip("/").replace("\\", "/") if folder else category
+    path_prefix = _safe_folder(folder) if folder else category
     storage_path = f"{school_id}/{path_prefix}/{uuid4().hex}-{original_name}"
 
     try:

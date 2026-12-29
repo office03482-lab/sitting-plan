@@ -7,6 +7,7 @@ from typing import Any, Dict, List, Tuple
 import openpyxl
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.workbook import Workbook
+from app.utils.spreadsheet_safety import neutralize_workbook, safe_csv_dict, safe_csv_row
 
 STAFF_TEMPLATE_HEADERS = [
     "STAFF TYPE",
@@ -269,6 +270,7 @@ def create_staff_excel_template() -> BytesIO:
         worksheet.column_dimensions[column].width = min(max_length + 2, 28)
 
     output = BytesIO()
+    neutralize_workbook(workbook)
     workbook.save(output)
     output.seek(0)
     return output

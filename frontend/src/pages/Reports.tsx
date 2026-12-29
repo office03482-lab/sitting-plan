@@ -15,6 +15,7 @@ import {
 } from '../services/api';
 import { useRefDataStore } from '@store/referenceData';
 import type { Student, Teacher } from '../types';
+import { csvCell } from '@/utils/csvCell';
 
 const getRequestErrorMessage = (error: any, fallback: string) =>
   getSharedRequestErrorMessage(error, fallback);
@@ -23,7 +24,7 @@ const getRequestErrorMessage = (error: any, fallback: string) =>
 const cell = (value: unknown) => (value === undefined || value === null ? '' : String(value).trim());
 
 /** One CSV field: quotes doubled so a name with a comma or quote stays in its column. */
-const csvField = (value: unknown) => `"${cell(value).replace(/"/g, '""')}"`;
+const csvField = (value: unknown) => csvCell(cell(value));
 
 const todayStamp = () => {
   const now = new Date();

@@ -27,6 +27,7 @@ import { apiService, getRequestErrorMessage } from '@services/api';
 import { useRefDataStore } from '@store/referenceData';
 import type { LmsCourse } from '@types';
 import { courseDeleteMessage } from '@/utils/lms';
+import { safeUrl } from '@/utils/safeUrl';
 
 type BatchOption = { id: string; name: string };
 
@@ -471,7 +472,7 @@ export default function Courses() {
                 <div className="mt-auto flex flex-wrap gap-2 pt-5">
                   <Link to={`/course/${course.id}`} className={primaryButton}>Open Course</Link>
                   {course.intro_video_url ? (
-                    <a href={course.intro_video_url} target="_blank" rel="noreferrer" className={secondaryButton}>
+                    <a href={safeUrl(course.intro_video_url)} target="_blank" rel="noreferrer" className={secondaryButton}>
                       <PlayCircle size={16} /> Intro
                     </a>
                   ) : null}

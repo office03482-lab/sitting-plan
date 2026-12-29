@@ -93,6 +93,7 @@ from app.services.supabase_attendance import (
 from app.services.bulk_action_requests import create_bulk_action_request, is_platform_admin_user
 from app.utils.dashboard_tracing import begin_dashboard_request, finish_dashboard_request
 import logging
+from app.utils.spreadsheet_safety import neutralize_workbook, safe_csv_dict, safe_csv_row
 
 logger = logging.getLogger(__name__)
 
@@ -460,6 +461,7 @@ def build_excel(rows: List[Dict[str, object]], sheet_name: str) -> BytesIO:
         sheet.append(["message"])
         sheet.append(["No records found"])
     buffer = BytesIO()
+    neutralize_workbook(workbook)
     workbook.save(buffer)
     buffer.seek(0)
     return buffer
@@ -1504,7 +1506,7 @@ async def export_report(
             writer = csv.DictWriter(text_buffer, fieldnames=headers, extrasaction="ignore")
             writer.writeheader()
             for row in rows:
-                writer.writerow({header: row.get(header, "") for header in headers})
+                writer.writerow(safe_csv_dict({header: row.get(header, "") for header in headers}))
         else:
             writer = csv.writer(text_buffer)
             writer.writerow(["message"])

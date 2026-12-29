@@ -15,6 +15,7 @@ from openpyxl import Workbook
 
 from app.services.supabase_admin import get_supabase_admin_client
 from app.utils.roles import effective_role_of_row
+from app.utils.spreadsheet_safety import neutralize_workbook, safe_csv_dict, safe_csv_row
 
 logger = logging.getLogger(__name__)
 
@@ -2068,6 +2069,7 @@ def create_credentials_workbook(rows: list[dict[str, Any]]) -> bytes:
             ]
         )
     buffer = io.BytesIO()
+    neutralize_workbook(workbook)
     workbook.save(buffer)
     return buffer.getvalue()
 

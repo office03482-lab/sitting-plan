@@ -29,6 +29,7 @@ import { apiService, getRequestErrorMessage } from '@services/api';
 import { Hero, heroButton, inputClass, SkeletonCards, StatCard } from '@/components/exams/ExamUi';
 import { optionDisplayText, resolveCorrectOptionIds } from '@/utils/examinations';
 import MathText from '@components/MathText';
+import { csvCell } from '@/utils/csvCell';
 
 type BankOption = {
   id?: string;
@@ -155,7 +156,7 @@ function createExportRows(items: BankQuestion[]): string {
   ];
 
   return rows
-    .map((row) => row.map((cell) => `"${String(cell).replaceAll('"', '""')}"`).join(','))
+    .map((row) => row.map(csvCell).join(','))
     .join('\n');
 }
 

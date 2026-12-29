@@ -32,6 +32,7 @@ import {
 import { apiService, getRequestErrorMessage } from '@services/api';
 import { useEffectiveSchoolId } from '@hooks/useEffectiveSchoolId';
 import { useRefDataStore } from '@store/referenceData';
+import { csvCell } from '@/utils/csvCell';
 
 /* ── types ──────────────────────────────────────────────────────────────── */
 
@@ -1209,7 +1210,7 @@ const PaymentsSection = ({ refreshKey, openReceipt }: { refreshKey: number; open
   const total = shown.filter((row) => row.status !== 'reversed').reduce((sum, row) => sum + row.amount, 0);
 
   const exportCsv = () => {
-    const cell = (value: unknown) => `"${String(value ?? '').replace(/"/g, '""')}"`;
+    const cell = csvCell;
     const lines = [
       ['Receipt', 'Date', 'Student', 'Batch', 'For', 'Amount', 'Paid by', 'Reference', 'Status'].map(cell).join(','),
       ...shown.map((row) => [row.receipt_base, row.payment_date, row.student_name, row.batch_name, row.items.join('; '), row.amount, METHODS[row.method] || row.method, row.reference, row.status === 'reversed' ? 'Cancelled' : 'Received'].map(cell).join(',')),

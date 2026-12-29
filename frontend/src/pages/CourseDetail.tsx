@@ -57,6 +57,7 @@ import {
   moduleDeleteMessage,
   nextDisplayOrder,
 } from '@/utils/lms';
+import { safeUrl } from '@/utils/safeUrl';
 
 type LessonResourceDraft = {
   title: string;
@@ -688,7 +689,7 @@ export default function CourseDetail() {
         actions={
           <>
             {course.intro_video_url ? (
-              <a href={course.intro_video_url} target="_blank" rel="noreferrer" className={heroButton}>
+              <a href={safeUrl(course.intro_video_url)} target="_blank" rel="noreferrer" className={heroButton}>
                 <PlayCircle size={16} /> Intro video
               </a>
             ) : null}
@@ -901,7 +902,7 @@ export default function CourseDetail() {
                               <input type="file" accept={config.accept} className="hidden" onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void uploadLessonResourceFile(index, file, resource.resource_type); }} />
                             </label>
                             {resource.resource_url ? (
-                              <a href={resource.resource_url} target="_blank" rel="noreferrer" className="mt-1 inline-block text-xs font-semibold text-indigo-700 hover:text-indigo-900">Preview uploaded file</a>
+                              <a href={safeUrl(resource.resource_url)} target="_blank" rel="noreferrer" className="mt-1 inline-block text-xs font-semibold text-indigo-700 hover:text-indigo-900">Preview uploaded file</a>
                             ) : null}
                             {uploadingKey === `lesson-resource-${index}` ? <UploadProgress percent={uploadProgress[`lesson-resource-${index}`] || 0} /> : null}
                           </>
@@ -972,7 +973,7 @@ export default function CourseDetail() {
                   <p className="mt-1 text-xs text-slate-500">PDF, DOCX, ZIP or image, up to 100 MB.</p>
                   {assignmentForm.attachment_url ? (
                     <span className="mt-1 flex items-center gap-3">
-                      <a href={assignmentForm.attachment_url} target="_blank" rel="noreferrer" className="text-xs font-semibold text-indigo-700 hover:text-indigo-900">Preview uploaded file</a>
+                      <a href={safeUrl(assignmentForm.attachment_url)} target="_blank" rel="noreferrer" className="text-xs font-semibold text-indigo-700 hover:text-indigo-900">Preview uploaded file</a>
                       <button type="button" className="text-xs font-semibold text-rose-600 hover:text-rose-800" onClick={() => setAssignmentForm({ ...assignmentForm, attachment_url: '' })}>Remove</button>
                     </span>
                   ) : null}
@@ -1053,7 +1054,7 @@ export default function CourseDetail() {
                               <Upload size={16} /> {resource.url ? 'Replace file' : 'Upload file'}
                               <input type="file" accept={ASSIGNMENT_ACCEPT} className="hidden" onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void uploadAssignmentReferenceFile(index, file); }} />
                             </label>
-                            {resource.url ? <a href={resource.url} target="_blank" rel="noreferrer" className="mt-1 inline-block text-xs font-semibold text-indigo-700 hover:text-indigo-900">Preview uploaded file</a> : null}
+                            {resource.url ? <a href={safeUrl(resource.url)} target="_blank" rel="noreferrer" className="mt-1 inline-block text-xs font-semibold text-indigo-700 hover:text-indigo-900">Preview uploaded file</a> : null}
                             {uploadingKey === `assignment-reference-${index}` ? <UploadProgress percent={uploadProgress[`assignment-reference-${index}`] || 0} /> : null}
                           </>
                         )}
@@ -1226,7 +1227,7 @@ export default function CourseDetail() {
                     {assignment.attachment_url || assignment.reference_files?.length ? (
                       <div className="mt-3 flex flex-wrap gap-2">
                         {assignment.attachment_url ? (
-                          <a href={assignment.attachment_url} target="_blank" rel="noreferrer" className="rounded-lg bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-100">Question file</a>
+                          <a href={safeUrl(assignment.attachment_url)} target="_blank" rel="noreferrer" className="rounded-lg bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-100">Question file</a>
                         ) : null}
                         {assignment.reference_files.map((file, index) => (
                           <a key={`${assignment.id}-file-${index}`} href={String(file.url || '#')} target="_blank" rel="noreferrer" className="rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-200">

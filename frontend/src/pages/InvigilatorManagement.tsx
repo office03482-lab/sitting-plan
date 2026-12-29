@@ -5,6 +5,7 @@ import { useAuth } from '@/contexts/AuthProvider';
 import { useRefDataStore } from '@store/referenceData';
 import { useEffectiveSchoolId } from '@hooks/useEffectiveSchoolId';
 import type { Teacher, Invigilator, RoomInvigilator, Room } from '@types';
+import { csvCell } from '@/utils/csvCell';
 
 type StaffType = 'teaching' | 'non_teaching';
 
@@ -285,7 +286,7 @@ export default function InvigilatorManagement() {
         row.notes,
         row.assigned_on,
       ]
-        .map((value) => `"${String(value ?? '').replace(/"/g, '""')}"`)
+        .map(csvCell)
         .join(',')
     );
     downloadFile([headers.join(','), ...rows].join('\n'), 'invigilator-room-assignments.csv', 'text/csv;charset=utf-8;');

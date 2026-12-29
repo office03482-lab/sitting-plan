@@ -33,6 +33,7 @@ import {
   type SubmissionDraft,
   type SubmissionFileDraft,
 } from '@/utils/lms';
+import { safeUrl } from '@/utils/safeUrl';
 
 const SUBMISSION_ACCEPT = '.pdf,.docx,.zip,image/png,image/jpeg,image/webp';
 
@@ -313,7 +314,7 @@ export default function LmsAssignments() {
                 {assignment.attachment_url || assignment.reference_files?.length ? (
                   <div className="mt-4 flex flex-wrap gap-2">
                     {assignment.attachment_url ? (
-                      <a href={assignment.attachment_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded-lg bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100">
+                      <a href={safeUrl(assignment.attachment_url)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded-lg bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100">
                         <FileText size={14} /> Question file
                       </a>
                     ) : null}

@@ -596,8 +596,9 @@ def _resolve_authorization_header(request: Request, di_header: Optional[str]) ->
     logger.info(
         "auth.header_resolve",
         extra={
-            "di_value_preview": di[:50] if di else "(empty)",
-            "raw_value_preview": raw[:50] if raw else "(empty)",
+            # Never the token itself: only whether it is there and its scheme.
+            "di_scheme": di.split(" ", 1)[0][:10] if di else "(empty)",
+            "raw_scheme": raw.split(" ", 1)[0][:10] if raw else "(empty)",
             "di_present": bool(di),
             "raw_present": bool(raw),
             "match": di == raw,
@@ -645,7 +646,8 @@ def get_authenticated_user(
             extra={
                 "path": str(request.url.path),
                 "method": request.method,
-                "all_headers": {k: v[:60] for k, v in request.headers.items()},
+                # Header names only: values may hold cookies or tokens.
+                "header_names": sorted(request.headers.keys()),
             },
         )
         raise HTTPException(

@@ -5,6 +5,7 @@ import { BellRing, Loader2, Radio } from 'lucide-react';
 import { apiService, getRequestErrorMessage } from '@services/api';
 import type { LiveClassSession } from '@types';
 import { localDateKey, pickLiveClassAlerts, sessionTimeLabel } from '../../utils/liveClasses';
+import { safeUrl } from '@/utils/safeUrl';
 
 const REFRESH_MS = 60_000;
 
@@ -50,11 +51,12 @@ export default function LiveClassAlerts({
 
   const join = async (session: LiveClassSession) => {
     // Open the meeting tab straight from the click so the browser does not block it.
-    const meetingTab = session.meeting_link ? window.open('', '_blank') : null;
+    const meetingTab = safeUrl(session.meeting_link) ? window.open('', '_blank') : null;
+    if (meetingTab) meetingTab.opener = null;
     try {
       setJoiningId(session.id);
       await apiService.joinLiveClass(session.id);
-      if (meetingTab && session.meeting_link) meetingTab.location.href = session.meeting_link;
+      if (meetingTab && safeUrl(session.meeting_link)) meetingTab.location.href = safeUrl(session.meeting_link) as string;
       setMessage({ type: 'success', text: session.meeting_link ? 'You joined the class. The meeting opened in a new tab.' : 'You joined the class.' });
       onJoined?.();
     } catch (error) {
