@@ -285,12 +285,12 @@ def student_tests(school_id: str, profile_id: str) -> dict[str, Any]:
     return {"enabled": True, "tests": tests or []}
 
 
-def login_link(school_id: str, profile_id: str) -> dict[str, Any]:
+def login_link(school_id: str, profile_id: str, return_url: str | None = None) -> dict[str, Any]:
     student_id = _student_id(school_id, profile_id)
-    answer = _call(
-        _connection(school_id), "POST", "/integrations/sitting-plan/login-link",
-        json={"school_code": school_code(school_id), "student_external_id": student_id},
-    )
+    body: dict[str, Any] = {"school_code": school_code(school_id), "student_external_id": student_id}
+    if return_url:
+        body["return_url"] = return_url
+    answer = _call(_connection(school_id), "POST", "/integrations/sitting-plan/login-link", json=body)
     url = str(answer.get("url") or "")
     if not url.startswith(("https://", "http://localhost", "http://127.0.0.1")):
         raise HTTPException(status_code=502, detail="Exam Test sent a link that cannot be opened.")

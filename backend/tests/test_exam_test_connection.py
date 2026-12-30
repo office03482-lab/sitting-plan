@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
 import pytest
 from fastapi import HTTPException
+from starlette.requests import Request
 
+from app.config import settings
+from app.routes import exam_test as exam_test_route
 from app.services import exam_reports, exam_test_connection as et
 
 
@@ -190,6 +194,43 @@ def test_login_link_must_be_a_safe_link(setup):
     with pytest.raises(HTTPException) as err:
         et.login_link("A", "p-unknown")
     assert err.value.status_code == 403
+
+
+def test_login_link_forwards_the_optional_return_page(setup):
+    _, sent, answers = setup
+    answers["/integrations/sitting-plan/login-link"] = {"url": "https://exam.example/sitting-plan-login#ticket=abc"}
+
+    et.login_link("A", "p1", return_url="https://sitting-plan.example/online-tests")
+
+    assert sent[-1][2] == {
+        "school_code": "ACS001",
+        "student_external_id": "s1",
+        "return_url": "https://sitting-plan.example/online-tests",
+    }
+
+
+def test_open_link_returns_only_to_a_configured_sitting_plan_origin(monkeypatch):
+    monkeypatch.setattr(settings, "cors_origins", ["https://sitting-plan-frontend.onrender.com"])
+    sent = []
+    monkeypatch.setattr(
+        exam_test_route.exam_test,
+        "login_link",
+        lambda school_id, profile_id, return_url=None: sent.append((school_id, profile_id, return_url)) or {"url": "exam"},
+    )
+
+    def open_from(origin):
+        request = Request({"type": "http", "headers": [(b"origin", origin.encode())]})
+        return exam_test_route.api_open(
+            request, SimpleNamespace(school_id="school-a"), {"profile_id": "profile-a"}, None
+        )
+
+    open_from("https://sitting-plan-frontend.onrender.com")
+    open_from("https://attacker.example")
+
+    assert sent == [
+        ("school-a", "profile-a", "https://sitting-plan-frontend.onrender.com/online-tests"),
+        ("school-a", "profile-a", None),
+    ]
 
 
 def test_clear_messages_from_exam_test():

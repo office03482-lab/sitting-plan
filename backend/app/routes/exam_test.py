@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
 
+from app.config import settings
 from app.middleware.auth import get_authenticated_actor_context, get_authenticated_user, require_permissions
 from app.middleware.tenant_context import TenantContext, get_tenant_context
 from app.models import User
@@ -84,8 +85,13 @@ def api_my_tests(
 
 @router.post("/my-tests/open")
 def api_open(
+    request: Request,
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
     _: User = Depends(require_student),
 ):
-    return exam_test.login_link(tenant.school_id, _profile_id(actor))
+    # Where Exam Test sends the student back (its "Back to Sitting Plan" and logout): this
+    # app's own page, and only for an address this app is served from.
+    origin = (request.headers.get("origin") or "").rstrip("/")
+    return_url = f"{origin}/online-tests" if origin in {str(item).rstrip("/") for item in settings.cors_origins} else None
+    return exam_test.login_link(tenant.school_id, _profile_id(actor), return_url=return_url)
