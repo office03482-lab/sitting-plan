@@ -1588,7 +1588,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           ]);
         }
         try {
-          await supabase.auth.signOut();
+          // This device only: the same account signed in elsewhere (other staff, other
+          // devices) stays signed in.
+          await supabase.auth.signOut({ scope: 'local' });
         } catch {
           // Best-effort Supabase signOut
         }
