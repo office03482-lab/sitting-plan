@@ -1423,7 +1423,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const failSignIn = async (error: any): Promise<never> => {
     if (error?.code === 'session_limit_exceeded') {
       try {
-        await supabase.auth.signOut();
+        // Only this refused login: the account's other logins (other devices) stay signed in.
+        await supabase.auth.signOut({ scope: 'local' });
       } catch {
         // ignore sign-out cleanup failure
       }

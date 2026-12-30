@@ -286,13 +286,44 @@ function clearStoredSupabaseSession() {
 }
 
 let authResetInProgress = false;
+const AUTH_REFRESH_TRIED_KEY = 'auth-refresh-tried-at';
 
-function handleInvalidAuthenticationToken(sessionTerminated = false) {
+/**
+ * Whether this browser's Supabase login is still good. A token the server refuses is first
+ * renewed once; when that fails (the login was ended elsewhere: "session_not_found"), or it
+ * was already tried a moment ago, the login kept in this browser is dropped. Otherwise the
+ * login page would find it, send the user back, get refused again, and loop.
+ */
+async function supabaseLoginStillValid(): Promise<boolean> {
+  try {
+    const last = Number(sessionStorage.getItem(AUTH_REFRESH_TRIED_KEY) || 0);
+    if (Date.now() - last < 60_000) return false;
+    sessionStorage.setItem(AUTH_REFRESH_TRIED_KEY, String(Date.now()));
+    const { supabase } = await import('@/lib/supabase');
+    const { data, error } = await supabase.auth.refreshSession();
+    return !error && Boolean(data?.session);
+  } catch {
+    return false;
+  }
+}
+
+async function dropSupabaseLogin() {
+  clearStoredSupabaseSession();
+  try {
+    const { supabase } = await import('@/lib/supabase');
+    // This browser only: other devices keep their own login.
+    await supabase.auth.signOut({ scope: 'local' });
+  } catch {
+    // best-effort cleanup
+  }
+}
+
+async function handleInvalidAuthenticationToken(sessionTerminated = false) {
   if (authResetInProgress) return;
   authResetInProgress = true;
   clearPersistedAuthArtifacts();
-  if (sessionTerminated) {
-    clearStoredSupabaseSession();
+  if (sessionTerminated || !(await supabaseLoginStillValid())) {
+    await dropSupabaseLogin();
   }
   try {
     window.dispatchEvent(new CustomEvent('app:auth-invalidated', { detail: { reason: 'invalid_token' } }));
@@ -447,7 +478,7 @@ class ApiService {
       (response) => response,
       async (error) => {
         if (isInvalidAuthenticationTokenError(error)) {
-          handleInvalidAuthenticationToken(isSessionTerminatedError(error));
+          void handleInvalidAuthenticationToken(isSessionTerminatedError(error));
           return Promise.reject(error);
         }
 
