@@ -497,6 +497,18 @@ async function buildAppUserFromSession(
       throw new Error('No active student account found for this user.');
     }
 
+    // The student's own role in their school gives their menu (Courses, Assignments, Tests).
+    // Without it every stop but Home, Feed and About Us stayed hidden.
+    const studentMembership = membershipList.find((item) => item.school_id === studentData.school_id);
+    let studentPermissions: string[] = [];
+    if (studentMembership?.role_id) {
+      try {
+        studentPermissions = await fetchRolePermissions(studentMembership.role_id);
+      } catch (permissionError) {
+        console.warn('[auth-memberships] student permissions could not be read', permissionError);
+      }
+    }
+
     return {
       id: profile.id,
       email: profile.email || session.user.email || '',
@@ -504,7 +516,7 @@ async function buildAppUserFromSession(
       role: 'student' as const,
       role_key: 'student',
       user_type: 'student' as const,
-      permissions: [],
+      permissions: studentPermissions,
       school_id: studentData.school_id,
       membership_id: undefined,
       default_school_id: profile.default_school_id,
