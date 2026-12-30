@@ -473,39 +473,59 @@ def create_room_assignment(school_id: str, payload: dict[str, Any]) -> dict[str,
 
     get_invigilator(school_id, invigilator_id)
 
-    existing_resp = _execute_assignment_query(
+    invigilator_id_str = str(invigilator_id)
+
+    existing_for_invigilator = _execute_assignment_query(
+        lambda table_name: (
+            _build_assignment_query(
+                table_name,
+                school_id=school_id,
+                invigilator_id=invigilator_id_str,
+                is_active=True,
+            )
+        )
+    )
+    existing_inv_rows = list(existing_for_invigilator.data or [])
+    for row in existing_inv_rows:
+        if str(row.get("room_id")) != str(room_id):
+            raise HTTPException(
+                status_code=400,
+                detail=f"This invigilator is already assigned to room {row.get('room_id')}",
+            )
+
+    existing_for_room = _execute_assignment_query(
         lambda table_name: (
             _build_assignment_query(
                 table_name,
                 school_id=school_id,
                 room_id=room_id,
+                invigilator_id=invigilator_id_str,
                 is_active=True,
             ).limit(1)
         )
     )
-    existing_rows = list(existing_resp.data or [])
-    if existing_rows:
-        existing = existing_rows[0]
-        update_data: dict[str, Any] = {
-            "staff_member_id": invigilator_id,
-        }
+    existing_room_rows = list(existing_for_room.data or [])
+    if existing_room_rows:
+        existing = existing_room_rows[0]
+        update_data: dict[str, Any] = {}
         if "exam_id" in payload:
             update_data["exam_id"] = payload["exam_id"]
         if "notes" in payload:
             update_data["notes"] = payload["notes"]
-        response = _execute_assignment_query(
-            lambda table_name: (
-                get_supabase_admin_client()
-                .schema("exam")
-                .table(table_name)
-                .update(update_data)
-                .eq("id", existing["id"])
+        if update_data:
+            response = _execute_assignment_query(
+                lambda table_name: (
+                    get_supabase_admin_client()
+                    .schema("exam")
+                    .table(table_name)
+                    .update(update_data)
+                    .eq("id", existing["id"])
+                )
             )
-        )
-        rows = list(response.data or [])
-        if rows:
-            return _serialize_room_assignment(rows[0])
-        raise HTTPException(status_code=500, detail="Failed to update room assignment")
+            rows = list(response.data or [])
+            if rows:
+                return _serialize_room_assignment(rows[0])
+        return _serialize_room_assignment(existing)
 
     row = {
         "school_id": school_id,

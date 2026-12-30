@@ -351,6 +351,7 @@ export default function InvigilatorManagement() {
     );
     const createdInvigilator = created.data;
     setInvigilators((prev) => [createdInvigilator, ...prev]);
+    useRefDataStore.getState().invalidateInvigilators(effectiveSchoolId);
     return createdInvigilator.id;
   };
 
@@ -401,6 +402,7 @@ export default function InvigilatorManagement() {
       }
       setAssignmentData({ room_id: '', staff_type: '', assignee_key: '', notes: '' });
       setShowAssignmentForm(false);
+      useRefDataStore.getState().invalidateInvigilators(effectiveSchoolId);
       await loadData();
       showMessage(existingRoomAssignment ? 'Room assignment updated successfully' : 'Invigilator assigned successfully', 'success');
     } catch (error: any) {
@@ -417,6 +419,7 @@ export default function InvigilatorManagement() {
     if (!window.confirm('Remove this invigilator from the room?')) return;
     try {
       await apiService.deleteRoomAssignment(assignmentId);
+      useRefDataStore.getState().invalidateInvigilators(effectiveSchoolId);
       await loadData();
       showMessage('Assignment removed successfully', 'success');
     } catch (error: any) {
@@ -442,7 +445,7 @@ export default function InvigilatorManagement() {
       await Promise.all(
         persistedAssignments.map((item) => apiService.deleteRoomAssignment(item.id))
       );
-
+      useRefDataStore.getState().invalidateInvigilators(effectiveSchoolId);
       setAssignments((current) => current.filter((item) => isTemporaryAssignmentId(item.id)));
       await loadData();
       showMessage('All invigilator assignments deleted successfully', 'success');
