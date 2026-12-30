@@ -402,13 +402,14 @@ app.include_router(fees.router)
 app.include_router(exam_reports.router)
 app.include_router(exam_test.router)
 
+# The school-wide numbers (students, staff, fees) are for the office: the same people the
+# Dashboard page shows its detailed view to (admin, or any Admin Office permission).
+DASHBOARD_DEPENDENCIES = [Depends(get_authenticated_user), Depends(require_permissions(*permission_family("admin_office")))]
 app.include_router(
     dashboard.router,
     prefix=f"{settings.api_prefix}",
     tags=["Dashboard"],
-    # The school-wide numbers (students, staff, fees) are for the office: the same people the
-    # Dashboard page shows its detailed view to (admin, or any Admin Office permission).
-    dependencies=[Depends(get_authenticated_user), Depends(require_permissions(*permission_family("admin_office")))],
+    dependencies=DASHBOARD_DEPENDENCIES,
 )
 app.include_router(
     admin_office.router,

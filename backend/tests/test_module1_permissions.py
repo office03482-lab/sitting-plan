@@ -100,12 +100,13 @@ def test_bulk_requests_list_shows_only_my_own_unless_super_admin(monkeypatch):
 # ---------------------------------------------------------------- dashboard metrics
 
 def test_dashboard_metrics_need_an_admin_office_permission():
-    from app.main import app
+    # The checks are set where main.py mounts the dashboard router (newer FastAPI no longer
+    # lists included routes flat in app.routes, so they are read from there).
+    from app.main import DASHBOARD_DEPENDENCIES
 
-    route = next(r for r in app.routes if getattr(r, "path", "") == "/api/dashboard/metrics")
     keys: set[str] = set()
-    for dep in route.dependant.dependencies:
-        closure = getattr(dep.call, "__closure__", None) or ()
+    for dep in DASHBOARD_DEPENDENCIES:
+        closure = getattr(dep.dependency, "__closure__", None) or ()
         for cell in closure:
             value = cell.cell_contents
             if isinstance(value, list) and all(isinstance(v, str) for v in value):
