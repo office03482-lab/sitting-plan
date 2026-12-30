@@ -1,4 +1,5 @@
 """Application configuration."""
+import json
 import os
 from functools import lru_cache
 from pathlib import Path
@@ -211,6 +212,25 @@ class Settings(BaseSettings):
             return str(upload_path)
 
         return str((BASE_DIR / upload_path).resolve())
+
+    @field_validator("cors_origins", mode="before")
+    @classmethod
+    def normalize_cors_origins(cls, value):
+        if isinstance(value, list):
+            return [str(item).strip().rstrip("/") for item in value if str(item).strip()]
+        if isinstance(value, str):
+            stripped = value.strip()
+            if not stripped:
+                return []
+            if stripped.startswith("["):
+                try:
+                    parsed = json.loads(stripped)
+                    if isinstance(parsed, list):
+                        return [str(item).strip().rstrip("/") for item in parsed if str(item).strip()]
+                except json.JSONDecodeError:
+                    pass
+            return [item.strip().rstrip("/") for item in stripped.split(",") if item.strip()]
+        return value
 
     @model_validator(mode="after")
     def enforce_security_defaults(self):
