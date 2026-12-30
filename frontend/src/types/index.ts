@@ -2976,6 +2976,8 @@ export interface MasterQuestionSummary {
   id: number;
   code: string | null;
   question: string;
+  /** Label and text only; which one is correct comes with the full question. */
+  options?: Array<{ label: string; text: string }>;
   type: string | null;
   difficulty: string | null;
   subject: string | null;
@@ -2989,10 +2991,13 @@ export interface MasterQuestionSearchResponse {
   pagination: { page: number; pageSize: number; total: number; totalPages: number };
 }
 
+/** question_count: published questions in it (null when the Question Bank does not say). */
 export interface MasterTaxonomy {
-  subjects: Array<{ id: number; code: string | null; name: string }>;
-  chapters: Array<{ id: number; code: string | null; name: string; subject_id: number | null }>;
-  topics: Array<{ id: number; code: string | null; name: string; chapter_id: number | null }>;
+  subjects: Array<{ id: number; code: string | null; name: string; question_count?: number | null }>;
+  chapters: Array<{ id: number; code: string | null; name: string; subject_id: number | null; question_count?: number | null }>;
+  topics: Array<{ id: number; code: string | null; name: string; chapter_id: number | null; question_count?: number | null }>;
+  difficulty_counts?: Record<string, number> | null;
+  type_counts?: Record<string, number> | null;
 }
 
 export interface MasterQuestionPreview {

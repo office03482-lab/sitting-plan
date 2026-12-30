@@ -47,6 +47,60 @@ function MasterPicture({ path }: { path: string }) {
   return <img src={url} alt="Figure" className="max-h-64 max-w-full rounded-lg border border-slate-200 bg-white object-contain" />;
 }
 
+function correctOptionIds(data: MasterQuestionPreview): Set<string> {
+  const key = data.answer_key as Record<string, unknown>;
+  return new Set<string>([String(key.correct_option_id || ''), ...((key.correct_option_ids as string[]) || [])].filter(Boolean));
+}
+
+function textAnswerOf(data: MasterQuestionPreview): string {
+  const key = data.answer_key as Record<string, unknown>;
+  return String(key.expected_value ?? ((key.accepted_values as string[]) || []).join(', ') ?? '');
+}
+
+/** Under a question in the list: its figures, the correct answer and the solution. */
+function InlineAnswer({ id }: { id: number }) {
+  const [data, setData] = useState<MasterQuestionPreview | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    apiService
+      .getMasterQuestion(id)
+      .then((response) => { if (alive) setData(response.data); })
+      .catch((requestError) => { if (alive) setError(getRequestErrorMessage(requestError, 'The answer could not be loaded.')); });
+    return () => { alive = false; };
+  }, [id]);
+
+  if (error) return <p className="mt-2 rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700">{error}</p>;
+  if (!data) return <p className="mt-2 text-xs text-slate-500">Loading answer…</p>;
+  const correct = correctOptionIds(data);
+  const correctLetters = data.option_items
+    .map((option, index) => (correct.has(option.id) ? String.fromCharCode(65 + index) : null))
+    .filter(Boolean)
+    .join(', ');
+  const textAnswer = textAnswerOf(data);
+  return (
+    <div className="mt-2 space-y-2 rounded-xl border border-emerald-200 bg-emerald-50/60 px-3 py-2 text-sm">
+      {data.picture_links.length ? (
+        <div className="flex flex-wrap gap-3">
+          {data.picture_links.map((link) => <MasterPicture key={link} path={link} />)}
+        </div>
+      ) : null}
+      {correctLetters ? (
+        <p className="font-semibold text-emerald-900">Answer: {correctLetters}</p>
+      ) : textAnswer ? (
+        <p className="font-semibold text-emerald-900">Answer: <MathText text={textAnswer} /></p>
+      ) : null}
+      {data.explanation || data.solution ? (
+        <div className="text-slate-700">
+          <p className="font-semibold text-slate-900">Solution</p>
+          <MathText as="p" className="whitespace-pre-wrap" text={[data.explanation, data.solution].filter(Boolean).join('\n\n')} />
+        </div>
+      ) : null}
+      {data.notes.length ? <p className="text-xs text-amber-800">Note: this question {data.notes.join('; ')}.</p> : null}
+    </div>
+  );
+}
+
 function PreviewPanel({ id, onClose, onImport, importing }: { id: number; onClose: () => void; onImport: (id: number) => void; importing: boolean }) {
   const [data, setData] = useState<MasterQuestionPreview | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -68,17 +122,8 @@ function PreviewPanel({ id, onClose, onImport, importing }: { id: number; onClos
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  const correct = new Set<string>(
-    data
-      ? [
-          String((data.answer_key as Record<string, unknown>).correct_option_id || ''),
-          ...(((data.answer_key as Record<string, unknown>).correct_option_ids as string[]) || []),
-        ].filter(Boolean)
-      : [],
-  );
-  const textAnswer = data
-    ? String((data.answer_key as Record<string, unknown>).expected_value ?? (((data.answer_key as Record<string, unknown>).accepted_values as string[]) || []).join(', ') ?? '')
-    : '';
+  const correct = data ? correctOptionIds(data) : new Set<string>();
+  const textAnswer = data ? textAnswerOf(data) : '';
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/40" role="dialog" aria-modal="true" aria-label="Question preview" onClick={onClose}>
@@ -178,6 +223,7 @@ export default function MasterQuestionImport() {
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [previewId, setPreviewId] = useState<number | null>(null);
+  const [answersShown, setAnswersShown] = useState<Set<number>>(new Set());
   const [importing, setImporting] = useState(false);
   const [result, setResult] = useState<MasterImportResult | null>(null);
   const requestRef = useRef(0);
@@ -205,16 +251,25 @@ export default function MasterQuestionImport() {
       .catch(() => setEnabled(false));
   }, [canRun, schoolId]);
 
-  const subjectRow = taxonomy?.subjects.find((row) => row.name === subject);
+  // A newer Question Bank says how many questions each choice holds: empty ones are left out,
+  // so a filter never lands on nothing.
+  const hasCounts = Boolean(taxonomy?.subjects.some((row) => typeof row.question_count === 'number'));
+  const withQuestions = <T extends { question_count?: number | null }>(rows: T[]) =>
+    hasCounts ? rows.filter((row) => (row.question_count || 0) > 0) : rows;
+  const withCount = (name: string, count?: number | null) => (typeof count === 'number' ? `${name} (${count})` : name);
+  const subjects = useMemo(() => withQuestions(taxonomy?.subjects || []), [taxonomy, hasCounts]);
+  const subjectRow = subjects.find((row) => row.name === subject);
   const chapters = useMemo(
-    () => (taxonomy?.chapters || []).filter((row) => !subjectRow || row.subject_id === subjectRow.id),
-    [taxonomy, subjectRow],
+    () => withQuestions((taxonomy?.chapters || []).filter((row) => !subjectRow || row.subject_id === subjectRow.id)),
+    [taxonomy, subjectRow, hasCounts],
   );
   const chapterRow = chapters.find((row) => row.name === chapter);
   const topics = useMemo(
-    () => (taxonomy?.topics || []).filter((row) => chapterRow && row.chapter_id === chapterRow.id),
-    [taxonomy, chapterRow],
+    () => withQuestions((taxonomy?.topics || []).filter((row) => chapterRow && row.chapter_id === chapterRow.id)),
+    [taxonomy, chapterRow, hasCounts],
   );
+  const difficultyCounts = taxonomy?.difficulty_counts || null;
+  const typeCounts = taxonomy?.type_counts || null;
 
   const load = async () => {
     const request = ++requestRef.current;
@@ -353,25 +408,37 @@ export default function MasterQuestionImport() {
         <div className="grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 md:grid-cols-3 xl:grid-cols-6">
           <select aria-label="Subject" className={inputClass} value={subject} onChange={(event) => { setSubject(event.target.value); setChapter(''); setTopic(''); }}>
             <option value="">All subjects</option>
-            {(taxonomy?.subjects || []).map((row) => <option key={row.id} value={row.name}>{row.name}</option>)}
+            {subjects.map((row) => <option key={row.id} value={row.name}>{withCount(row.name, row.question_count)}</option>)}
           </select>
           <select aria-label="Chapter" className={inputClass} value={chapter} disabled={!subject} onChange={(event) => { setChapter(event.target.value); setTopic(''); }}>
             <option value="">{subject ? 'All chapters' : 'Choose a subject first'}</option>
-            {chapters.map((row) => <option key={row.id} value={row.name}>{row.name}</option>)}
+            {chapters.map((row) => <option key={row.id} value={row.name}>{withCount(row.name, row.question_count)}</option>)}
           </select>
           <select aria-label="Topic" className={inputClass} value={topic} disabled={!chapter} onChange={(event) => setTopic(event.target.value)}>
             <option value="">{chapter ? 'All topics' : 'Choose a chapter first'}</option>
-            {topics.map((row) => <option key={row.id} value={row.name}>{row.name}</option>)}
+            {topics.map((row) => <option key={row.id} value={row.name}>{withCount(row.name, row.question_count)}</option>)}
           </select>
           <select aria-label="Difficulty" className={inputClass} value={difficulty} onChange={(event) => setDifficulty(event.target.value)}>
             <option value="">Any difficulty</option>
-            <option value="EASY">Easy</option>
-            <option value="MEDIUM">Medium</option>
-            <option value="HARD">Hard</option>
+            {[['EASY', 'Easy'], ['MEDIUM', 'Medium'], ['HARD', 'Hard']].map(([value, label]) => {
+              const count = difficultyCounts ? difficultyCounts[value] || 0 : null;
+              return (
+                <option key={value} value={value} disabled={count === 0}>
+                  {withCount(label, count)}
+                </option>
+              );
+            })}
           </select>
           <select aria-label="Question type" className={inputClass} value={questionType} onChange={(event) => setQuestionType(event.target.value)}>
             <option value="">Any type</option>
-            {Object.entries(TYPE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            {Object.entries(TYPE_LABELS).map(([value, label]) => {
+              const count = typeCounts ? typeCounts[value] || 0 : null;
+              return (
+                <option key={value} value={value} disabled={count === 0}>
+                  {withCount(label, count)}
+                </option>
+              );
+            })}
           </select>
           <form
             className="relative"
@@ -422,15 +489,40 @@ export default function MasterQuestionImport() {
                     onChange={() => toggle(item.id)}
                   />
                   <div className="min-w-0 flex-1">
-                    <MathText as="p" className="line-clamp-2 whitespace-pre-wrap text-sm text-slate-900" text={item.question || '(Question with figure or table — open the preview)'} />
+                    <MathText as="p" className="whitespace-pre-wrap text-sm text-slate-900" text={item.question || '(Question with figure or table — open the preview)'} />
+                    {item.options?.length ? (
+                      <ol className="mt-2 grid gap-1 sm:grid-cols-2">
+                        {item.options.map((option, index) => (
+                          <li key={`${option.label}-${index}`} className="rounded-lg border border-slate-200 px-2 py-1 text-sm text-slate-800">
+                            <span className="mr-1.5 font-semibold">{option.label || String.fromCharCode(65 + index)}.</span>
+                            <MathText text={option.text} />
+                          </li>
+                        ))}
+                      </ol>
+                    ) : null}
                     <p className="mt-1 text-xs text-slate-500">
                       {[item.code, TYPE_LABELS[item.type || ''] || item.type, item.difficulty?.toLowerCase(), [item.subject, item.chapter, item.topic].filter(Boolean).join(' › ')]
                         .filter(Boolean)
                         .join(' · ')}
                     </p>
+                    {answersShown.has(item.id) ? <InlineAnswer id={item.id} /> : null}
                   </div>
                   <div className="flex shrink-0 items-start gap-2">
                     {added ? <span className="rounded-full bg-emerald-50 px-2 py-1 text-xs font-semibold text-emerald-700">Added</span> : null}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setAnswersShown((current) => {
+                          const next = new Set(current);
+                          if (next.has(item.id)) next.delete(item.id);
+                          else next.add(item.id);
+                          return next;
+                        })
+                      }
+                      className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 px-2 py-1 text-xs font-semibold text-emerald-700 hover:bg-emerald-50"
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5" /> {answersShown.has(item.id) ? 'Hide answer' : 'Show answer'}
+                    </button>
                     <button
                       type="button"
                       onClick={() => setPreviewId(item.id)}

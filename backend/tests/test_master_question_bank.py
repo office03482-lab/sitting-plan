@@ -217,3 +217,41 @@ def test_only_question_bank_picture_links_are_fetched(setup):
 def test_switched_off_by_question_bank_gives_clear_message():
     response = httpx.Response(403, json={"error": {"code": "CLIENT_DISABLED"}})
     assert "switched this school's connection off" in mqb._refusal(response).detail
+
+
+def test_taxonomy_passes_question_counts_and_trims_names(monkeypatch):
+    monkeypatch.setattr(
+        mqb.school_integrations, "active_connection", lambda school_id, provider: {"base_url": "https://qb.example", "api_key": "k"}
+    )
+    body = {
+        "subjects": [{"id": 1, "code": "PHY", "name": "Physics", "question_count": 64}],
+        "chapters": [{"id": 5, "code": None, "name": "Optics", "subject_id": 1, "question_count": 0}],
+        "topics": [{"id": 9, "code": None, "name": "Aromaticity ", "chapter_id": 5, "question_count": 0}],
+        "questionCounts": {"difficulty": {"MEDIUM": 840}, "questionType": {"NUMERICAL": 38}},
+    }
+    monkeypatch.setattr(mqb, "_get", lambda connection, path, params=None: httpx.Response(200, json=body))
+    tax = mqb.taxonomy("A")
+    assert tax["subjects"][0]["question_count"] == 64
+    assert tax["chapters"][0]["question_count"] == 0
+    assert tax["topics"][0]["name"] == "Aromaticity"
+    assert tax["difficulty_counts"] == {"MEDIUM": 840}
+    assert tax["type_counts"] == {"NUMERICAL": 38}
+
+    # An older Question Bank sends no counts: nothing breaks.
+    monkeypatch.setattr(mqb, "_get", lambda connection, path, params=None: httpx.Response(200, json={"subjects": [{"id": 1, "name": "Physics"}]}))
+    old = mqb.taxonomy("A")
+    assert old["subjects"][0]["question_count"] is None
+    assert old["difficulty_counts"] is None
+
+
+def test_search_lists_option_text_without_answers(monkeypatch):
+    monkeypatch.setattr(
+        mqb.school_integrations, "active_connection", lambda school_id, provider: {"base_url": "https://qb.example", "api_key": "k"}
+    )
+    monkeypatch.setattr(mqb, "_imported_ids", lambda school_id, ids: {})
+    item = {"id": 7, "code": "Q7", "question": "Speed of light?", "type": "MCQ_SINGLE_CORRECT", "difficulty": "MEDIUM",
+            "options": [{"label": "A", "text": "$3\\times10^8$"}, {"label": "B", "text": "1"}],
+            "subject": {"name": "Physics"}, "chapter": {"name": "Optics"}, "topic": {"name": "Light"}}
+    monkeypatch.setattr(mqb, "_get", lambda connection, path, params=None: httpx.Response(200, json={"items": [item]}))
+    result = mqb.search("A", {})
+    assert result["items"][0]["options"] == [{"label": "A", "text": "$3\\times10^8$"}, {"label": "B", "text": "1"}]

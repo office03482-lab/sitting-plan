@@ -93,13 +93,27 @@ def status(school_id: str) -> dict[str, Any]:
 def taxonomy(school_id: str) -> dict[str, Any]:
     data = _get(_connection(school_id), "/api/v1/taxonomy").json()
 
+    # question_count: published questions in each (sent by newer Question Banks; None otherwise).
     def pick(rows: Any, *keys: str) -> list[dict[str, Any]]:
-        return [{key: row.get(key) for key in keys} for row in (rows or []) if isinstance(row, dict) and row.get("name")]
+        return [
+            {**{key: row.get(key) for key in keys}, "name": str(row.get("name")).strip(), "question_count": row.get("question_count")}
+            for row in (rows or [])
+            if isinstance(row, dict) and str(row.get("name") or "").strip()
+        ]
+
+    counts = data.get("questionCounts") if isinstance(data.get("questionCounts"), dict) else {}
+
+    def count_map(value: Any) -> dict[str, int] | None:
+        if not isinstance(value, dict):
+            return None
+        return {str(key): int(number) for key, number in value.items() if isinstance(number, (int, float))}
 
     return {
         "subjects": pick(data.get("subjects"), "id", "code", "name"),
         "chapters": pick(data.get("chapters"), "id", "code", "name", "subject_id"),
         "topics": pick(data.get("topics"), "id", "code", "name", "chapter_id"),
+        "difficulty_counts": count_map(counts.get("difficulty")),
+        "type_counts": count_map(counts.get("questionType")),
     }
 
 
@@ -147,6 +161,12 @@ def search(school_id: str, filters: dict[str, Any]) -> dict[str, Any]:
                 "id": item.get("id"),
                 "code": item.get("code"),
                 "question": item.get("question") or "",
+                # Label and text only (the Question Bank never sends which one is correct here).
+                "options": [
+                    {"label": str(option.get("label") or ""), "text": str(option.get("text") or "")}
+                    for option in (item.get("options") or [])
+                    if isinstance(option, dict)
+                ],
                 "type": item.get("type"),
                 "difficulty": item.get("difficulty"),
                 "subject": (item.get("subject") or {}).get("name"),
