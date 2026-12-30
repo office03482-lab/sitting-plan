@@ -266,3 +266,44 @@ def test_search_lists_option_text_without_answers(monkeypatch):
     monkeypatch.setattr(mqb, "_get", lambda connection, path, params=None: httpx.Response(200, json={"items": [item]}))
     result = mqb.search("A", {})
     assert result["items"][0]["options"] == [{"label": "A", "text": "$3\\times10^8$"}, {"label": "B", "text": "1"}]
+
+
+def test_list_shows_the_whole_question_and_counts_its_figures(monkeypatch):
+    monkeypatch.setattr(
+        mqb.school_integrations, "active_connection", lambda school_id, provider: {"base_url": "https://qb.example", "api_key": "k"}
+    )
+    monkeypatch.setattr(mqb, "_imported_ids", lambda school_id, ids: {})
+    item = {
+        "id": 8, "code": "Q8", "question": "Match the following:", "type": "MATCH_THE_FOLLOWING", "difficulty": "MEDIUM",
+        "contentBlocks": [
+            {"type": "TEXT", "text": "Match the following:"},
+            {"type": "TABLE", "rows": [["Column I", "Column II"], ["A) Force", "P) N"]]},
+        ],
+        "passage": {"title": None, "text": "Read this."},
+        "figures": 2,
+        "options": [], "subject": {"name": "Physics"}, "chapter": {"name": "Optics"}, "topic": {"name": "Light"},
+    }
+    monkeypatch.setattr(mqb, "_get", lambda connection, path, params=None: httpx.Response(200, json={"items": [item]}))
+    listed = mqb.search("A", {})["items"][0]
+    assert listed["question"] == "Passage:\nRead this.\n\nMatch the following:\n\nColumn I | Column II\nA) Force | P) N"
+    assert listed["figures"] == 2
+    # An older Question Bank (plain text only) still lists the question.
+    old = {**item, "contentBlocks": None, "passage": None, "figures": None}
+    monkeypatch.setattr(mqb, "_get", lambda connection, path, params=None: httpx.Response(200, json={"items": [old]}))
+    assert mqb.search("A", {})["items"][0]["question"] == "Match the following:"
+
+
+def test_taxonomy_passes_count_rows(monkeypatch):
+    monkeypatch.setattr(
+        mqb.school_integrations, "active_connection", lambda school_id, provider: {"base_url": "https://qb.example", "api_key": "k"}
+    )
+    body = {
+        "subjects": [{"id": 1, "name": "Physics", "question_count": 2}],
+        "questionCounts": {"rows": [{"subjectId": 1, "chapterId": 5, "topicId": 9, "difficulty": "MEDIUM", "questionType": "MATCH_THE_FOLLOWING", "count": 2}]},
+    }
+    monkeypatch.setattr(mqb, "_get", lambda connection, path, params=None: httpx.Response(200, json=body))
+    assert mqb.taxonomy("A")["count_rows"] == [
+        {"subject_id": 1, "chapter_id": 5, "topic_id": 9, "difficulty": "MEDIUM", "type": "MATCH_THE_FOLLOWING", "count": 2}
+    ]
+    monkeypatch.setattr(mqb, "_get", lambda connection, path, params=None: httpx.Response(200, json={"subjects": []}))
+    assert mqb.taxonomy("A")["count_rows"] is None

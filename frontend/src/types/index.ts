@@ -2983,6 +2983,8 @@ export interface MasterQuestionSummary {
   subject: string | null;
   chapter: string | null;
   topic: string | null;
+  /** How many figures the question has (shown in the preview). */
+  figures?: number;
   imported_question_id: string | null;
 }
 
@@ -2998,6 +3000,8 @@ export interface MasterTaxonomy {
   topics: Array<{ id: number; code: string | null; name: string; chapter_id: number | null; question_count?: number | null }>;
   difficulty_counts?: Record<string, number> | null;
   type_counts?: Record<string, number> | null;
+  /** Each subject/chapter/topic/difficulty/type combination and its number of questions. */
+  count_rows?: Array<{ subject_id: number | null; chapter_id: number | null; topic_id: number | null; difficulty: string; type: string; count: number }> | null;
 }
 
 export interface MasterQuestionPreview {

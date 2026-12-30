@@ -107,12 +107,31 @@ def taxonomy(school_id: str) -> dict[str, Any]:
             return None
         return {str(key): int(number) for key, number in value.items() if isinstance(number, (int, float))}
 
+    def count_rows(value: Any) -> list[dict[str, Any]] | None:
+        if not isinstance(value, list):
+            return None
+        return [
+            {
+                "subject_id": row.get("subjectId"),
+                "chapter_id": row.get("chapterId"),
+                "topic_id": row.get("topicId"),
+                "difficulty": str(row.get("difficulty") or ""),
+                "type": str(row.get("questionType") or ""),
+                "count": int(row.get("count") or 0),
+            }
+            for row in value
+            if isinstance(row, dict) and isinstance(row.get("count"), (int, float))
+        ]
+
     return {
         "subjects": pick(data.get("subjects"), "id", "code", "name"),
         "chapters": pick(data.get("chapters"), "id", "code", "name", "subject_id"),
         "topics": pick(data.get("topics"), "id", "code", "name", "chapter_id"),
         "difficulty_counts": count_map(counts.get("difficulty")),
         "type_counts": count_map(counts.get("questionType")),
+        # Every subject/chapter/topic/difficulty/type combination with its count (newer
+        # Question Banks), so the page counts difficulties and types within the chosen filters.
+        "count_rows": count_rows(counts.get("rows")),
     }
 
 
@@ -159,7 +178,9 @@ def search(school_id: str, filters: dict[str, Any]) -> dict[str, Any]:
             {
                 "id": item.get("id"),
                 "code": item.get("code"),
-                "question": item.get("question") or "",
+                # In full: passage text, laid-out text and tables (newer Question Banks send them).
+                "question": _prompt_text(item),
+                "figures": int(item.get("figures") or 0),
                 # Label and text only (the Question Bank never sends which one is correct here).
                 "options": [
                     {"label": str(option.get("label") or ""), "text": str(option.get("text") or "")}
@@ -245,18 +266,9 @@ def _number(text: Any) -> str | None:
     return value if re.fullmatch(r"-?\d+(?:\.\d+)?", value) else None
 
 
-def convert(detail: dict[str, Any], picture_url) -> dict[str, Any]:
-    """The payload of qb_questions for one Question Bank question.
-
-    picture_url(link) gives the link to store for a Question Bank picture (the copied file's
-    public URL on import; None leaves the picture out).
-    """
-    notes: list[str] = []
-    qb_type = str(detail.get("type") or "").upper()
-    options = [item for item in (detail.get("options") or []) if isinstance(item, dict)]
-
-    # Question text: the laid-out blocks when there are any (tables, match the following),
-    # otherwise the plain question text. Passage text goes first, once per question.
+def _prompt_text(detail: dict[str, Any]) -> str:
+    """Question text: the laid-out blocks when there are any (tables, match the following),
+    otherwise the plain question text. Passage text goes first, once per question."""
     parts: list[str] = []
     passage = detail.get("passage") if isinstance(detail.get("passage"), dict) else None
     if passage and str(passage.get("text") or "").strip():
@@ -271,7 +283,22 @@ def convert(detail: dict[str, Any], picture_url) -> dict[str, Any]:
             body_parts.append(_table_text(block["rows"]))
     body = "\n\n".join(body_parts) if body_parts else str(detail.get("question") or "").strip()
     parts.append(body)
-    prompt_text = "\n\n".join(part for part in parts if part).strip()
+    return "\n\n".join(part for part in parts if part).strip()
+
+
+def convert(detail: dict[str, Any], picture_url) -> dict[str, Any]:
+    """The payload of qb_questions for one Question Bank question.
+
+    picture_url(link) gives the link to store for a Question Bank picture (the copied file's
+    public URL on import; None leaves the picture out).
+    """
+    notes: list[str] = []
+    qb_type = str(detail.get("type") or "").upper()
+    options = [item for item in (detail.get("options") or []) if isinstance(item, dict)]
+
+    prompt_text = _prompt_text(detail)
+    passage = detail.get("passage") if isinstance(detail.get("passage"), dict) else None
+    blocks = [block for block in (detail.get("contentBlocks") or []) if isinstance(block, dict)]
 
     # Pictures: the first figure of the question (or of its passage) is the question picture;
     # a picture tied to an option goes on that option.

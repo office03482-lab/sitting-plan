@@ -290,8 +290,26 @@ export default function MasterQuestionImport() {
     () => withQuestions((taxonomy?.topics || []).filter((row) => chapterRow && row.chapter_id === chapterRow.id)),
     [taxonomy, chapterRow, hasCounts],
   );
-  const difficultyCounts = taxonomy?.difficulty_counts || null;
-  const typeCounts = taxonomy?.type_counts || null;
+  const topicRow = topics.find((row) => row.name === topic);
+  // Counts within the chosen subject, chapter and topic, and within the chosen type (for
+  // difficulties) or difficulty (for types), so a choice never promises questions it cannot show.
+  const { difficultyCounts, typeCounts } = useMemo(() => {
+    const rows = taxonomy?.count_rows;
+    if (!rows) return { difficultyCounts: taxonomy?.difficulty_counts || null, typeCounts: taxonomy?.type_counts || null };
+    const inPlace = rows.filter(
+      (row) =>
+        (!subjectRow || row.subject_id === subjectRow.id) &&
+        (!chapterRow || row.chapter_id === chapterRow.id) &&
+        (!topicRow || row.topic_id === topicRow.id),
+    );
+    const difficulties: Record<string, number> = {};
+    const types: Record<string, number> = {};
+    for (const row of inPlace) {
+      if (!questionType || row.type === questionType) difficulties[row.difficulty] = (difficulties[row.difficulty] || 0) + row.count;
+      if (!difficulty || row.difficulty === difficulty) types[row.type] = (types[row.type] || 0) + row.count;
+    }
+    return { difficultyCounts: difficulties, typeCounts: types };
+  }, [taxonomy, subjectRow, chapterRow, topicRow, difficulty, questionType]);
 
   const load = async () => {
     const request = ++requestRef.current;
@@ -582,6 +600,11 @@ export default function MasterQuestionImport() {
                   />
                   <div className="min-w-0 flex-1">
                     <MathText as="p" className="whitespace-pre-wrap text-sm text-slate-900" text={item.question || '(Question with figure or table — open the preview)'} />
+                    {item.figures ? (
+                      <p className="mt-1 text-xs font-medium text-indigo-700">
+                        Has {item.figures === 1 ? 'a figure' : `${item.figures} figures`} — open Preview to see {item.figures === 1 ? 'it' : 'them'}.
+                      </p>
+                    ) : null}
                     {item.options?.length ? (
                       <ol className="mt-2 grid gap-1 sm:grid-cols-2">
                         {item.options.map((option, index) => (
