@@ -66,7 +66,9 @@ export default function ExamTestConnect() {
   };
 
   useEffect(() => {
-    if (!canRun) return;
+    // Wait for the school: a request without it is refused and would show "not connected".
+    if (!canRun || !schoolId) return;
+    let alive = true;
     // Another school: start again.
     setEnabled(null);
     setBatches([]);
@@ -78,13 +80,17 @@ export default function ExamTestConnect() {
     apiService
       .getExamTestStatus()
       .then((response) => {
+        if (!alive) return;
         const on = Boolean(response.data?.enabled);
         setEnabled(on);
         if (!on) return;
-        apiService.listExamTestBatches().then((res) => setBatches(res.data || [])).catch((e) => setError(getRequestErrorMessage(e, 'Batches could not be loaded.')));
+        apiService.listExamTestBatches()
+          .then((res) => { if (alive) setBatches(res.data || []); })
+          .catch((e) => { if (alive) setError(getRequestErrorMessage(e, 'Batches could not be loaded.')); });
         void loadTests();
       })
-      .catch(() => setEnabled(false));
+      .catch(() => { if (alive) setEnabled(false); });
+    return () => { alive = false; };
   }, [canRun, schoolId]);
 
   const toggle = (id: string) =>

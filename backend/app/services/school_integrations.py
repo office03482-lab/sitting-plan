@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import ipaddress
+import logging
 import socket
 from datetime import datetime, timezone
 from typing import Any
@@ -21,6 +22,8 @@ from fastapi import HTTPException
 
 from app.config import settings
 from app.services.supabase_admin import get_supabase_admin_client
+
+logger = logging.getLogger(__name__)
 
 TABLE = "school_integrations"
 PROVIDERS: dict[str, dict[str, str]] = {
@@ -283,5 +286,9 @@ def active_connection(school_id: str, provider: str) -> dict[str, Any] | None:
         return None
     key = decrypt_key(row.get("api_key_encrypted"))
     if not key:
+        if row.get("api_key_encrypted"):
+            # Saved on a server with another INTEGRATION_SECRET_KEY / JWT_SECRET: the
+            # connection then works as switched off here. (The key itself is never logged.)
+            logger.warning("integrations.key_unreadable school_id=%s provider=%s", school_id, provider)
         return None
     return {"base_url": row["base_url"], "api_key": key, "settings": row.get("settings") or {}}

@@ -246,7 +246,9 @@ export default function MasterQuestionImport() {
 
   // Another school: start again.
   useEffect(() => {
-    if (!canRun) return;
+    // Wait for the school: a request without it is refused and would show "switched off".
+    if (!canRun || !schoolId) return;
+    let alive = true;
     setEnabled(null);
     setTaxonomy(null);
     setItems([]);
@@ -258,15 +260,17 @@ export default function MasterQuestionImport() {
     apiService
       .getMasterQuestionBankStatus()
       .then((response) => {
+        if (!alive) return;
         const on = Boolean(response.data?.enabled);
         setEnabled(on);
         if (on) {
-          apiService.getMasterTaxonomy().then((tax) => setTaxonomy(tax.data)).catch(() => setTaxonomy({ subjects: [], chapters: [], topics: [] }));
-          apiService.listOfflineExams().then((response) => setOfflineExams(response.data || [])).catch(() => setOfflineExams([]));
-          apiService.listOnlineTests().then((response) => setOnlineTests(response.data || [])).catch(() => setOnlineTests([]));
+          apiService.getMasterTaxonomy().then((tax) => { if (alive) setTaxonomy(tax.data); }).catch(() => { if (alive) setTaxonomy({ subjects: [], chapters: [], topics: [] }); });
+          apiService.listOfflineExams().then((response) => { if (alive) setOfflineExams(response.data || []); }).catch(() => { if (alive) setOfflineExams([]); });
+          apiService.listOnlineTests().then((response) => { if (alive) setOnlineTests(response.data || []); }).catch(() => { if (alive) setOnlineTests([]); });
         }
       })
-      .catch(() => setEnabled(false));
+      .catch(() => { if (alive) setEnabled(false); });
+    return () => { alive = false; };
   }, [canRun, schoolId]);
 
   // A newer Question Bank says how many questions each choice holds: empty ones are left out,
