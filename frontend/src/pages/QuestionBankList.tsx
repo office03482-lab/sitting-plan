@@ -28,6 +28,7 @@ import { apiService, getRequestErrorMessage } from '@services/api';
 import { Hero, heroButton, inputClass, SkeletonCards, StatCard } from '@/components/exams/ExamUi';
 import { optionDisplayText, resolveCorrectOptionIds } from '@/utils/examinations';
 import MathText from '@components/MathText';
+import QuestionText from '@components/QuestionText';
 import { csvCell } from '@/utils/csvCell';
 
 type BankOption = {
@@ -732,7 +733,7 @@ export default function QuestionBankList() {
                           </select>
                         </div>
 
-                        <MathText as="p" className="whitespace-pre-wrap text-base font-semibold leading-7 text-slate-900" text={question.prompt_text || 'No prompt'} />
+                        <QuestionText as="p" className="whitespace-pre-wrap text-base font-semibold leading-7 text-slate-900" text={question.prompt_text || 'No prompt'} />
 
                         {options.length ? (
                           <div className="mt-4 grid gap-2 sm:grid-cols-2">

@@ -22,6 +22,7 @@ import {
 } from '@/components/exams/ExamUi';
 import { formatCountdown, hasAnswer, optionDisplayText, seededShuffle, testWindowState } from '@/utils/examinations';
 import MathText from '@components/MathText';
+import QuestionText from '@components/QuestionText';
 
 type ResponseDraft = {
   question_id: string;
@@ -489,7 +490,7 @@ export default function OnlineTestTake() {
                 <p className="text-xs font-semibold uppercase tracking-[0.18em] text-indigo-600">
                   Question {currentIndex + 1} of {orderedQuestions.length}
                 </p>
-                <MathText as="h2" className="mt-2 block whitespace-pre-wrap text-lg font-semibold text-slate-900" text={currentQuestion?.prompt_text} />
+                <QuestionText as="h2" className="mt-2 block whitespace-pre-wrap text-lg font-semibold text-slate-900" text={currentQuestion?.prompt_text} />
                 {String(currentQuestion?.metadata?.question_image_url || '') ? (
                   <img
                     src={String(currentQuestion?.metadata?.question_image_url)}

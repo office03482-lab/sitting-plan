@@ -8,6 +8,7 @@ import { apiService, getRequestErrorMessage } from '@services/api';
 import { Hero, heroButton, inputClass } from '@/components/exams/ExamUi';
 import type { MasterQuestionPreview, MasterQuestionSummary, MasterTaxonomy, OfflineExam, OnlineTest } from '@types';
 import MathText from '@components/MathText';
+import QuestionText from '@components/QuestionText';
 
 const TYPE_LABELS: Record<string, string> = {
   MCQ_SINGLE_CORRECT: 'Single correct',
@@ -146,7 +147,7 @@ function PreviewPanel({ id, onClose, onImport, importing, inPaper, targetName }:
                 {[data.subject, data.chapter, data.topic].filter(Boolean).join(' › ')} · {data.difficulty_level} · {data.marks} marks
                 {data.negative_marks ? ` (−${data.negative_marks})` : ''}
               </p>
-              <MathText as="p" className="whitespace-pre-wrap text-base text-slate-900" text={data.prompt_text} />
+              <QuestionText as="p" className="whitespace-pre-wrap text-base text-slate-900" text={data.prompt_text} />
               {data.picture_links.length ? (
                 <div className="flex flex-wrap gap-3">
                   {data.picture_links.map((link) => <MasterPicture key={link} path={link} />)}
@@ -599,7 +600,7 @@ export default function MasterQuestionImport() {
                     onChange={() => toggle(item.id)}
                   />
                   <div className="min-w-0 flex-1">
-                    <MathText as="p" className="whitespace-pre-wrap text-sm text-slate-900" text={item.question || '(Question with figure or table — open the preview)'} />
+                    <QuestionText as="p" className="whitespace-pre-wrap text-sm text-slate-900" text={item.question || '(Question with figure or table — open the preview)'} />
                     {item.figures ? (
                       <p className="mt-1 text-xs font-medium text-indigo-700">
                         Has {item.figures === 1 ? 'a figure' : `${item.figures} figures`} — open Preview to see {item.figures === 1 ? 'it' : 'them'}.

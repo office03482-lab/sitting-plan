@@ -15,7 +15,7 @@ import {
   EXAM_TYPE_OPTIONS, PAPER_FORMAT_OPTIONS,
 } from '@pages/offlineExamsShared';
 import { examStatus, Hero, heroButton, Pill } from '@/components/exams/ExamUi';
-import MathText from '@components/MathText';
+import QuestionText from '@components/QuestionText';
 import MasterBankButton from '@/components/exams/MasterBankButton';
 
 type BannerState = { type: 'success' | 'error' | 'warning' | 'info'; message: string } | null;
@@ -488,7 +488,7 @@ export default function OfflineExamDetails() {
                   <div className="flex items-start justify-between gap-3">
                     <div>
                       <p className="text-xs font-semibold text-slate-500">Q{idx + 1} | {q.question_type} | {q.difficulty_level}</p>
-                      <MathText as="p" className="mt-1 whitespace-pre-wrap text-sm font-medium text-slate-900" text={q.prompt_text} />
+                      <QuestionText as="p" className="mt-1 whitespace-pre-wrap text-sm font-medium text-slate-900" text={q.prompt_text} />
                     </div>
                     <span className="whitespace-nowrap rounded-full bg-blue-100 px-2.5 py-1 text-xs font-semibold text-blue-700">
                       {q.marks} marks
@@ -587,7 +587,7 @@ export default function OfflineExamDetails() {
                                 {question.marks || 1} marks
                               </span>
                             </div>
-                            <MathText as="p" className="whitespace-pre-wrap text-sm font-medium leading-6 text-slate-900" text={question.prompt_text} />
+                            <QuestionText as="p" className="whitespace-pre-wrap text-sm font-medium leading-6 text-slate-900" text={question.prompt_text} />
                             <p className="mt-2 text-xs text-slate-500">
                               {question.question_type || 'mcq'} · {question.difficulty_level || 'medium'} · {question.source_name || 'Question Bank'}
                             </p>

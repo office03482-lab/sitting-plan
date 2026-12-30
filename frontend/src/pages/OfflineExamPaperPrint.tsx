@@ -3,6 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, Printer } from 'lucide-react';
 
 import MathText from '@components/MathText';
+import QuestionText from '@components/QuestionText';
 import { apiService, getRequestErrorMessage } from '@services/api';
 import { optionDisplayText } from '@/utils/examinations';
 import type { OfflineExam, OfflineExamQuestion } from '@types';
@@ -96,7 +97,7 @@ export default function OfflineExamPaperPrint() {
                 <div className="flex gap-3">
                   <span className="shrink-0 font-semibold">Q{index + 1}.</span>
                   <div className="min-w-0 flex-1">
-                    <MathText as="div" className="whitespace-pre-wrap" text={question.prompt_text} />
+                    <QuestionText as="div" className="whitespace-pre-wrap" text={question.prompt_text} />
                     {image ? <img src={image} alt="" className="mt-2 max-h-64 max-w-full object-contain" /> : null}
                     {options.length ? (
                       <ol className="mt-2 grid gap-x-6 gap-y-1 sm:grid-cols-2">

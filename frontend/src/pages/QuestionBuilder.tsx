@@ -47,6 +47,7 @@ import {
   getTopicsForChapter,
 } from './questionBank/taxonomyData';
 import MathText from '@components/MathText';
+import QuestionText from '@components/QuestionText';
 import MasterBankButton from '@/components/exams/MasterBankButton';
 
 type ActiveTool = 'formula' | 'history' | null;
@@ -820,7 +821,7 @@ export default function QuestionBuilder() {
                     <span className="ml-auto rounded bg-slate-100 px-1.5 py-0.5 text-[9px] font-bold text-slate-600">{currentDraft?.marks} marks</span>
                   </div>
                   <p className="text-[12px] leading-relaxed text-slate-800">
-                    {currentDraft?.prompt_text ? <MathText className="whitespace-pre-wrap" text={currentDraft.prompt_text} /> : <span className="italic text-slate-400">Start typing to preview...</span>}
+                    {currentDraft?.prompt_text ? <QuestionText className="whitespace-pre-wrap" text={currentDraft.prompt_text} /> : <span className="italic text-slate-400">Start typing to preview...</span>}
                   </p>
                   {currentDraft?.question_image_url && (
                     <img src={currentDraft.question_image_url} alt="" className="max-h-32 rounded-lg border border-slate-200 object-contain" />
