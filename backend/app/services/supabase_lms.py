@@ -449,7 +449,7 @@ def upsert_revision_tracker(
 def _get_student_by_profile_id(school_id: str, profile_id: str) -> dict[str, Any]:
     rows = list(
         _public_table("students")
-        .select("id,school_id,profile_id,batch_id,full_name,class_name,section,guardian_name,guardian_phone,metadata")
+        .select("id,school_id,profile_id,batch_id,full_name,roll_number,class_name,section,guardian_name,guardian_phone,metadata")
         .eq("school_id", school_id)
         .eq("profile_id", profile_id)
         .eq("is_active", True)
@@ -466,7 +466,7 @@ def _get_student_by_profile_id(school_id: str, profile_id: str) -> dict[str, Any
 def _get_student(school_id: str, student_id: str) -> dict[str, Any]:
     rows = list(
         _public_table("students")
-        .select("id,school_id,profile_id,batch_id,full_name,class_name,section,guardian_name,guardian_phone,metadata")
+        .select("id,school_id,profile_id,batch_id,full_name,roll_number,class_name,section,guardian_name,guardian_phone,metadata")
         .eq("school_id", school_id)
         .eq("id", student_id)
         .eq("is_active", True)
@@ -519,7 +519,7 @@ def _list_parent_linked_students(school_id: str, profile_id: str | None, email: 
                     dict(row)
                     for row in list(
                         _public_table("students")
-                        .select("id,school_id,profile_id,batch_id,full_name,class_name,section,guardian_name,guardian_phone,metadata")
+                        .select("id,school_id,profile_id,batch_id,full_name,roll_number,class_name,section,guardian_name,guardian_phone,metadata")
                         .eq("school_id", school_id)
                         .eq("is_active", True)
                         .in_("id", student_ids)
@@ -534,7 +534,7 @@ def _list_parent_linked_students(school_id: str, profile_id: str | None, email: 
     # Every active student: a school can have more than the 1000 rows Supabase sends in one response.
     rows = _fetch_all_rows(
         lambda: _public_table("students")
-        .select("id,school_id,profile_id,batch_id,full_name,class_name,section,guardian_name,guardian_phone,metadata")
+        .select("id,school_id,profile_id,batch_id,full_name,roll_number,class_name,section,guardian_name,guardian_phone,metadata")
         .eq("school_id", school_id)
         .eq("is_active", True)
     )

@@ -2836,6 +2836,12 @@ class LmsRevisionTrackerResponse(LmsRevisionTrackerBase):
 class LmsStudentSuccessDashboardResponse(BaseModel):
     student_id: str
     student_name: str
+    # Who the student is in the school, for the dashboard header.
+    school_name: Optional[str] = None
+    batch_name: Optional[str] = None
+    class_name: Optional[str] = None
+    section: Optional[str] = None
+    roll_number: Optional[str] = None
     overall_learning_score: float = 0
     attendance_percentage: float = 0
     course_summaries: List[LmsDashboardCourseSummaryResponse] = Field(default_factory=list)
