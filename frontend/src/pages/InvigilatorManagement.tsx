@@ -324,7 +324,7 @@ export default function InvigilatorManagement() {
     }
 
     const teacherId = parseInt(assignee_key.replace('teach-', ''), 10);
-    const teacher = teachingStaff.find((member) => member.id === teacherId);
+    const teacher = teachingStaff.find((member) => String(member.id) === String(teacherId));
     if (!teacher) {
       throw new Error('Selected teaching staff not found');
     }
@@ -361,12 +361,12 @@ export default function InvigilatorManagement() {
       const invigilatorId = await resolveAssigneeInvigilatorId();
       const roomId = assignmentData.room_id;
       const existingRoomAssignment = activeAssignments.find((item) => String(item.room_id) === roomId);
-      const selectedInvigilator = invigilators.find((item) => item.id === invigilatorId);
+      const selectedInvigilator = invigilators.find((item) => String(item.id) === String(invigilatorId));
       const selectedStaffCode = (selectedInvigilator?.staff_id || '').trim().toLowerCase();
       const duplicateAssignment = activeAssignments.find((item) => {
         if (existingRoomAssignment && item.id === existingRoomAssignment.id) return false;
         if (String(item.room_id) === String(roomId)) return false;
-        if (item.invigilator_id === invigilatorId) return true;
+        if (String(item.invigilator_id) === String(invigilatorId)) return true;
         const currentStaffCode = (item.invigilator?.staff_id || '').trim().toLowerCase();
         return Boolean(selectedStaffCode) && currentStaffCode === selectedStaffCode;
       });
