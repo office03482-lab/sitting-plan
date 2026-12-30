@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Any
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
@@ -92,6 +93,16 @@ def api_open(
 ):
     # Where Exam Test sends the student back (its "Back to Sitting Plan" and logout): this
     # app's own page, and only for an address this app is served from.
-    origin = (request.headers.get("origin") or "").rstrip("/")
-    return_url = f"{origin}/online-tests" if origin in {str(item).rstrip("/") for item in settings.cors_origins} else None
+    allowed = {str(item).rstrip("/").lower() for item in settings.cors_origins}
+    origin = (request.headers.get("origin") or "").rstrip("/").lower()
+    if origin not in allowed:
+        referer = (request.headers.get("referer") or "").rstrip("/").lower()
+        if referer:
+            parsed = urlsplit(referer)
+            origin = f"{parsed.scheme}://{parsed.netloc}".rstrip("/").lower()
+            if origin not in allowed:
+                origin = ""
+        else:
+            origin = ""
+    return_url = f"{origin}/online-tests" if origin else None
     return exam_test.login_link(tenant.school_id, _profile_id(actor), return_url=return_url)
