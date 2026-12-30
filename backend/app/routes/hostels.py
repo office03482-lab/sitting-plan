@@ -45,7 +45,8 @@ def list_hostels(
         )
         return hostels
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Failed to load hostels: {exc}") from exc
+        logger.exception("Failed to load hostels")
+        raise HTTPException(status_code=500, detail="Failed to load hostels") from exc
 
 
 @router.get("/{hostel_id}", response_model=HostelResponse)
@@ -65,7 +66,8 @@ def get_hostel(
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Failed to get hostel: {exc}") from exc
+        logger.exception("Failed to get hostel")
+        raise HTTPException(status_code=500, detail="Failed to get hostel") from exc
 
 
 @router.get("/{hostel_id}/rooms", response_model=list[HostelRoomResponse])
@@ -85,7 +87,8 @@ def list_hostel_rooms(
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Failed to list hostel rooms: {exc}") from exc
+        logger.exception("Failed to list hostel rooms")
+        raise HTTPException(status_code=500, detail="Failed to list hostel rooms") from exc
 
 
 @router.post("", response_model=HostelResponse)
@@ -105,7 +108,8 @@ def create_hostel(
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Failed to create hostel: {exc}") from exc
+        logger.exception("Failed to create hostel")
+        raise HTTPException(status_code=500, detail="Failed to create hostel") from exc
 
 
 @router.put("/{hostel_id}", response_model=HostelResponse)
@@ -126,7 +130,8 @@ def update_hostel(
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Failed to update hostel: {exc}") from exc
+        logger.exception("Failed to update hostel")
+        raise HTTPException(status_code=500, detail="Failed to update hostel") from exc
 
 
 @router.delete("/{hostel_id}")
@@ -146,7 +151,8 @@ def delete_hostel(
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Failed to delete hostel: {exc}") from exc
+        logger.exception("Failed to delete hostel")
+        raise HTTPException(status_code=500, detail="Failed to delete hostel") from exc
 
 
 @router.post("/{hostel_id}/rooms", response_model=HostelRoomResponse)
@@ -167,7 +173,8 @@ def add_hostel_room(
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Failed to add room: {exc}") from exc
+        logger.exception("Failed to add room")
+        raise HTTPException(status_code=500, detail="Failed to add room") from exc
 
 
 @router.put("/{hostel_id}/rooms/{room_id}", response_model=HostelRoomResponse)
@@ -189,7 +196,8 @@ def update_hostel_room(
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Failed to update room: {exc}") from exc
+        logger.exception("Failed to update room")
+        raise HTTPException(status_code=500, detail="Failed to update room") from exc
 
 
 @router.delete("/{hostel_id}/rooms/{room_id}")
@@ -210,7 +218,8 @@ def delete_hostel_room(
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Failed to delete room: {exc}") from exc
+        logger.exception("Failed to delete room")
+        raise HTTPException(status_code=500, detail="Failed to delete room") from exc
 
 
 # ==================== Report Builders ====================
@@ -367,7 +376,8 @@ def get_hostel_report_data(
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Failed to generate hostel report: {exc}") from exc
+        logger.exception("Failed to generate hostel report")
+        raise HTTPException(status_code=500, detail="Failed to generate hostel report") from exc
 
 
 @router.get("/reports/export")
@@ -418,4 +428,5 @@ def export_hostel_report(
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Failed to export hostel report: {exc}") from exc
+        logger.exception("Failed to export hostel report")
+        raise HTTPException(status_code=500, detail="Failed to export hostel report") from exc

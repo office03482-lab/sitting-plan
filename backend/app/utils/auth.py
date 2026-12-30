@@ -17,7 +17,9 @@ from app.config import settings
 # Keep pbkdf2 first so new hashes do not depend on bcrypt backend quirks.
 pwd_context = CryptContext(schemes=["pbkdf2_sha256", "bcrypt"], deprecated="auto")
 _DECODED_TOKEN_CACHE: dict[str, tuple[float, dict]] = {}
-_TOKEN_CACHE_TTL_SECONDS = 300
+# A token Supabase has confirmed is trusted again without asking for this long. Kept short:
+# after a logout Supabase refuses the token, and this is how long that takes to reach us.
+_TOKEN_CACHE_TTL_SECONDS = 60
 
 
 def hash_password(password: str) -> str:
@@ -175,6 +177,9 @@ def decode_token(token: str) -> Optional[dict]:
                 payload = {
                     "_token_source": "supabase",
                     "aal": str(verified_claims.get("aal") or ""),
+                    # The login session the token belongs to: a session ended in this app
+                    # (logout, "logout device", takeover) is refused by it.
+                    "session_id": str(verified_claims.get("session_id") or ""),
                     "sub": str(user.get("id") or ""),
                     "email": str(user.get("email") or ""),
                     "role": "authenticated",

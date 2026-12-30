@@ -132,6 +132,8 @@ function readStoredAuthUser(): any | null {
 export const ACTIVE_SESSION_STORAGE_KEY = 'active_session_key';
 export const ACTIVE_DEVICE_STORAGE_KEY = 'active_device_id';
 const AUTH_INVALID_TOKEN_MESSAGE = 'invalid or expired authentication token';
+// Sent when this login was ended in the app: logout, "logout device" or a login elsewhere.
+const AUTH_SESSION_TERMINATED_MESSAGE = 'session has been terminated';
 
 /**
  * Single source of truth for the *currently registered* active session key.
@@ -262,15 +264,36 @@ function isInvalidAuthenticationTokenError(error: any): boolean {
   const detail = String(error?.response?.data?.detail || error?.response?.data?.error || error?.message || '')
     .trim()
     .toLowerCase();
-  return status === 401 && detail.includes(AUTH_INVALID_TOKEN_MESSAGE);
+  return status === 401 && (detail.includes(AUTH_INVALID_TOKEN_MESSAGE) || detail.includes(AUTH_SESSION_TERMINATED_MESSAGE));
+}
+
+function isSessionTerminatedError(error: any): boolean {
+  const detail = String(error?.response?.data?.detail || '').trim().toLowerCase();
+  return detail.includes(AUTH_SESSION_TERMINATED_MESSAGE);
+}
+
+/** Forget the Supabase login kept in this browser, so an ended session is not picked up again. */
+function clearStoredSupabaseSession() {
+  try {
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith('sb-') && key.endsWith('-auth-token')) {
+        localStorage.removeItem(key);
+      }
+    }
+  } catch {
+    // best-effort cleanup
+  }
 }
 
 let authResetInProgress = false;
 
-function handleInvalidAuthenticationToken() {
+function handleInvalidAuthenticationToken(sessionTerminated = false) {
   if (authResetInProgress) return;
   authResetInProgress = true;
   clearPersistedAuthArtifacts();
+  if (sessionTerminated) {
+    clearStoredSupabaseSession();
+  }
   try {
     window.dispatchEvent(new CustomEvent('app:auth-invalidated', { detail: { reason: 'invalid_token' } }));
   } catch {
@@ -424,7 +447,7 @@ class ApiService {
       (response) => response,
       async (error) => {
         if (isInvalidAuthenticationTokenError(error)) {
-          handleInvalidAuthenticationToken();
+          handleInvalidAuthenticationToken(isSessionTerminatedError(error));
           return Promise.reject(error);
         }
 
@@ -771,8 +794,13 @@ class ApiService {
     return this.api.post('/account-security/sessions/heartbeat', { session_key: sessionKey });
   }
 
-  async logoutCurrentSecuritySession(sessionKey: string) {
-    return this.api.post('/account-security/sessions/logout-current', { session_key: sessionKey });
+  /** accessToken: sign-out clears the stored token first, so it passes the token it read before. */
+  async logoutCurrentSecuritySession(sessionKey: string, accessToken?: string | null) {
+    return this.api.post(
+      '/account-security/sessions/logout-current',
+      { session_key: sessionKey },
+      accessToken ? { headers: { Authorization: `Bearer ${accessToken}` } } : undefined,
+    );
   }
 
   async logoutAllProfileSessions(profileId: string) {

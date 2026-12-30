@@ -633,7 +633,8 @@ async def import_students(
         try:
             supabase = get_supabase_admin_client()
         except Exception as exc:
-            raise HTTPException(status_code=500, detail=str(exc)) from exc
+            logger.exception("Could not open the database client")
+            raise HTTPException(status_code=500, detail="Something went wrong. Please try again") from exc
 
         try:
             schools = fetch_all(supabase, "schools", select="id,name", filters={"id": school_id})
@@ -1097,7 +1098,8 @@ def list_hostel_requests(
         logger.info(f"Action completed - User ID: {actor.get('user_id')}, School ID: {school_id}, Returned row count: {len(serialized_requests)}")
         return serialized_requests
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Failed to load hostel requests: {exc}") from exc
+        logger.exception("Failed to load hostel requests")
+        raise HTTPException(status_code=500, detail="Failed to load hostel requests") from exc
 
 
 @router.post("/{student_id}/hostel-request", response_model=StudentHostelRequestResponse)

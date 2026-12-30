@@ -761,6 +761,7 @@ def api_list_sessions(
 
 @router.post("/sessions/register")
 def api_register_session(
+    request: Request,
     payload: dict[str, Any] = Body(default_factory=dict),
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict[str, Any] = Depends(get_authenticated_actor_context),
@@ -787,6 +788,7 @@ def api_register_session(
         ip_address=(x_forwarded_for or "").split(",")[0].strip() or None,
         user_agent=user_agent,
         force_takeover=bool(payload.get("force_takeover")),
+        auth_session_id=str((getattr(request.state, "decoded_auth_payload", None) or {}).get("session_id") or "") or None,
     )
 
 

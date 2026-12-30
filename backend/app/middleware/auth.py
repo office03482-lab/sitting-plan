@@ -735,12 +735,37 @@ def get_authenticated_user(
     except HTTPException:
         raise
     except Exception:
-        pass
+        logger.warning("auth.active_session_check_unavailable", exc_info=True)
+    _enforce_auth_session(request, payload)
 
     if prof:
         prof.hit("session_validated")
 
     return user
+
+
+def _enforce_auth_session(request: Request, payload: Optional[dict]) -> None:
+    """Refuse a token whose login session was ended in this app (logout, logout device, takeover).
+
+    Runs for every signed-in request, whether or not the X-Active-Session header was sent.
+    """
+    if not payload or getattr(request.state, "auth_session_checked", False):
+        return
+    auth_session_id = str(payload.get("session_id") or "").strip()
+    if not auth_session_id:
+        return
+    try:
+        from app.services.supabase_account_security import validate_auth_session
+
+        validate_auth_session(auth_session_id)
+    except HTTPException:
+        raise
+    except Exception:
+        # The session table could not be read: let the request through (Supabase has already
+        # confirmed the token) rather than lock every user out.
+        logger.warning("auth.session_check_unavailable", exc_info=True)
+        return
+    request.state.auth_session_checked = True
 
 
 def build_authenticated_actor_context(user: User) -> Dict[str, str]:
@@ -783,6 +808,7 @@ def get_authenticated_actor_context(
     payload = _get_request_token_payload(request, resolved_auth)
     payload_ms = round((time.monotonic() - payload_started_at) * 1000, 1)
     actor = build_actor_context(resolved_auth, payload)
+    _enforce_auth_session(request, payload)
     principal_ms = 0.0
     if not actor.get("auth_source"):
         logger.warning(

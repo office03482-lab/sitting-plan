@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 import io
 import secrets
 from typing import Any
@@ -10,6 +12,8 @@ from fastapi import HTTPException
 from openpyxl import load_workbook
 
 from app.services.supabase_admin import create_supabase_admin_client
+
+logger = logging.getLogger(__name__)
 
 
 ACADEMIC_SCHEMA = "academic"
@@ -234,7 +238,8 @@ def _get_or_create_parent_profile(
         except Exception as exc:
             detail = _lower(exc)
             if "already" not in detail and "duplicate" not in detail:
-                raise HTTPException(status_code=500, detail=str(exc).strip() or "Failed to create parent account") from exc
+                logger.exception("Failed to create parent account")
+                raise HTTPException(status_code=500, detail="Failed to create parent account") from exc
             retry_rows = list(
                 _public_table("profiles")
                 .select("id,email,full_name,display_name,is_active,metadata")

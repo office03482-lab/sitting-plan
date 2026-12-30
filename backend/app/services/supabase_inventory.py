@@ -1410,7 +1410,8 @@ def list_stock_in(school_id: str, supplier_id: Optional[str] = None, material_id
         raise
     except Exception as exc:
         logger.exception("list_stock_in failed for school_id=%s supplier_id=%s material_id=%s", school_id, supplier_id, material_id)
-        raise HTTPException(status_code=500, detail=f"Failed to load stock-in entries: {exc}")
+        logger.exception("Failed to load stock-in entries")
+        raise HTTPException(status_code=500, detail="Failed to load stock-in entries")
 
 
 _STOCK_IN_TYPES = {"purchase", "donation", "return", "adjustment"}
@@ -1544,7 +1545,8 @@ def list_stock_out(school_id: str, batch_id: Optional[str] = None, material_id: 
         raise
     except Exception as exc:
         logger.exception("list_stock_out failed for school_id=%s batch_id=%s material_id=%s", school_id, batch_id, material_id)
-        raise HTTPException(status_code=500, detail=f"Failed to load stock-out entries: {exc}")
+        logger.exception("Failed to load stock-out entries")
+        raise HTTPException(status_code=500, detail="Failed to load stock-out entries")
 
 
 def create_stock_out(school_id: str, payload: dict, actor: dict | None = None) -> dict:

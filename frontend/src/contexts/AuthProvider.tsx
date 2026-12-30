@@ -1555,6 +1555,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         heartbeatActiveRef.current = false;
         isSigningOutRef.current = true;
         const sessionKey = getStoredActiveSessionKey();
+        // Read before the stored login is cleared below: the server must hear about this logout.
+        const logoutToken =
+          session?.access_token
+          || (typeof window !== 'undefined'
+            ? window.localStorage.getItem('auth_token')
+              || window.localStorage.getItem('token')
+              || window.localStorage.getItem('access_token')
+            : null);
 
         if (typeof window !== 'undefined') {
           window.localStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY);
@@ -1571,7 +1579,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         portalIntentRef.current = 'school_erp';
 
         if (sessionKey) {
-          apiService.logoutCurrentSecuritySession(sessionKey).catch(() => {});
+          // Ended on the server before Supabase forgets the login (the server checks the token
+          // with Supabase). Never waits more than a few seconds.
+          await Promise.race([
+            apiService.logoutCurrentSecuritySession(sessionKey, logoutToken).catch(() => {}),
+            new Promise((resolve) => window.setTimeout(resolve, 3000)),
+          ]);
         }
         try {
           await supabase.auth.signOut();

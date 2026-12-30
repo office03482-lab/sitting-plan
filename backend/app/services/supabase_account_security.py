@@ -2543,8 +2543,14 @@ def register_active_session(
     ip_address: str | None,
     user_agent: str | None,
     force_takeover: bool = False,
+    auth_session_id: str | None = None,
 ) -> dict[str, Any]:
     _t0 = time.monotonic()
+    # The Supabase login session behind this token: once this row is ended, every request
+    # made with a token of that session is refused (see validate_auth_session).
+    session_metadata: dict[str, Any] = {"user_agent": user_agent}
+    if _normalize(auth_session_id):
+        session_metadata["auth_session_id"] = _normalize(auth_session_id)
     limit = _resolve_session_limit(role_key)
     current_rows = list(
         _eq_boolean(
@@ -2571,7 +2577,7 @@ def register_active_session(
                 "browser": browser,
                 "ip_address": ip_address,
                 "last_activity": _now_iso(),
-                "metadata": _merge_metadata(same_session.get("metadata"), {"user_agent": user_agent}),
+                "metadata": _merge_metadata(same_session.get("metadata"), session_metadata),
             }
         ).eq("id", same_session["id"]).execute()
         return {"status": "ok", "session_id": same_session["id"], "limit": limit}
@@ -2596,6 +2602,7 @@ def register_active_session(
             _schema_table(ACTIVE_SESSIONS_SCHEMA, "active_sessions").update(
                 {"is_active": False, "ended_at": _now_iso(), "ended_reason": "takeover"}
             ).eq("id", row["id"]).execute()
+            _forget_ended_session(dict(row))
 
     response = _schema_table(ACTIVE_SESSIONS_SCHEMA, "active_sessions").insert(
         {
@@ -2613,7 +2620,7 @@ def register_active_session(
             "login_time": _now_iso(),
             "last_activity": _now_iso(),
             "is_active": True,
-            "metadata": {"user_agent": user_agent},
+            "metadata": session_metadata,
         }
     ).execute()
     rows = list(response.data or [])
@@ -2701,10 +2708,54 @@ def validate_active_session(profile_id: str, session_key: str | None) -> None:
     _validate_session_cache[cache_key] = (now, True)
 
 
+_auth_session_cache: dict[str, tuple[float, bool]] = {}
+_AUTH_SESSION_CACHE_TTL = 30  # seconds
+
+
+def validate_auth_session(auth_session_id: str | None) -> None:
+    """Refuse a token whose login session was ended here: logout, "logout device" or takeover.
+
+    Each registered session row keeps the Supabase session id of the login that made it. A
+    token is refused when rows exist for its session and none of them is still active. Logins
+    that never registered a row (students, parents, platform admins) are not affected; Supabase
+    itself refuses their tokens once they log out.
+    """
+    import time as _time
+
+    sid = _normalize(auth_session_id)
+    if not sid:
+        return
+    now = _time.time()
+    cached = _auth_session_cache.get(sid)
+    if cached and (now - cached[0]) < _AUTH_SESSION_CACHE_TTL:
+        if not cached[1]:
+            raise HTTPException(status_code=401, detail="Session has been terminated")
+        return
+    rows = list(
+        _schema_table(ACTIVE_SESSIONS_SCHEMA, "active_sessions")
+        .select("is_active")
+        .eq("metadata->>auth_session_id", sid)
+        .limit(50)
+        .execute()
+        .data
+        or []
+    )
+    allowed = not rows or any(row.get("is_active", True) for row in rows)
+    _auth_session_cache[sid] = (now, allowed)
+    if not allowed:
+        raise HTTPException(status_code=401, detail="Session has been terminated")
+
+
+def _forget_ended_session(row: dict[str, Any]) -> None:
+    sid = _normalize((row.get("metadata") or {}).get("auth_session_id") if isinstance(row.get("metadata"), dict) else "")
+    if sid:
+        _auth_session_cache.pop(sid, None)
+
+
 def logout_session(profile_id: str, session_key: str) -> None:
     rows = list(
         _schema_table(ACTIVE_SESSIONS_SCHEMA, "active_sessions")
-        .select("id")
+        .select("id,metadata")
         .eq("profile_id", profile_id)
         .eq("session_key", session_key)
         .limit(1)
@@ -2717,6 +2768,7 @@ def logout_session(profile_id: str, session_key: str) -> None:
     _schema_table(ACTIVE_SESSIONS_SCHEMA, "active_sessions").update(
         {"is_active": False, "ended_at": _now_iso(), "ended_reason": "logout"}
     ).eq("id", rows[0]["id"]).execute()
+    _forget_ended_session(dict(rows[0]))
 
 
 def logout_session_by_id(
@@ -2728,7 +2780,7 @@ def logout_session_by_id(
 ) -> dict[str, Any]:
     rows = list(
         _schema_table(ACTIVE_SESSIONS_SCHEMA, "active_sessions")
-        .select("id,profile_id")
+        .select("id,profile_id,metadata")
         .eq("school_id", school_id)
         .eq("id", session_id)
         .limit(1)
@@ -2742,6 +2794,7 @@ def logout_session_by_id(
     _schema_table(ACTIVE_SESSIONS_SCHEMA, "active_sessions").update(
         {"is_active": False, "ended_at": _now_iso(), "ended_reason": reason}
     ).eq("id", row["id"]).execute()
+    _forget_ended_session(row)
     profile = _load_profile(_normalize(row.get("profile_id")))
     _record_audit(
         school_id=school_id,

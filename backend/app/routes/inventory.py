@@ -1,6 +1,7 @@
 """
 Inventory management routes
 """
+import logging
 import csv
 from datetime import date, datetime
 from io import BytesIO, StringIO
@@ -97,6 +98,8 @@ from app.utils.excel import (
     parse_inventory_material_excel,
 )
 from app.utils.spreadsheet_safety import neutralize_workbook, safe_csv_dict, safe_csv_row
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/api/inventory",
@@ -523,7 +526,8 @@ async def import_materials_from_excel(
     try:
         supabase = get_supabase_admin_client()
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
+        logger.exception("Could not open the database client")
+        raise HTTPException(status_code=500, detail="Something went wrong. Please try again") from exc
 
     schools = fetch_all(supabase, "schools", select="id,name", filters={"id": school_id})
     if not schools:
