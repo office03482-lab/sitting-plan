@@ -1556,6 +1556,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         heartbeatActiveRef.current = false;
         isSigningOutRef.current = true;
         const sessionKey = getStoredActiveSessionKey();
+        // Students and parents sign out everywhere (their logins have no server session to end);
+        // staff sign out on this device only. Read before the stored user is cleared below.
+        const leavingUser = useAuthStore.getState().user as { role?: string; role_key?: string } | null;
+        const signOutEverywhere = ['student', 'parent'].includes(String(leavingUser?.role_key || leavingUser?.role || ''));
         // Read before the stored login is cleared below: the server must hear about this logout.
         const logoutToken =
           session?.access_token
@@ -1588,9 +1592,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           ]);
         }
         try {
-          // This device only: the same account signed in elsewhere (other staff, other
-          // devices) stays signed in.
-          await supabase.auth.signOut({ scope: 'local' });
+          // Staff: this device only, so others using the same account stay signed in.
+          await supabase.auth.signOut({ scope: signOutEverywhere ? 'global' : 'local' });
         } catch {
           // Best-effort Supabase signOut
         }
