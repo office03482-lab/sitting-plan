@@ -93,7 +93,7 @@ def api_open(
 ):
     # Where Exam Test sends the student back (its "Back to Sitting Plan" and logout): this
     # app's own page, and only for an address this app is served from.
-    allowed = {str(item).rstrip("/").lower() for item in settings.cors_origins}
+    allowed = {str(item).rstrip("/").lower() for item in settings.cors_origins_list}
     origin = (request.headers.get("origin") or "").rstrip("/").lower()
     if origin not in allowed:
         referer = (request.headers.get("referer") or "").rstrip("/").lower()

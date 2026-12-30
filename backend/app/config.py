@@ -116,14 +116,8 @@ class Settings(BaseSettings):
     upload_directory: str = "uploads"
 
     # CORS - Strict origins for production
-    cors_origins: list = [
-        "http://localhost:3000",
-        "http://localhost:5173",
-        "http://127.0.0.1:3000",
-        "http://127.0.0.1:5173",
-        "https://sitting-plan-frontend.onrender.com",
-        "https://sitting-plan.onrender.com",
-    ]
+    # Set as JSON list or comma-separated string in Render env vars.
+    cors_origins: str = ""
     cors_allow_methods: list = ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"]
     cors_allow_headers: list = [
         "Authorization",
@@ -213,15 +207,23 @@ class Settings(BaseSettings):
 
         return str((BASE_DIR / upload_path).resolve())
 
-    @field_validator("cors_origins", mode="before")
-    @classmethod
-    def normalize_cors_origins(cls, value):
+    @property
+    def cors_origins_list(self) -> list[str]:
+        """Parse CORS_ORIGINS env var (JSON list or comma-separated string) into a list."""
+        value = self.cors_origins
         if isinstance(value, list):
             return [str(item).strip().rstrip("/") for item in value if str(item).strip()]
         if isinstance(value, str):
             stripped = value.strip()
             if not stripped:
-                return []
+                return [
+                    "http://localhost:3000",
+                    "http://localhost:5173",
+                    "http://127.0.0.1:3000",
+                    "http://127.0.0.1:5173",
+                    "https://sitting-plan-frontend.onrender.com",
+                    "https://sitting-plan.onrender.com",
+                ]
             if stripped.startswith("["):
                 try:
                     parsed = json.loads(stripped)
@@ -230,7 +232,14 @@ class Settings(BaseSettings):
                 except json.JSONDecodeError:
                     pass
             return [item.strip().rstrip("/") for item in stripped.split(",") if item.strip()]
-        return value
+        return [
+            "http://localhost:3000",
+            "http://localhost:5173",
+            "http://127.0.0.1:3000",
+            "http://127.0.0.1:5173",
+            "https://sitting-plan-frontend.onrender.com",
+            "https://sitting-plan.onrender.com",
+        ]
 
     @model_validator(mode="after")
     def enforce_security_defaults(self):
