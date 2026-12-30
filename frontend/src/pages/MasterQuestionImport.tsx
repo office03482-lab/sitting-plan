@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, CheckCircle2, Download, Eye, Library, Loader2, Search, X } from 'lucide-react';
 
 import { useAuth } from '@/contexts/AuthProvider';
 import { useEffectiveSchoolId } from '@hooks/useEffectiveSchoolId';
 import { apiService, getRequestErrorMessage } from '@services/api';
 import { Hero, heroButton, inputClass } from '@/components/exams/ExamUi';
-import type { MasterImportResult, MasterQuestionPreview, MasterQuestionSummary, MasterTaxonomy } from '@types';
+import type { MasterQuestionPreview, MasterQuestionSummary, MasterTaxonomy, OfflineExam, OnlineTest } from '@types';
 import MathText from '@components/MathText';
 
 const TYPE_LABELS: Record<string, string> = {
@@ -101,7 +101,7 @@ function InlineAnswer({ id }: { id: number }) {
   );
 }
 
-function PreviewPanel({ id, onClose, onImport, importing }: { id: number; onClose: () => void; onImport: (id: number) => void; importing: boolean }) {
+function PreviewPanel({ id, onClose, onImport, importing, inPaper, targetName }: { id: number; onClose: () => void; onImport: (id: number) => void; importing: boolean; inPaper: boolean; targetName: string | null }) {
   const [data, setData] = useState<MasterQuestionPreview | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -177,13 +177,15 @@ function PreviewPanel({ id, onClose, onImport, importing }: { id: number; onClos
               {data.notes.length ? (
                 <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">Note: this question {data.notes.join('; ')}.</p>
               ) : null}
-              <p className="text-xs text-slate-500">Formulas show as written in the Master Question Bank. The question is added as a draft, so you can check and edit it first.</p>
+              <p className="text-xs text-slate-500">Formulas show as written in the Master Question Bank. The question goes into the chosen paper or test only, not into your Question Bank.</p>
             </>
           ) : null}
         </div>
         <div className="border-t border-slate-200 px-5 py-3">
-          {data?.imported_question_id ? (
-            <p className="flex items-center gap-2 text-sm font-medium text-emerald-700"><CheckCircle2 className="h-4 w-4" /> Already in your Question Bank</p>
+          {inPaper ? (
+            <p className="flex items-center gap-2 text-sm font-medium text-emerald-700"><CheckCircle2 className="h-4 w-4" /> Already in {targetName}</p>
+          ) : !targetName ? (
+            <p className="text-sm text-slate-500">Choose an offline exam paper or an online test above to add this question.</p>
           ) : (
             <button
               type="button"
@@ -191,7 +193,7 @@ function PreviewPanel({ id, onClose, onImport, importing }: { id: number; onClos
               onClick={() => onImport(id)}
               className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
             >
-              {importing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />} Add this question
+              {importing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />} Add to {targetName}
             </button>
           )}
         </div>
@@ -225,8 +227,22 @@ export default function MasterQuestionImport() {
   const [previewId, setPreviewId] = useState<number | null>(null);
   const [answersShown, setAnswersShown] = useState<Set<number>>(new Set());
   const [importing, setImporting] = useState(false);
-  const [result, setResult] = useState<MasterImportResult | null>(null);
+  const [result, setResult] = useState<{ added: number; already: number; failed: Array<{ master_id: number; reason: string }>; notes: string[] } | null>(null);
   const requestRef = useRef(0);
+
+  // Where chosen questions go: one offline exam paper (to print) or one online test. Never the
+  // school's own Question Bank. Opened from a paper or test, that one is already chosen.
+  const [searchParams] = useSearchParams();
+  const [targetKind, setTargetKind] = useState<'offline' | 'online'>(searchParams.get('test') ? 'online' : 'offline');
+  const [targetId, setTargetId] = useState<string>(searchParams.get('test') || searchParams.get('exam') || '');
+  const [offlineExams, setOfflineExams] = useState<OfflineExam[]>([]);
+  const [onlineTests, setOnlineTests] = useState<OnlineTest[]>([]);
+  const [inPaper, setInPaper] = useState<Set<string>>(new Set());
+  const [paperCount, setPaperCount] = useState(0);
+  const targets = targetKind === 'offline' ? offlineExams : onlineTests;
+  const target = targets.find((row) => row.id === targetId) || null;
+  const targetName = target ? `${targetKind === 'offline' ? 'paper' : 'test'} "${target.title}"` : null;
+  const targetPath = target ? (targetKind === 'offline' ? `/offline-exams/details/${target.id}` : `/online-tests/${target.id}/build`) : null;
 
   // Another school: start again.
   useEffect(() => {
@@ -246,6 +262,8 @@ export default function MasterQuestionImport() {
         setEnabled(on);
         if (on) {
           apiService.getMasterTaxonomy().then((tax) => setTaxonomy(tax.data)).catch(() => setTaxonomy({ subjects: [], chapters: [], topics: [] }));
+          apiService.listOfflineExams().then((response) => setOfflineExams(response.data || [])).catch(() => setOfflineExams([]));
+          apiService.listOnlineTests().then((response) => setOnlineTests(response.data || [])).catch(() => setOnlineTests([]));
         }
       })
       .catch(() => setEnabled(false));
@@ -308,7 +326,31 @@ export default function MasterQuestionImport() {
     setPage(1);
   }, [subject, chapter, topic, difficulty, questionType, appliedSearch]);
 
-  const selectable = items.filter((item) => !item.imported_question_id);
+  // Master questions already in the chosen paper or test (their copies keep the master id).
+  const loadPaper = async () => {
+    if (!targetId) {
+      setInPaper(new Set());
+      setPaperCount(0);
+      return;
+    }
+    try {
+      const rows: Array<{ metadata?: Record<string, unknown> | null }> =
+        targetKind === 'offline'
+          ? (await apiService.listOfflineExamQuestions(targetId)).data || []
+          : (await apiService.listOnlineTestQuestions({ test_id: targetId })).data || [];
+      setPaperCount(rows.length);
+      setInPaper(new Set(rows.map((row) => String(((row.metadata || {}).master_qb as Record<string, unknown> | undefined)?.id || '')).filter(Boolean)));
+    } catch {
+      setInPaper(new Set());
+      setPaperCount(0);
+    }
+  };
+
+  useEffect(() => {
+    if (enabled) void loadPaper();
+  }, [enabled, targetKind, targetId]);
+
+  const selectable = items.filter((item) => !inPaper.has(String(item.id)));
   const allOnPage = selectable.length > 0 && selectable.every((item) => selected.has(item.id));
 
   const toggle = (id: number) =>
@@ -328,23 +370,43 @@ export default function MasterQuestionImport() {
     });
 
   const runImport = async (ids: number[]) => {
-    if (!ids.length) return;
+    if (!ids.length || !targetId) return;
+    const fresh = ids.filter((id) => !inPaper.has(String(id)));
     setImporting(true);
     setError(null);
+    let added = 0;
+    const failed: Array<{ master_id: number; reason: string }> = [];
+    const notes: string[] = [];
     try {
-      const response = await apiService.importMasterQuestions(ids);
-      setResult(response.data);
+      if (fresh.length) {
+        const response = await apiService.prepareMasterQuestions(fresh, targetKind);
+        failed.push(...response.data.failed);
+        let order = paperCount;
+        // One by one, in the order chosen, through the paper's or test's own question routes.
+        for (const item of response.data.prepared) {
+          order += 1;
+          try {
+            if (targetKind === 'offline') {
+              await apiService.createOfflineExamQuestion({ ...item.question, exam_id: targetId, display_order: order });
+            } else {
+              await apiService.createOnlineTestQuestion({ ...item.question, test_id: targetId, display_order: order });
+            }
+            added += 1;
+            if (item.notes.length) notes.push(`${item.code || item.master_id}: ${item.notes.join('; ')}`);
+          } catch (requestError) {
+            order -= 1;
+            failed.push({ master_id: item.master_id, reason: getRequestErrorMessage(requestError, 'Could not be added') });
+          }
+        }
+      }
+      setResult({ added, already: ids.length - fresh.length, failed, notes });
       setSelected(new Set());
       setPreviewId(null);
-      const added = new Map(response.data.imported.map((item) => [item.master_id, item.question_id]));
-      const skipped = new Map(response.data.skipped.map((item) => [item.master_id, item.question_id]));
-      setItems((current) =>
-        current.map((item) => ({ ...item, imported_question_id: added.get(item.id) || skipped.get(item.id) || item.imported_question_id })),
-      );
     } catch (requestError) {
       setError(getRequestErrorMessage(requestError, 'The questions could not be added.'));
     } finally {
       setImporting(false);
+      void loadPaper();
     }
   };
 
@@ -369,11 +431,17 @@ export default function MasterQuestionImport() {
         <Hero
           kicker="Question Bank"
           title="Master Question Bank"
-          description="Pick ready questions and add them to your Question Bank. They come in as drafts, so you can check them before use."
+          description="Pick ready questions for an offline exam paper (to print) or an online test. They go into that paper or test only, not into your Question Bank."
           actions={
-            <button type="button" onClick={() => navigate('/question-bank')} className={heroButton}>
-              <ArrowLeft className="h-4 w-4" /> Your Question Bank
-            </button>
+            targetPath ? (
+              <button type="button" onClick={() => navigate(targetPath)} className={heroButton}>
+                <ArrowLeft className="h-4 w-4" /> Back to the {targetKind === 'offline' ? 'paper' : 'test'}
+              </button>
+            ) : (
+              <button type="button" onClick={() => navigate('/question-bank')} className={heroButton}>
+                <ArrowLeft className="h-4 w-4" /> Your Question Bank
+              </button>
+            )
           }
         />
 
@@ -381,17 +449,15 @@ export default function MasterQuestionImport() {
           <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900" role="status">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <p className="font-semibold">
-                {result.imported.length} added to your Question Bank as drafts
-                {result.skipped.length ? `, ${result.skipped.length} already there` : ''}
+                {result.added} added to the {targetName || 'paper'}
+                {result.already ? `, ${result.already} already there` : ''}
                 {result.failed.length ? `, ${result.failed.length} not added` : ''}.
               </p>
               <button type="button" onClick={() => setResult(null)} className="text-emerald-800 hover:underline">Close</button>
             </div>
-            {result.imported.some((item) => item.notes.length) ? (
+            {result.notes.length ? (
               <ul className="mt-2 list-disc pl-5 text-amber-800">
-                {result.imported.filter((item) => item.notes.length).map((item) => (
-                  <li key={item.master_id}>{item.code || item.master_id}: {item.notes.join('; ')}</li>
-                ))}
+                {result.notes.map((note) => <li key={note}>{note}</li>)}
               </ul>
             ) : null}
             {result.failed.length ? (
@@ -399,11 +465,33 @@ export default function MasterQuestionImport() {
                 {result.failed.map((item) => <li key={item.master_id}>Question {item.master_id}: {item.reason}</li>)}
               </ul>
             ) : null}
-            <button type="button" onClick={() => navigate('/question-bank')} className="mt-3 font-semibold text-emerald-800 underline">
-              Open your Question Bank
-            </button>
+            {targetPath ? (
+              <button type="button" onClick={() => navigate(targetPath)} className="mt-3 font-semibold text-emerald-800 underline">
+                Open the {targetKind === 'offline' ? 'paper' : 'test'}
+              </button>
+            ) : null}
           </div>
         ) : null}
+
+        <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-indigo-200 bg-indigo-50/60 p-4 text-sm">
+          <span className="font-semibold text-indigo-900">Add to</span>
+          <select
+            aria-label="Paper kind"
+            className={`${inputClass} w-auto`}
+            value={targetKind}
+            onChange={(event) => { setTargetKind(event.target.value as 'offline' | 'online'); setTargetId(''); setSelected(new Set()); }}
+          >
+            <option value="offline">Offline exam paper (print)</option>
+            <option value="online">Online test</option>
+          </select>
+          <select aria-label="Paper" className={`${inputClass} min-w-[16rem] flex-1`} value={targetId} onChange={(event) => { setTargetId(event.target.value); setSelected(new Set()); }}>
+            <option value="">{targetKind === 'offline' ? 'Choose an offline exam' : 'Choose an online test'}</option>
+            {targets.map((row) => (
+              <option key={row.id} value={row.id}>{row.title}{row.status ? ` (${row.status})` : ''}</option>
+            ))}
+          </select>
+          {target ? <span className="text-indigo-800">{paperCount} question{paperCount === 1 ? '' : 's'} in it now</span> : null}
+        </div>
 
         <div className="grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 md:grid-cols-3 xl:grid-cols-6">
           <select aria-label="Subject" className={inputClass} value={subject} onChange={(event) => { setSubject(event.target.value); setChapter(''); setTopic(''); }}>
@@ -477,7 +565,7 @@ export default function MasterQuestionImport() {
           ) : null}
           <ul className="divide-y divide-slate-100">
             {items.map((item) => {
-              const added = Boolean(item.imported_question_id);
+              const added = inPaper.has(String(item.id));
               return (
                 <li key={item.id} className={`flex gap-3 px-4 py-3 ${loading ? 'opacity-60' : ''}`}>
                   <input
@@ -508,7 +596,7 @@ export default function MasterQuestionImport() {
                     {answersShown.has(item.id) ? <InlineAnswer id={item.id} /> : null}
                   </div>
                   <div className="flex shrink-0 items-start gap-2">
-                    {added ? <span className="rounded-full bg-emerald-50 px-2 py-1 text-xs font-semibold text-emerald-700">Added</span> : null}
+                    {added ? <span className="rounded-full bg-emerald-50 px-2 py-1 text-xs font-semibold text-emerald-700">In this {targetKind === 'offline' ? 'paper' : 'test'}</span> : null}
                     <button
                       type="button"
                       onClick={() =>
@@ -562,12 +650,12 @@ export default function MasterQuestionImport() {
               </button>
               <button
                 type="button"
-                disabled={importing}
+                disabled={importing || !targetId}
                 onClick={() => void runImport([...selected])}
                 className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
               >
                 {importing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
-                {importing ? 'Adding…' : `Add ${selected.size} to my Question Bank`}
+                {importing ? 'Adding…' : targetName ? `Add ${selected.size} to the ${targetName}` : 'Choose a paper or test above'}
               </button>
             </div>
           </div>
@@ -575,7 +663,14 @@ export default function MasterQuestionImport() {
       ) : null}
 
       {previewId !== null ? (
-        <PreviewPanel id={previewId} importing={importing} onClose={() => setPreviewId(null)} onImport={(id) => void runImport([id])} />
+        <PreviewPanel
+          id={previewId}
+          importing={importing}
+          inPaper={inPaper.has(String(previewId))}
+          targetName={targetName}
+          onClose={() => setPreviewId(null)}
+          onImport={(id) => void runImport([id])}
+        />
       ) : null}
     </div>
   );

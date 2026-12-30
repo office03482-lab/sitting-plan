@@ -16,6 +16,7 @@ import {
 } from '@pages/offlineExamsShared';
 import { examStatus, Hero, heroButton, Pill } from '@/components/exams/ExamUi';
 import MathText from '@components/MathText';
+import MasterBankButton from '@/components/exams/MasterBankButton';
 
 type BannerState = { type: 'success' | 'error' | 'warning' | 'info'; message: string } | null;
 type TabKey = 'overview' | 'questions' | 'hall-tickets' | 'seating' | 'attendance' | 'evaluation' | 'results' | 'reports';
@@ -453,6 +454,10 @@ export default function OfflineExamDetails() {
                   <FileText className="h-4 w-4" />
                   Add from Question Bank
                 </button>
+                <MasterBankButton
+                  onOpen={() => navigate(`/question-bank/master?exam=${examId}`)}
+                  className="inline-flex items-center gap-2 rounded-lg border border-indigo-300 bg-indigo-50 px-3 py-2 text-sm font-semibold text-indigo-700 hover:bg-indigo-100"
+                />
                 {questions.length ? (
                   <button
                     type="button"

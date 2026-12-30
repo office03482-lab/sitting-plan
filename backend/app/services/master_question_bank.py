@@ -10,7 +10,6 @@ connection is switched off later. A question is never imported twice into the sa
 from __future__ import annotations
 
 import re
-from datetime import datetime, timezone
 from typing import Any
 from uuid import uuid4
 
@@ -382,8 +381,45 @@ def _store_picture(school_id: str, connection: dict[str, Any], link: str, cache:
     return stored
 
 
-def import_questions(school_id: str, master_ids: list[int], actor_profile_id: str | None) -> dict[str, Any]:
-    ids = []
+PAPER_TARGETS = ("offline", "online")
+
+
+def _for_paper(payload: dict[str, Any], target: str) -> dict[str, Any]:
+    """A converted question as an offline exam paper or online test question (no ids of the paper)."""
+    question_type = payload["question_type"]
+    if target == "offline" and question_type == "single_choice":
+        question_type = "mcq"  # the offline paper's name for a single-correct question
+    explanation = "\n\n".join(part for part in (payload.get("explanation"), payload.get("solution")) if part) or None
+    return {
+        "question_type": question_type,
+        "difficulty_level": payload["difficulty_level"],
+        "prompt_text": payload["prompt_text"],
+        "option_items": payload["option_items"],
+        "answer_key": payload["answer_key"],
+        "explanation": explanation,
+        "marks": payload["marks"],
+        "negative_marks": payload["negative_marks"],
+        "metadata": {
+            "subject": payload.get("subject"),
+            "chapter": payload.get("chapter"),
+            "topic": payload.get("topic"),
+            "source": "Master Question Bank",
+            **({"question_image_url": payload["question_image_url"]} if payload.get("question_image_url") else {}),
+        },
+    }
+
+
+def prepare_questions(school_id: str, master_ids: list[int], target: str) -> dict[str, Any]:
+    """Master questions made ready to go into one offline exam paper or online test.
+
+    Nothing is saved here and nothing goes into the school's own Question Bank: the page adds
+    each question to the paper or test (its own copy, so the paper and its results stay when the
+    connection is switched off). Figures are copied to this app's storage, so the paper still
+    shows them then.
+    """
+    if target not in PAPER_TARGETS:
+        raise HTTPException(status_code=400, detail="Choose an offline exam paper or an online test.")
+    ids: list[int] = []
     for value in master_ids:
         try:
             number = int(value)
@@ -394,26 +430,20 @@ def import_questions(school_id: str, master_ids: list[int], actor_profile_id: st
     if not ids:
         raise HTTPException(status_code=400, detail="Choose at least one question.")
     if len(ids) > MAX_IMPORT:
-        raise HTTPException(status_code=400, detail=f"Import at most {MAX_IMPORT} questions at a time.")
+        raise HTTPException(status_code=400, detail=f"Add at most {MAX_IMPORT} questions at a time.")
     connection = _connection(school_id)
-    already = _imported_ids(school_id, [str(i) for i in ids])
-    imported: list[dict[str, Any]] = []
-    skipped: list[dict[str, Any]] = []
+    prepared: list[dict[str, Any]] = []
     failed: list[dict[str, Any]] = []
     pictures: dict[str, str | None] = {}
-    now = datetime.now(timezone.utc).isoformat()
 
     for master_id in ids:
-        if str(master_id) in already:
-            skipped.append({"master_id": master_id, "question_id": already[str(master_id)], "reason": "Already in your Question Bank"})
-            continue
         try:
             detail = _detail(connection, master_id)
         except HTTPException as exc:
             if exc.status_code == 404:
                 failed.append({"master_id": master_id, "reason": "No longer in the Master Question Bank"})
                 continue
-            # The connection itself failed: stop and say why, keeping what was imported.
+            # The connection itself failed: stop and say why, keeping what is ready.
             failed.append({"master_id": master_id, "reason": str(exc.detail)})
             break
         missing: list[str] = []
@@ -428,26 +458,14 @@ def import_questions(school_id: str, master_ids: list[int], actor_profile_id: st
         notes = payload.pop("notes")
         if missing:
             notes.append("a figure could not be copied")
-        payload["school_id"] = school_id
-        payload["created_by"] = actor_profile_id
-        payload["metadata"] = {
-            "master_qb": {
-                "id": str(detail.get("id")),
-                "code": detail.get("code"),
-                "version": detail.get("version"),
-                "type": detail.get("type"),
-                "imported_at": now,
-            },
-            **({"import_notes": notes} if notes else {}),
+        question = _for_paper(payload, target)
+        question["metadata"]["master_qb"] = {
+            "id": str(detail.get("id")),
+            "code": detail.get("code"),
+            "version": detail.get("version"),
         }
-        try:
-            rows = _client().table("qb_questions").insert(payload).execute().data or []
-        except Exception:
-            failed.append({"master_id": master_id, "reason": "Could not be saved"})
-            continue
-        if not rows:
-            failed.append({"master_id": master_id, "reason": "Could not be saved"})
-            continue
-        imported.append({"master_id": master_id, "question_id": rows[0].get("id"), "code": detail.get("code"), "notes": notes})
+        if notes:
+            question["metadata"]["import_notes"] = notes
+        prepared.append({"master_id": master_id, "code": detail.get("code"), "notes": notes, "question": question})
 
-    return {"imported": imported, "skipped": skipped, "failed": failed}
+    return {"prepared": prepared, "failed": failed}

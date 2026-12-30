@@ -47,6 +47,7 @@ import {
   getTopicsForChapter,
 } from './questionBank/taxonomyData';
 import MathText from '@components/MathText';
+import MasterBankButton from '@/components/exams/MasterBankButton';
 
 type ActiveTool = 'formula' | 'history' | null;
 type RightPanelView = 'tools' | 'preview';
@@ -423,6 +424,17 @@ export default function QuestionBuilder() {
           <button type="button" onClick={addQuestion} className="ml-1 inline-flex h-7 items-center gap-0.5 rounded-md border border-dashed border-slate-300 bg-white px-2 text-[10px] font-semibold text-slate-500 hover:border-blue-400 hover:text-blue-600">
             <Plus className="h-3 w-3" /> Add
           </button>
+          {testId ? (
+            <MasterBankButton
+              label="Master Bank"
+              onOpen={async () => {
+                // Keep what was typed here before leaving for the Master Question Bank.
+                if (questionDrafts.some((draft) => draft.prompt_text.trim()) && !(await saveQuestions(false))) return;
+                navigate(`/question-bank/master?test=${testId}`);
+              }}
+              className="ml-1 inline-flex h-7 items-center gap-1 rounded-md border border-indigo-300 bg-indigo-50 px-2 text-[10px] font-semibold text-indigo-700 hover:bg-indigo-100 [&>svg]:h-3 [&>svg]:w-3"
+            />
+          ) : null}
           <button type="button" onClick={() => setShowSearch(!showSearch)} className="ml-1 rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600">
             <Search className="h-3.5 w-3.5" />
           </button>

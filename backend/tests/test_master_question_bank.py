@@ -106,7 +106,7 @@ def test_passage_text_comes_first():
     assert out["prompt_text"] == "Passage 1:\nRead this.\n\nQ1 of the passage"
 
 
-# ─── Import: only when switched on, never twice, this school only ─────────
+# ─── Prepare for a paper: only when switched on, never into the school Question Bank ─────────
 
 
 class _Insert:
@@ -180,31 +180,42 @@ def setup(monkeypatch):
     return db, calls
 
 
-def test_import_refused_when_switched_off(setup):
+def test_prepare_refused_when_switched_off(setup):
     with pytest.raises(HTTPException) as err:
-        mqb.import_questions("B", [1], "teacher")
+        mqb.prepare_questions("B", [1], "offline")
     assert err.value.status_code == 409
 
 
-def test_import_saves_drafts_once_per_school(setup):
+def test_prepare_never_writes_to_the_school_question_bank(setup):
     db, _ = setup
-    first = mqb.import_questions("A", [7, 8, 8], "teacher")
-    assert [item["master_id"] for item in first["imported"]] == [7, 8]
-    assert all(row["school_id"] == "A" and row["status"] == "draft" for row in db.rows)
-    assert db.rows[0]["metadata"]["master_qb"]["id"] == "7"
-
-    again = mqb.import_questions("A", [7, 9, 404], "teacher")
-    assert [item["master_id"] for item in again["imported"]] == [9]
-    assert [item["master_id"] for item in again["skipped"]] == [7]
-    assert [item["master_id"] for item in again["failed"]] == [404]
-    assert len(db.rows) == 3
+    result = mqb.prepare_questions("A", [7, 8, 8, 404], "offline")
+    assert [item["master_id"] for item in result["prepared"]] == [7, 8]
+    assert [item["master_id"] for item in result["failed"]] == [404]
+    assert db.rows == []  # nothing saved in qb_questions
+    question = result["prepared"][0]["question"]
+    assert question["metadata"]["master_qb"]["id"] == "7"
+    assert question["metadata"]["source"] == "Master Question Bank"
+    assert "school_id" not in question and "status" not in question
 
 
-def test_import_limits(setup):
+def test_prepare_uses_each_paper_kind_of_question_type(setup):
+    offline = mqb.prepare_questions("A", [7], "offline")["prepared"][0]["question"]
+    online = mqb.prepare_questions("A", [7], "online")["prepared"][0]["question"]
+    assert online["question_type"] == "single_choice"
+    assert offline["question_type"] == "mcq"
+
+
+def test_prepare_limits(setup):
     with pytest.raises(HTTPException):
-        mqb.import_questions("A", [], "teacher")
+        mqb.prepare_questions("A", [], "offline")
     with pytest.raises(HTTPException):
-        mqb.import_questions("A", list(range(1, mqb.MAX_IMPORT + 2)), "teacher")
+        mqb.prepare_questions("A", list(range(1, mqb.MAX_IMPORT + 2)), "offline")
+    with pytest.raises(HTTPException):
+        mqb.prepare_questions("A", [7], "question_bank")
+
+
+def test_copying_into_the_school_question_bank_is_gone():
+    assert not hasattr(mqb, "import_questions")
 
 
 def test_only_question_bank_picture_links_are_fetched(setup):

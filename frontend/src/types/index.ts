@@ -3021,9 +3021,8 @@ export interface MasterQuestionPreview {
   notes: string[];
 }
 
-export interface MasterImportResult {
-  imported: Array<{ master_id: number; question_id: string; code: string | null; notes: string[] }>;
-  skipped: Array<{ master_id: number; question_id: string; reason: string }>;
+export interface MasterPrepareResult {
+  prepared: Array<{ master_id: number; code: string | null; notes: string[]; question: Record<string, unknown> }>;
   failed: Array<{ master_id: number; reason: string }>;
 }
 

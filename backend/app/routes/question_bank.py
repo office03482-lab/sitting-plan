@@ -9,7 +9,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile, status
 from pydantic import BaseModel
 
-from app.middleware.auth import get_authenticated_actor_context, get_authenticated_user, user_has_permission
+from app.middleware.auth import get_authenticated_user, user_has_permission
 from app.middleware.tenant_context import TenantContext, get_tenant_context
 from app.models import User
 from app.services import master_question_bank
@@ -364,18 +364,14 @@ def api_master_picture(path: str = Query(..., max_length=500), tenant: TenantCon
     return Response(content=body, media_type=content_type, headers={"Cache-Control": "private, max-age=300", "X-Content-Type-Options": "nosniff"})
 
 
-class MasterImportRequest(BaseModel):
+class MasterPrepareRequest(BaseModel):
     ids: list[int]
+    target: str  # "offline" (exam paper) or "online" (test)
 
 
-@router.post("/master/import")
-def api_master_import(
-    body: MasterImportRequest,
-    tenant: TenantContext = Depends(get_tenant_context),
-    actor: dict = Depends(get_authenticated_actor_context),
-):
-    return master_question_bank.import_questions(
-        _school_id(tenant),
-        body.ids,
-        str(actor.get("profile_id") or "").strip() or None,
-    )
+# Master questions are never copied into the school's own Question Bank: they are made ready
+# here and the page adds them to one offline exam paper or online test, through that module's
+# own routes and permissions.
+@router.post("/master/prepare")
+def api_master_prepare(body: MasterPrepareRequest, tenant: TenantContext = Depends(get_tenant_context)):
+    return master_question_bank.prepare_questions(_school_id(tenant), body.ids, body.target)

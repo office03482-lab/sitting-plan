@@ -6,7 +6,7 @@ import type {
   Teacher, TimetableEntry, TimetableView, DayOfWeek, Invigilator, RoomInvigilator,
   BulkActionRequest, PlatformAuditLogListResponse, PlatformDashboardSummary, PlatformWorkflowRequestDetail,
   PlatformAuditCenterResponse, PlatformGlobalSearchResponse, PlatformHealthDashboardResponse, PlatformNotification, PlatformNotificationListResponse, PlatformOnboardingResponse, PlatformSchoolListResponse, PlatformSchoolSummary, PlatformSupportActionResponse,
-  ManageableSchoolListResponse, ExamReportsResponse, ExamTestBatch, ExamTestStudentTest, ExamTestSyncResult, ExamTestTest, MasterImportResult, MasterQuestionPreview, MasterQuestionSearchResponse, MasterTaxonomy, SchoolAboutContent, SchoolAboutResponse, SchoolIntegration, SchoolIntegrationProvider, SchoolIntegrationUpdate, SchoolBackupHistoryResponse, SchoolBrandAsset, SchoolPublicBranding, SchoolSelfServiceProfile, SchoolStorageOverview,
+  ManageableSchoolListResponse, ExamReportsResponse, ExamTestBatch, ExamTestStudentTest, ExamTestSyncResult, ExamTestTest, MasterPrepareResult, MasterQuestionPreview, MasterQuestionSearchResponse, MasterTaxonomy, SchoolAboutContent, SchoolAboutResponse, SchoolIntegration, SchoolIntegrationProvider, SchoolIntegrationUpdate, SchoolBackupHistoryResponse, SchoolBrandAsset, SchoolPublicBranding, SchoolSelfServiceProfile, SchoolStorageOverview,
   ParentGuardianLink, ParentLinkImportResult, PortalAccessStatus, BulkPortalGenerationResult, ActiveSessionRecord, AdministratorOverviewResponse,
   PortalPermissionTemplate, PortalOverviewResponse, GeneratedCredentialRecord, AccountHistoryResponse, PortalPermissionSummary, PortalRolePermissionTemplate,
   BatchAnalytics, LiveClassAttendance, LiveClassRecording, LiveClassSession, LmsAssignment, LmsAssignmentSubmission, LmsCourse, LmsCourseModule, LmsLesson, LmsProgressDashboard, LmsProgressItem, OnlineTest, OnlineTestAnalytics, OnlineTestAttempt, OnlineTestQuestion, OnlineTestQuestionBankItem, OnlineTestResult, ParentAlertsResponse, ParentDashboardResponse, ParentInsightsResponse, ParentRiskScoreResponse, PlatformAnalytics, SchoolAnalytics, StorageUploadResponse, StudentAnalytics, TestAnalyticsDetail,
@@ -2554,8 +2554,9 @@ class ApiService {
     return this.api.post<{ url: string }>('/exam-test/my-tests/open', {}, { timeout: 120000 });
   }
 
-  async importMasterQuestions(ids: number[]) {
-    return this.api.post<MasterImportResult>('/question-bank/master/import', { ids }, { timeout: 300000 });
+  /** Master questions made ready for one offline exam paper or online test (nothing is saved). */
+  async prepareMasterQuestions(ids: number[], target: 'offline' | 'online') {
+    return this.api.post<MasterPrepareResult>('/question-bank/master/prepare', { ids, target }, { timeout: 300000 });
   }
 
   async clonePlatformSchoolSettings(data: Record<string, unknown>) {
