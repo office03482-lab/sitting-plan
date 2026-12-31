@@ -979,6 +979,13 @@ class RoomInvigilatorBase(BaseModel):
     exam_id: Optional[str] = None
     notes: Optional[str] = None
 
+    @field_validator("room_id", "invigilator_id", "exam_id", mode="before")
+    @classmethod
+    def _coerce_id_to_str(cls, value: Any) -> Any:
+        if isinstance(value, int) and not isinstance(value, bool):
+            return str(value)
+        return value
+
 
 class RoomInvigilatorCreate(RoomInvigilatorBase):
     pass
@@ -989,6 +996,13 @@ class RoomInvigilatorUpdate(BaseModel):
     exam_id: Optional[str] = None
     notes: Optional[str] = None
     is_active: Optional[bool] = None
+
+    @field_validator("invigilator_id", "exam_id", mode="before")
+    @classmethod
+    def _coerce_id_to_str(cls, value: Any) -> Any:
+        if isinstance(value, int) and not isinstance(value, bool):
+            return str(value)
+        return value
 
 
 class RoomInvigilatorResponse(RoomInvigilatorBase):
