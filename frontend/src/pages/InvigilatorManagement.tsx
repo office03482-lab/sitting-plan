@@ -385,7 +385,7 @@ export default function InvigilatorManagement() {
           });
         } else {
           await apiService.updateRoomAssignment(existingRoomAssignment.id, {
-            invigilator_id: invigilatorId,
+            invigilator_id: String(invigilatorId),
             notes: assignmentData.notes,
             is_active: true,
           });
@@ -394,7 +394,7 @@ export default function InvigilatorManagement() {
         await apiService.assignInvigilatorToRoom(
           {
             room_id: roomId,
-            invigilator_id: invigilatorId,
+            invigilator_id: String(invigilatorId),
             notes: assignmentData.notes,
           },
           effectiveSchoolId
