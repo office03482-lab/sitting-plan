@@ -480,7 +480,7 @@ def create_room_assignment(school_id: str, payload: dict[str, Any]) -> dict[str,
             _build_assignment_query(
                 table_name,
                 school_id=school_id,
-                invigilator_id=invigilator_id_str,
+                invigilator_id=invigilator_id,
                 is_active=True,
             )
         )
@@ -499,7 +499,7 @@ def create_room_assignment(school_id: str, payload: dict[str, Any]) -> dict[str,
                 table_name,
                 school_id=school_id,
                 room_id=room_id,
-                invigilator_id=invigilator_id_str,
+                invigilator_id=invigilator_id,
                 is_active=True,
             ).limit(1)
         )
