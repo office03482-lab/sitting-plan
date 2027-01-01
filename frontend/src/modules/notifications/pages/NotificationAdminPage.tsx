@@ -29,6 +29,7 @@ import {
   MAX_TEMPLATE_NAME_LENGTH,
   MAX_TITLE_LENGTH,
   PRIORITIES,
+  SCOPE_LABELS,
   TARGET_ROLES,
 } from '../constants';
 import type {
@@ -639,7 +640,7 @@ export function NotificationAdminPage() {
                           checked={compose.scope === scope}
                           onChange={() => updateCompose('scope', scope)}
                         />
-                        <span>{audienceSummary({ scope, roles: [], batch_ids: [], profile_ids: [] })}</span>
+                        <span>{SCOPE_LABELS[scope]}</span>
                       </label>
                     ))}
                   </div>

@@ -38,6 +38,7 @@ import { useAuthStore } from '@store/auth';
 import { usePlatformAdminSchoolStore } from '@store/platformAdminSchool';
 import { useAppStore } from '@store/app';
 import PlatformAdminSchoolSelector from '@components/PlatformAdminSchoolSelector';
+import { NotificationBell } from '@/modules/notifications/components/NotificationBell';
 import PlatformAdminSchoolScopeBanner from '@components/PlatformAdminSchoolScopeBanner';
 import { DEFAULT_HOME_ROUTE, isSchoolAdminUser, useAuth } from '@/contexts/AuthProvider';
 import { apiService } from '@services/api';
@@ -1056,6 +1057,7 @@ export default function Layout({ children }: LayoutProps) {
                 <p className="truncate text-[11px] capitalize text-slate-400">{String(user?.role_key || '').replace(/_/g, ' ')}</p>
               </div>
             )}
+            <NotificationBell className="text-slate-300 hover:bg-white/10 hover:text-white" />
             <button
               onClick={handleLogout}
               className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-rose-500/15 hover:text-rose-300"
@@ -1111,13 +1113,16 @@ export default function Layout({ children }: LayoutProps) {
             <Menu className="h-5 w-5" />
           </button>
           <p className="truncate text-sm font-semibold text-slate-900">{activeSchoolName || schoolBranding?.portal_name || user?.full_name || 'Dr. Girish App'}</p>
-          <button
-            onClick={handleLogout}
-            className="inline-flex items-center gap-1 rounded-lg bg-rose-50 px-3 py-1.5 text-xs font-medium text-rose-700"
-          >
-            <LogOut className="h-3.5 w-3.5" />
-            Logout
-          </button>
+          <div className="flex items-center gap-1">
+            <NotificationBell className="text-slate-700 hover:bg-slate-100" />
+            <button
+              onClick={handleLogout}
+              className="inline-flex items-center gap-1 rounded-lg bg-rose-50 px-3 py-1.5 text-xs font-medium text-rose-700"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              Logout
+            </button>
+          </div>
         </div>
 
         <PlatformAdminSchoolScopeBanner />

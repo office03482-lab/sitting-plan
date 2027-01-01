@@ -14,11 +14,13 @@ export function NotificationBell({ className = '' }: NotificationBellProps) {
   const navigate = useNavigate();
   const unreadCount = useNotificationStore((state) => state.unreadCount);
 
+  const toneClasses = className || 'text-slate-600 hover:bg-slate-100 hover:text-slate-900';
+
   return (
     <button
       type="button"
       onClick={() => navigate(INBOX_PATH)}
-      className={`relative inline-flex h-10 w-10 items-center justify-center rounded-full text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 ${className}`}
+      className={`relative inline-flex h-10 w-10 items-center justify-center rounded-full transition focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 ${toneClasses}`}
       aria-label={unreadCount > 0 ? `Notifications, ${unreadCount} unread` : 'Notifications'}
       title="Notifications"
     >

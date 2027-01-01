@@ -59,6 +59,12 @@ const LearningHubOverview = lazy(() => import('@pages/LearningHubOverview'));
 const MyLearning = lazy(() => import('@pages/MyLearning'));
 const Reports = lazy(() => import('@pages/Reports'));
 const SchoolFeed = lazy(() => import('@pages/SchoolFeed'));
+const NotificationInboxPage = lazy(() =>
+  import('@/modules/notifications/pages/NotificationInboxPage').then((module) => ({ default: module.NotificationInboxPage }))
+);
+const NotificationAdminPage = lazy(() =>
+  import('@/modules/notifications/pages/NotificationAdminPage').then((module) => ({ default: module.NotificationAdminPage }))
+);
 const AboutUs = lazy(() => import('@pages/AboutUs'));
 const ExamReports = lazy(() => import('@pages/ExamReports'));
 const MyDashboard = lazy(() => import('@pages/MyDashboard'));
@@ -684,6 +690,23 @@ function AppShell() {
           element={
             <ProtectedRoute>
               <AboutUs />
+            </ProtectedRoute>
+          }
+        />
+        {/* Notifications: personal inbox/preferences and the school notification console. */}
+        <Route
+          path="/notifications"
+          element={
+            <ProtectedRoute>
+              <NotificationInboxPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/notifications/admin"
+          element={
+            <ProtectedRoute>
+              <NotificationAdminPage />
             </ProtectedRoute>
           }
         />

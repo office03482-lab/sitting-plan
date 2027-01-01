@@ -232,6 +232,7 @@ async def unhandled_exception_handler(request, exc):
 # Import routes after app creation
 from app.routes import attendance, auth, students, rooms, seating, reports, exams, teachers, timetable, settings as settings_router, batches, invigilators, inventory, edupay, hostels, dashboard, staff, admin_office, bulk_action_requests, platform, entitlement, online_tests, analytics, offline_exams, lms, live_classes, parent_portal, parent_links, uploads, account_security, school_self_service, question_bank, school_feed, fees, exam_reports, exam_test
 from app.routes.auth import PERMISSION_CHILDREN
+from app.modules.notifications.router import router as notifications_router
 
 
 def permission_family(key: str) -> tuple[str, ...]:
@@ -398,6 +399,7 @@ app.include_router(
 )
 app.include_router(account_security.router)
 app.include_router(school_feed.router)
+app.include_router(notifications_router)
 app.include_router(fees.router)
 app.include_router(exam_reports.router)
 app.include_router(exam_test.router)
