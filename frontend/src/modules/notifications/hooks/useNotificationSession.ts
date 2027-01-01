@@ -3,9 +3,18 @@ import { useEffect } from 'react';
 import { useAuthStore } from '@store/auth';
 import { usePlatformAdminSchoolStore } from '@store/platformAdminSchool';
 import { UNREAD_POLL_INTERVAL_MS } from '../constants';
+import { recoverPushSubscription } from '../push';
 import { useNotificationStore } from '../store';
 
 const isVisible = () => typeof document === 'undefined' || document.visibilityState !== 'hidden';
+let recoverInFlight: Promise<boolean> | null = null;
+
+const recoverPushOnce = (): void => {
+  if (recoverInFlight) return;
+  recoverInFlight = recoverPushSubscription().finally(() => {
+    recoverInFlight = null;
+  });
+};
 
 export const useNotificationSession = (): void => {
   const token = useAuthStore((state) => state.token);
@@ -25,6 +34,7 @@ export const useNotificationSession = (): void => {
     let inFlight = false;
     store.reset();
     store.refreshMe().catch(() => undefined);
+    recoverPushOnce();
 
     const tick = async () => {
       if (cancelled || inFlight || !isVisible()) return;
@@ -47,6 +57,7 @@ export const useNotificationSession = (): void => {
     const onWorkerMessage = (event: MessageEvent) => {
       const payload = event?.data;
       if (!payload || payload.source !== 'notification-sw') return;
+      if (payload.type === 'subscription-change') recoverPushOnce();
       if (payload.type === 'notification-click' || payload.type === 'push-received') tick();
     };
 

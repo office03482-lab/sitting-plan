@@ -103,6 +103,9 @@ test('admin publishes a notification and the recipient reads it and saves prefer
   await adminPage.goto(`${BASE_URL}/notifications/admin`);
   await expect(adminPage.getByRole('heading', { name: 'Send school notifications' })).toBeVisible({ timeout: 30000 });
   await expect(adminPage.getByText('Notification admin is restricted')).toHaveCount(0);
+  await expect(adminPage.locator('nav').getByText('Notifications', { exact: true })).toBeVisible();
+  await expect(adminPage.locator('nav').getByText('Notification Inbox', { exact: true })).toBeVisible();
+  await expect(adminPage.locator('nav').getByText('Send Notification', { exact: true })).toBeVisible();
 
   await adminPage.locator('#campaign-title').fill(title);
   await adminPage.locator('#campaign-body').fill(message);

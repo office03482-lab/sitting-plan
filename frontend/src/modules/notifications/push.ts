@@ -1,5 +1,6 @@
 import {
   DEFAULT_ACTION_URL,
+  PUSH_ENABLED_STORAGE_KEY,
   SERVICE_WORKER_PATH,
   SERVICE_WORKER_SCOPE,
 } from './constants';
@@ -80,17 +81,60 @@ export const enableBrowserPush = async (): Promise<PushPublicKeyResponse> => {
     }
   }
   await notificationApi.savePushSubscription(subscriptionToPayload(subscription));
+  try {
+    window.localStorage.setItem(PUSH_ENABLED_STORAGE_KEY, '1');
+  } catch {
+    // storage may be unavailable in private mode; recovery simply stays disabled
+  }
   return publicKey;
 };
 
 export const disableBrowserPush = async (): Promise<void> => {
   if (!isPushSupported()) return;
   const subscription = await getCurrentPushSubscription();
-  if (!subscription) return;
+  if (!subscription) {
+    try {
+      window.localStorage.removeItem(PUSH_ENABLED_STORAGE_KEY);
+    } catch {
+      // ignore storage failures
+    }
+    return;
+  }
   try {
     await notificationApi.unsubscribePush(subscription.endpoint);
   } finally {
-    await subscription.unsubscribe();
+    try {
+      await subscription.unsubscribe();
+    } finally {
+      try {
+        window.localStorage.removeItem(PUSH_ENABLED_STORAGE_KEY);
+      } catch {
+        // ignore storage failures
+      }
+    }
+  }
+};
+
+export const recoverPushSubscription = async (): Promise<boolean> => {
+  if (!isPushSupported() || Notification.permission !== 'granted') return false;
+  let enabled = false;
+  try {
+    enabled = window.localStorage.getItem(PUSH_ENABLED_STORAGE_KEY) === '1';
+  } catch {
+    enabled = false;
+  }
+  if (!enabled) return false;
+  try {
+    const registration = await navigator.serviceWorker.getRegistration(SERVICE_WORKER_SCOPE);
+    const subscription = registration ? await registration.pushManager.getSubscription() : null;
+    if (!subscription) {
+      await enableBrowserPush();
+      return true;
+    }
+    await notificationApi.savePushSubscription(subscriptionToPayload(subscription));
+    return true;
+  } catch {
+    return false;
   }
 };
 

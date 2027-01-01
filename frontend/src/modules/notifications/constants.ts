@@ -8,6 +8,7 @@ export const MAX_AUDIENCE_USERS = 2000;
 export const UNREAD_POLL_INTERVAL_MS = 30000;
 export const SERVICE_WORKER_PATH = '/notification-sw.js';
 export const SERVICE_WORKER_SCOPE = '/';
+export const PUSH_ENABLED_STORAGE_KEY = 'notification_push_enabled';
 export const DEFAULT_ACTION_URL = '/notifications';
 
 export const INBOX_PATH = '/notifications';

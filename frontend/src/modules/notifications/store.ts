@@ -6,6 +6,7 @@ import type { MeResponse } from './types';
 type NotificationState = {
   me: MeResponse | null;
   unreadCount: number;
+  inboxVersion: number;
   loading: boolean;
   ready: boolean;
   error: string | null;
@@ -21,6 +22,7 @@ type NotificationState = {
 export const useNotificationStore = create<NotificationState>((set, get) => ({
   me: null,
   unreadCount: 0,
+  inboxVersion: 0,
   loading: false,
   ready: false,
   error: null,
@@ -34,7 +36,13 @@ export const useNotificationStore = create<NotificationState>((set, get) => ({
     try {
       const response = await notificationApi.getUnreadCount();
       const count = Math.max(0, Number(response?.unread_count) || 0);
-      set({ unreadCount: count, ready: true, error: null });
+      const previous = get().unreadCount;
+      set({
+        unreadCount: count,
+        ready: true,
+        error: null,
+        ...(count > previous ? { inboxVersion: get().inboxVersion + 1 } : {}),
+      });
       return count;
     } catch (error) {
       set({ ready: true });
@@ -61,6 +69,7 @@ export const useNotificationStore = create<NotificationState>((set, get) => ({
     set({
       me: null,
       unreadCount: 0,
+      inboxVersion: 0,
       loading: false,
       ready: false,
       error: null,

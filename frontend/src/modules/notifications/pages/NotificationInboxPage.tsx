@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Bell,
@@ -55,6 +55,7 @@ export function NotificationInboxPage() {
   const user = useAuthStore((state) => state.user);
   const setUnreadCount = useNotificationStore((state) => state.setUnreadCount);
   const unreadCount = useNotificationStore((state) => state.unreadCount);
+  const inboxVersion = useNotificationStore((state) => state.inboxVersion);
   const [tab, setTab] = useState<TabKey>('inbox');
 
   const [items, setItems] = useState<InboxItem[]>([]);
@@ -103,6 +104,14 @@ export function NotificationInboxPage() {
       setLoadingMore(false);
     }
   }, [setUnreadCount, unreadOnly]);
+
+  const seenInboxVersion = useRef(inboxVersion);
+  useEffect(() => {
+    if (inboxVersion <= seenInboxVersion.current) return;
+    seenInboxVersion.current = inboxVersion;
+    if (!loadingMore) loadInbox({ unreadOnly });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [inboxVersion]);
 
   useEffect(() => {
     loadInbox({ unreadOnly: false });

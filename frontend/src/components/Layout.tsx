@@ -2,6 +2,7 @@ import { useNavigate, useLocation } from 'react-router-dom';
 import type { ReactNode } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import {
+  Bell,
   BookOpen,
   Building,
   Building2,
@@ -101,6 +102,7 @@ const LeftAccent = () => <span className="absolute inset-y-2 -left-3 w-1 rounded
 
 const SECTION_COLOR: Record<string, string> = {
   dashboard: '#3b82f6',
+  notifications: '#0ea5e9',
   academic: '#10b981',
   attendance: '#f59e0b',
   timetable: '#06b6d4',
@@ -290,6 +292,16 @@ export default function Layout({ children }: LayoutProps) {
       children: [
         { name: 'Office Feed', path: '/feed/office' },
         { name: 'Student Feed', path: '/feed/students' },
+      ],
+    },
+    {
+      key: 'notifications',
+      name: 'Notifications',
+      icon: Bell,
+      permission: ['admin_office.access_control', 'settings'],
+      children: [
+        { name: 'Notification Inbox', path: '/notifications' },
+        { name: 'Send Notification', path: '/notifications/admin' },
       ],
     },
     {
