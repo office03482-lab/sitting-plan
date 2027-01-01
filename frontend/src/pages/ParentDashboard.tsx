@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { BookOpen, CalendarCheck, CreditCard, GraduationCap, TrendingUp, ClipboardCheck, ChevronRight } from 'lucide-react';
+import { Bell, BookOpen, CalendarCheck, CreditCard, GraduationCap, TrendingUp, ClipboardCheck, ChevronRight } from 'lucide-react';
 import { Link } from 'react-router-dom';
 
 import { Alert } from '@components/Alert';
@@ -85,6 +85,8 @@ export default function ParentDashboard() {
     try {
       setViewState('loading');
       setError('');
+      setChildren([]);
+      setSelectedChildId('');
       const res = await apiService.getParentPortalDashboard(adminStudentId);
       const data = res.data;
       const nextChildren = Array.isArray(data.children) ? data.children : [];
@@ -99,11 +101,11 @@ export default function ParentDashboard() {
         setViewState('empty');
       }
     } catch (err) {
+      setChildren([]);
+      setSelectedChildId('');
       const status = Number((err as any)?.response?.status || 0);
       const message = getRequestErrorMessage(err, 'Dashboard load failed.');
       if (status === 404 && message.toLowerCase().includes('no linked students')) {
-        setChildren([]);
-        setSelectedChildId('');
         setError('');
         setViewState('empty');
         return;
@@ -143,7 +145,7 @@ export default function ParentDashboard() {
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h1 className="text-2xl font-bold text-slate-900">Parent Dashboard</h1>
-            <p className="mt-1 text-sm text-slate-500">See the Parent Portal the way a student's parent sees it</p>
+            <p className="mt-1 text-sm text-slate-500">See the Parent Portal the way a student&apos;s parent sees it</p>
           </div>
           <ParentStudentPicker value={adminStudent} onChange={setAdminStudent} />
         </div>
@@ -190,8 +192,10 @@ export default function ParentDashboard() {
 
   return (
     <div className="space-y-6 p-4 md:p-6">
-      <section className="relative overflow-hidden rounded-[1.75rem] bg-gradient-to-r from-violet-700 via-indigo-700 to-sky-600 p-6 text-white shadow-lg md:p-8">
-        <div className="pointer-events-none absolute -right-14 -top-16 h-56 w-56 rounded-full bg-white/10 blur-2xl" />
+      <section className="relative rounded-[1.75rem] bg-gradient-to-r from-violet-700 via-indigo-700 to-sky-600 p-6 text-white shadow-lg md:p-8">
+        <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-[1.75rem]">
+          <div className="pointer-events-none absolute -right-14 -top-16 h-56 w-56 rounded-full bg-white/10 blur-2xl" />
+        </div>
         <div className="relative flex flex-col gap-5 md:flex-row md:items-center md:justify-between">
           <div className="flex items-center gap-4">
             {selectedChild ? (
@@ -229,10 +233,12 @@ export default function ParentDashboard() {
 
           {/* Key Metrics */}
           <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <MetricCard icon={CalendarCheck} label="Attendance" value={`${selectedChild.attendance_percentage}%`}
-              sub={`${selectedChild.present_days} present · ${selectedChild.absent_days} absent`} color="emerald" />
-            <MetricCard icon={GraduationCap} label="Learning Score" value={`${selectedChild.learning_score}%`}
-              sub="Course progress" color="sky" />
+            <MetricCard icon={CalendarCheck} label="Attendance"
+              value={selectedChild.total_days > 0 && selectedChild.attendance_percentage !== null ? `${selectedChild.attendance_percentage}%` : 'No data'}
+              sub={selectedChild.total_days > 0 ? `${selectedChild.present_days} present, ${selectedChild.absent_days} absent` : 'No attendance recorded'} color="emerald" />
+            <MetricCard icon={GraduationCap} label="Learning Score"
+              value={selectedChild.learning_score === null ? 'N/A' : `${selectedChild.learning_score}%`}
+              sub={selectedChild.learning_score === null ? 'No active courses' : 'Course progress'} color="sky" />
             <MetricCard icon={ClipboardCheck} label="Assignments" value={String(selectedChild.pending_assignments)}
               sub="Pending" color="amber" />
             <MetricCard icon={TrendingUp} label="Latest Test" value={
@@ -290,12 +296,13 @@ export default function ParentDashboard() {
       )}
 
       {selectedChild ? (
-        <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+        <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
           {[
             { to: '/parent/attendance', label: 'Attendance', text: 'Day-by-day record', tone: 'bg-emerald-100 text-emerald-700', icon: CalendarCheck },
             { to: '/parent/progress', label: 'Progress', text: 'Courses and scores', tone: 'bg-sky-100 text-sky-700', icon: GraduationCap },
             { to: '/parent/assignments', label: 'Assignments', text: 'Pending and graded', tone: 'bg-amber-100 text-amber-700', icon: ClipboardCheck },
             { to: '/parent/tests', label: 'Tests', text: 'Marks and results', tone: 'bg-violet-100 text-violet-700', icon: TrendingUp },
+            { to: '/parent/alerts', label: 'Alerts', text: 'Important updates', tone: 'bg-orange-100 text-orange-700', icon: Bell },
             { to: '/parent/fees', label: 'Fees', text: 'Paid and due', tone: 'bg-rose-100 text-rose-700', icon: CreditCard },
           ].map((item) => (
             <Link key={item.to} to={item.to} className="group flex items-center gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md">

@@ -176,7 +176,16 @@ def api_get_dashboard(
     scope_context: PermissionScopeContext = Depends(require_parent_scope),
 ):
     school_id = tenant.school_id
-    if student_id and _is_admin_view(scope_context, user):
+    if _is_admin_view(scope_context, user):
+        if not student_id:
+            return {
+                "role": "admin",
+                "children_count": 0,
+                "academic_health_score": 0,
+                "risk_level": "low",
+                "children": [],
+                "generated_at": parent_portal_service._now().isoformat(),  # type: ignore[attr-defined]
+            }
         # Admin looking at one searched student; parents keep their linked-children dashboard.
         students = _load_visible_students(school_id, scope_context, actor, user, student_id=student_id)
         return parent_portal_service.get_dashboard_for_students(school_id, students, role="admin")
@@ -196,27 +205,27 @@ def api_get_academic_progress(
     scope_context: PermissionScopeContext = Depends(require_parent_scope),
 ):
     school_id = tenant.school_id
+    if _is_admin_view(scope_context, user) and not student_id:
+        return {"children": []}
     visible_students = _load_visible_students(school_id, scope_context, actor, user, student_id=student_id)
     student_ids = [_normalize_scope_value(s.get("id")) for s in visible_students if _normalize_scope_value(s.get("id"))]
-    try:
-        assignments = parent_portal_service._batch_load_assignments(school_id)  # type: ignore[attr-defined]
-        progress_by_student = parent_portal_service._batch_load_progress(school_id, student_ids)  # type: ignore[attr-defined]
-        test_results = parent_portal_service._batch_load_test_results(school_id, student_ids, limit=50)  # type: ignore[attr-defined]
-        analytics_by_student = parent_portal_service._get_students_analytics_data(school_id, student_ids)  # type: ignore[attr-defined]
-    except Exception:
-        assignments = []
-        progress_by_student = {}
-        test_results = {}
-        analytics_by_student = {}
+    assignments_by_student = parent_portal_service._batch_load_assignments_for_students(school_id, visible_students)  # type: ignore[attr-defined]
+    progress_by_student = parent_portal_service._batch_load_progress(school_id, student_ids)  # type: ignore[attr-defined]
+    revisions_by_student = parent_portal_service._batch_load_revisions(school_id, student_ids)  # type: ignore[attr-defined]
+    courses_by_student = parent_portal_service._batch_load_enrolled_courses(school_id, visible_students)  # type: ignore[attr-defined]
+    test_results = parent_portal_service._batch_load_test_results(school_id, student_ids, limit=50)  # type: ignore[attr-defined]
+    analytics_by_student = parent_portal_service._get_students_analytics_data(school_id, student_ids)  # type: ignore[attr-defined]
     return {
         "children": [
             parent_portal_service._build_academic_progress_from_batch(  # type: ignore[attr-defined]
                 school_id,
                 student,
-                assignments,
+                assignments_by_student.get(_normalize_scope_value(student.get("id")), []),
                 progress_by_student.get(_normalize_scope_value(student.get("id")), []),
                 test_results.get(_normalize_scope_value(student.get("id")), []),
                 analytics=analytics_by_student.get(_normalize_scope_value(student.get("id"))),
+                enrolled_courses=courses_by_student.get(_normalize_scope_value(student.get("id")), []),
+                revision_items=revisions_by_student.get(_normalize_scope_value(student.get("id")), []),
             )
             for student in visible_students
         ]
@@ -234,12 +243,11 @@ def api_get_attendance(
     scope_context: PermissionScopeContext = Depends(require_parent_scope),
 ):
     school_id = tenant.school_id
+    if _is_admin_view(scope_context, user) and not student_id:
+        return {"children": []}
     visible_students = _load_visible_students(school_id, scope_context, actor, user, student_id=student_id)
     student_ids = [_normalize_scope_value(s.get("id")) for s in visible_students if _normalize_scope_value(s.get("id"))]
-    try:
-        rows_by_student = parent_portal_service._batch_load_attendance(school_id, student_ids, days=365)  # type: ignore[attr-defined]
-    except Exception:
-        rows_by_student = {}
+    rows_by_student = parent_portal_service._batch_load_attendance(school_id, student_ids, days=parent_portal_service.ATTENDANCE_WINDOW_DAYS)  # type: ignore[attr-defined]
     return {
         "children": [
             parent_portal_service._build_attendance_from_batch(  # type: ignore[attr-defined]
@@ -262,12 +270,11 @@ def api_get_test_results(
     scope_context: PermissionScopeContext = Depends(require_parent_scope),
 ):
     school_id = tenant.school_id
+    if _is_admin_view(scope_context, user) and not student_id:
+        return {"children": []}
     visible_students = _load_visible_students(school_id, scope_context, actor, user, student_id=student_id)
     student_ids = [_normalize_scope_value(s.get("id")) for s in visible_students if _normalize_scope_value(s.get("id"))]
-    try:
-        test_results = parent_portal_service._batch_load_test_results(school_id, student_ids, limit=50)  # type: ignore[attr-defined]
-    except Exception:
-        test_results = {}
+    test_results = parent_portal_service._batch_load_test_results(school_id, student_ids, limit=50)  # type: ignore[attr-defined]
     return {
         "children": [
             parent_portal_service._build_test_results_from_batch(  # type: ignore[attr-defined]
@@ -290,16 +297,15 @@ def api_get_assignments(
     scope_context: PermissionScopeContext = Depends(require_parent_scope),
 ):
     school_id = tenant.school_id
+    if _is_admin_view(scope_context, user) and not student_id:
+        return {"children": []}
     visible_students = _load_visible_students(school_id, scope_context, actor, user, student_id=student_id)
-    try:
-        assignments = parent_portal_service._batch_load_assignments(school_id)  # type: ignore[attr-defined]
-    except Exception:
-        assignments = []
+    assignments_by_student = parent_portal_service._batch_load_assignments_for_students(school_id, visible_students)  # type: ignore[attr-defined]
     return {
         "children": [
             parent_portal_service._build_assignments_from_batch(  # type: ignore[attr-defined]
                 student,
-                assignments,
+                assignments_by_student.get(_normalize_scope_value(student.get("id")), []),
             )
             for student in visible_students
         ]
@@ -317,6 +323,8 @@ def api_get_fees(
     scope_context: PermissionScopeContext = Depends(require_parent_scope),
 ):
     school_id = tenant.school_id
+    if _is_admin_view(scope_context, user) and not student_id:
+        return {"children": []}
     visible_students = _load_visible_students(school_id, scope_context, actor, user, student_id=student_id)
     student_ids = [_normalize_scope_value(s.get("id")) for s in visible_students if _normalize_scope_value(s.get("id"))]
     try:
@@ -348,20 +356,15 @@ def api_get_alerts(
     scope_context: PermissionScopeContext = Depends(require_parent_scope),
 ):
     school_id = tenant.school_id
+    if _is_admin_view(scope_context, user) and not student_id:
+        return {"children": []}
     visible_students = _load_visible_students(school_id, scope_context, actor, user, student_id=student_id)
     student_ids = [_normalize_scope_value(s.get("id")) for s in visible_students if _normalize_scope_value(s.get("id"))]
-    try:
-        attendance_by_student = parent_portal_service._batch_load_attendance(school_id, student_ids, days=90)  # type: ignore[attr-defined]
-        test_results = parent_portal_service._batch_load_test_results(school_id, student_ids, limit=10)  # type: ignore[attr-defined]
-        assignments = parent_portal_service._batch_load_assignments(school_id)  # type: ignore[attr-defined]
-        shared_tests = parent_portal_service._load_shared_tests(school_id)  # type: ignore[attr-defined]
-        fee_by_student = parent_portal_service._batch_load_fees(school_id, student_ids)  # type: ignore[attr-defined]
-    except Exception:
-        attendance_by_student = {}
-        test_results = {}
-        assignments = []
-        shared_tests = []
-        fee_by_student = {}
+    attendance_by_student = parent_portal_service._batch_load_attendance(school_id, student_ids, days=parent_portal_service.ATTENDANCE_WINDOW_DAYS)  # type: ignore[attr-defined]
+    test_results = parent_portal_service._batch_load_test_results(school_id, student_ids, limit=10)  # type: ignore[attr-defined]
+    assignments_by_student = parent_portal_service._batch_load_assignments_for_students(school_id, visible_students)  # type: ignore[attr-defined]
+    shared_tests = parent_portal_service._load_shared_tests(school_id)  # type: ignore[attr-defined]
+    fee_by_student = parent_portal_service._batch_load_fees(school_id, student_ids)  # type: ignore[attr-defined]
     return {
         "children": [
             parent_portal_service._build_alerts_from_batch(  # type: ignore[attr-defined]
@@ -369,9 +372,9 @@ def api_get_alerts(
                 student,
                 attendance_rows=attendance_by_student.get(_normalize_scope_value(student.get("id")), []),
                 test_results_list=test_results.get(_normalize_scope_value(student.get("id")), []),
-                assignments=assignments,
+                assignments=assignments_by_student.get(_normalize_scope_value(student.get("id")), []),
                 shared_tests=shared_tests,
-                fee_data=fee_by_student.get(_normalize_scope_value(student.get("id"))),
+                fee_data=fee_by_student.get(_normalize_scope_value(student.get("id"))) or {},
             )
             for student in visible_students
         ]
@@ -382,33 +385,49 @@ def api_get_alerts(
 
 @router.get("/insights")
 def api_get_parent_insights(
+    student_id: str | None = Query(default=None),
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
     user: User = Depends(require_parent_view_user),
     scope_context: PermissionScopeContext = Depends(require_parent_scope),
 ):
     school_id = tenant.school_id
-    visible_students = _load_visible_students(school_id, scope_context, actor, user)
+    if _is_admin_view(scope_context, user) and not student_id:
+        return {"role": "admin", "children": []}
+    visible_students = _load_visible_students(school_id, scope_context, actor, user, student_id=student_id)
     profile_id = str(actor.get("profile_id") or "").strip() or None
     return {
         "role": "parent" if _is_parent_user(user) else "admin",
-        "children": parent_intelligence_service._batch_student_parent_payloads(school_id, visible_students, parent_profile_id=profile_id),  # type: ignore[attr-defined]
+        "children": parent_intelligence_service._batch_student_parent_payloads(
+            school_id,
+            visible_students,
+            parent_profile_id=profile_id,
+            persist=False,
+        ),  # type: ignore[attr-defined]
     }
 
 
 @router.get("/risk-score")
 def api_get_parent_risk_scores(
+    student_id: str | None = Query(default=None),
     tenant: TenantContext = Depends(get_tenant_context),
     actor: dict = Depends(get_authenticated_actor_context),
     user: User = Depends(require_parent_view_user),
     scope_context: PermissionScopeContext = Depends(require_parent_scope),
 ):
     school_id = tenant.school_id
-    visible_students = _load_visible_students(school_id, scope_context, actor, user)
+    if _is_admin_view(scope_context, user) and not student_id:
+        return {"role": "admin", "children": []}
+    visible_students = _load_visible_students(school_id, scope_context, actor, user, student_id=student_id)
     profile_id = str(actor.get("profile_id") or "").strip() or None
     return {
         "role": "parent" if _is_parent_user(user) else "admin",
-        "children": parent_intelligence_service._batch_student_parent_payloads(school_id, visible_students, parent_profile_id=profile_id),  # type: ignore[attr-defined]
+        "children": parent_intelligence_service._batch_student_parent_payloads(
+            school_id,
+            visible_students,
+            parent_profile_id=profile_id,
+            persist=False,
+        ),  # type: ignore[attr-defined]
     }
 
 

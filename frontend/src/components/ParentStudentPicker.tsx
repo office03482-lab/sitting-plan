@@ -70,7 +70,7 @@ const describe = (student: ParentPortalPickedStudent) =>
     student.roll_number ? `Roll ${student.roll_number}` : '',
   ]
     .filter(Boolean)
-    .join(' · ');
+    .join(' - ');
 
 export function ParentStudentPicker({
   value,
@@ -189,11 +189,11 @@ export function ParentStudentPicker({
               className={`block w-full rounded-xl px-3 py-2 text-left transition hover:bg-violet-50 ${value?.student_id === student.student_id ? 'bg-violet-50' : ''}`}
             >
               <span className="block text-sm font-semibold text-slate-900">{student.student_name}</span>
-              <span className="block text-xs text-slate-500">{describe(student) || '—'}</span>
+              <span className="block text-xs text-slate-500">{describe(student) || 'Student'}</span>
             </button>
           ))}
           {!searching && results.length >= 50 ? (
-            <p className="px-3 py-1.5 text-[11px] text-slate-400">Showing the first 50 — type more of the name to narrow it down.</p>
+            <p className="px-3 py-1.5 text-[11px] text-slate-400">Showing the first 50. Type more of the name to narrow it down.</p>
           ) : null}
         </div>
       ) : null}
@@ -207,7 +207,7 @@ export function PickStudentPrompt() {
     <section className="rounded-3xl border border-dashed border-violet-200 bg-white p-10 text-center">
       <Search className="mx-auto h-8 w-8 text-violet-400" />
       <p className="mt-3 text-base font-semibold text-slate-800">Search a student to see their Parent Portal</p>
-      <p className="mt-1 text-sm text-slate-500">Use the search box above — by name, roll number, admission number or class.</p>
+      <p className="mt-1 text-sm text-slate-500">Use the search box above by name, roll number, admission number or class.</p>
     </section>
   );
 }

@@ -658,48 +658,103 @@ def _backfill_guardians_from_student_contacts(
 ) -> int:
     from app.services.supabase_parent_links import create_or_link_parent
 
-    query = (
+    # Targeted scopes (a batch/class/selected students) still use the explicit link
+    # creator so parent links and optional logins are created correctly.
+    if student_ids or batch_id or class_name:
+        created_links = 0
+        query = (
+            _public_table("students", supabase=supabase)
+            .select("id,school_id,full_name,guardian_name,guardian_phone,metadata,is_active,batch_id,class_name")
+            .eq("school_id", school_id)
+        )
+        if student_ids:
+            query = query.in_("id", [_normalize(item) for item in student_ids if _normalize(item)])
+        if batch_id:
+            query = query.eq("batch_id", batch_id)
+        if class_name:
+            query = query.eq("class_name", class_name)
+        rows = list(query.order("full_name").execute().data or [])
+        for row in rows:
+            if row.get("is_active") is False:
+                continue
+            metadata = _json_object(row.get("metadata"))
+            parent_name = _normalize_optional(row.get("guardian_name")) or _normalize_optional(metadata.get("parent_name"))
+            if not parent_name:
+                continue
+            try:
+                create_or_link_parent(
+                    school_id,
+                    _normalize(row.get("id")),
+                    full_name=parent_name,
+                    email=(
+                        _normalize_optional(metadata.get("guardian_email"))
+                        or _normalize_optional(metadata.get("parent_email"))
+                    ),
+                    phone=_normalize_optional(row.get("guardian_phone")) or _normalize_optional(metadata.get("parent_phone")),
+                    relation_type=_normalize_optional(metadata.get("parent_relation")) or "parent",
+                    create_login=False,
+                )
+                created_links += 1
+            except Exception:
+                logger.exception(
+                    "portal_access_manager.guardian_backfill_failed",
+                    extra={"school_id": school_id, "student_id": _normalize(row.get("id"))},
+                )
+        return created_links
+
+    # Full-school parent directory: ensure a guardian row (and student link) exists for every
+    # student contact parent. No portal login is created here; accounts are generated
+    # separately from Users & Access. create_or_link_parent already reuses an existing
+    # guardian when phone/name match, so re-running is safe.
+    student_query = (
         _public_table("students", supabase=supabase)
         .select("id,school_id,full_name,guardian_name,guardian_phone,metadata,is_active,batch_id,class_name")
         .eq("school_id", school_id)
+        .order("full_name")
     )
-    if student_ids:
-        query = query.in_("id", [_normalize(item) for item in student_ids if _normalize(item)])
-    if batch_id:
-        query = query.eq("batch_id", batch_id)
-    if class_name:
-        query = query.eq("class_name", class_name)
-    if limit is not None and limit > 0:
-        query = query.range(max(0, offset), max(0, offset) + limit - 1)
-
     created_links = 0
-    rows = list(query.order("full_name").execute().data or [])
-    for row in rows:
-        if row.get("is_active") is False:
-            continue
-        metadata = _json_object(row.get("metadata"))
-        parent_name = _normalize_optional(row.get("guardian_name")) or _normalize_optional(metadata.get("parent_name"))
-        if not parent_name:
-            continue
-        try:
-            create_or_link_parent(
-                school_id,
-                _normalize(row.get("id")),
-                full_name=parent_name,
-                email=(
-                    _normalize_optional(metadata.get("guardian_email"))
-                    or _normalize_optional(metadata.get("parent_email"))
-                ),
-                phone=_normalize_optional(row.get("guardian_phone")) or _normalize_optional(metadata.get("parent_phone")),
-                relation_type=_normalize_optional(metadata.get("parent_relation")) or "parent",
-                create_login=False,
-            )
-            created_links += 1
-        except Exception:
-            logger.exception(
-                "portal_access_manager.guardian_backfill_failed",
-                extra={"school_id": school_id, "student_id": _normalize(row.get("id"))},
-            )
+    off = max(0, offset or 0)
+    chunk = 1000
+    while True:
+        current_query = student_query
+        if limit is not None and limit > 0:
+            current_query = current_query.range(max(0, off), max(0, off) + limit - 1)
+        else:
+            current_query = current_query.range(off, off + chunk - 1)
+        rows = list(current_query.execute().data or [])
+        if not rows:
+            break
+        for row in rows:
+            if row.get("is_active") is False:
+                continue
+            metadata = _json_object(row.get("metadata"))
+            parent_name = _normalize_optional(row.get("guardian_name")) or _normalize_optional(metadata.get("parent_name"))
+            if not parent_name:
+                continue
+            try:
+                create_or_link_parent(
+                    school_id,
+                    _normalize(row.get("id")),
+                    full_name=parent_name,
+                    email=(
+                        _normalize_optional(metadata.get("guardian_email"))
+                        or _normalize_optional(metadata.get("parent_email"))
+                    ),
+                    phone=_normalize_optional(row.get("guardian_phone")) or _normalize_optional(metadata.get("parent_phone")),
+                    relation_type=_normalize_optional(metadata.get("parent_relation")) or "parent",
+                    create_login=False,
+                )
+                created_links += 1
+            except Exception:
+                logger.exception(
+                    "portal_access_manager.guardian_backfill_failed",
+                    extra={"school_id": school_id, "student_id": _normalize(row.get("id"))},
+                )
+        if limit is not None and limit > 0:
+            break
+        if len(rows) < chunk:
+            break
+        off += chunk
     return created_links
 
 
@@ -1696,6 +1751,43 @@ def create_or_reset_parent_account(
     )
     if _normalize(guardian.get("profile_id")) != new_profile_id:
         _schema_table("academic", "guardians").update({"profile_id": new_profile_id}).eq("id", guardian_id).execute()
+
+    # A parent login is not usable until the guardian is linked to at least one student.
+    # create_or_reset_parent_account previously created the profile/login but never the
+    # student_guardians link, so login succeeded but session setup failed with
+    # "No linked students found for this parent account." Link to the student recorded in
+    # guardian.metadata.student_id (set when the guardian row was created from student
+    # contact fields).
+    try:
+        _guardian_meta = _json_object(guardian.get("metadata")) or {}
+        _link_student_id = _normalize_optional(_guardian_meta.get("student_id"))
+        if _link_student_id:
+            _existing_links = list(
+                _schema_table("academic", "student_guardians")
+                .select("id")
+                .eq("school_id", school_id)
+                .eq("student_id", _link_student_id)
+                .eq("guardian_id", guardian_id)
+                .limit(1)
+                .execute()
+                .data
+                or []
+            )
+            if not _existing_links:
+                _schema_table("academic", "student_guardians").insert(
+                    {
+                        "school_id": school_id,
+                        "student_id": _link_student_id,
+                        "guardian_id": guardian_id,
+                        "is_primary": True,
+                        "can_receive_notifications": True,
+                    }
+                ).execute()
+    except Exception:
+        logger.exception(
+            "portal_access_manager.parent_student_link_failed",
+            extra={"school_id": school_id, "guardian_id": guardian_id, "actor_profile_id": actor_profile_id},
+        )
     _record_audit(
         school_id=school_id,
         actor_profile_id=actor_profile_id,
@@ -2296,6 +2388,20 @@ def get_portal_access_overview(
             records.append(portal)
         t3 = time.time()
     elif normalized_entity == "parent":
+        directory_scope = not guardian_ids and not student_ids and not batch_id and not class_name
+        if directory_scope:
+            # Ensure the parent directory includes guardians captured only in student
+            # contact fields (for example "Yash Paul"), even when guardian rows already
+            # exist for other students.
+            _backfill_guardians_from_student_contacts(
+                school_id,
+                student_ids=None,
+                batch_id=None,
+                class_name=None,
+                limit=None,
+                offset=0,
+                supabase=supabase,
+            )
         guardians = _load_guardians_for_scope(
             school_id,
             guardian_ids=guardian_ids,
@@ -2488,6 +2594,8 @@ def get_portal_access_overview(
         "portal_disabled": portal_disabled_count,
         "portal_not_created": portal_not_created_count,
     }
+    if normalized_entity == "parent":
+        summary["parent_total"] = len(records)
     t4 = time.time()
     if normalized_entity == "student":
         summary["total_students"] = len(records)

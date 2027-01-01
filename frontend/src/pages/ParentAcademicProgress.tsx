@@ -50,6 +50,8 @@ export default function ParentAcademicProgress() {
     try {
       setLoading(true);
       setError('');
+      setChildren([]);
+      setSelectedChildId('');
       if (adminMode && !adminStudentId) {
         // Admin: nothing to load until a student is searched and picked.
         setChildren([]);
@@ -66,6 +68,8 @@ export default function ParentAcademicProgress() {
       setLoading(false);
     } catch (err) {
       if (!mountedRef.current) return;
+      setChildren([]);
+      setSelectedChildId('');
       setError(getRequestErrorMessage(err, 'Academic progress load failed.'));
       setLoading(false);
     }
@@ -103,7 +107,7 @@ export default function ParentAcademicProgress() {
               <BookOpen className="h-5 w-5 text-sky-600" />
               <h3 className="text-lg font-semibold text-slate-900">Course Progress</h3>
               <span className="ml-auto rounded-full bg-sky-100 px-3 py-1 text-xs font-bold text-sky-700">
-                {child.course_progress.overall_percentage}% overall
+                {child.course_progress.courses.length > 0 ? `${child.course_progress.overall_percentage}% overall` : 'No active courses'}
               </span>
             </div>
             {child.course_progress.courses.length > 0 ? (
@@ -122,7 +126,7 @@ export default function ParentAcademicProgress() {
                 ))}
               </div>
             ) : (
-              <p className="mt-4 text-sm text-slate-500">No course progress data available.</p>
+              <p className="mt-4 text-sm text-slate-500">No active courses.</p>
             )}
           </section>
 

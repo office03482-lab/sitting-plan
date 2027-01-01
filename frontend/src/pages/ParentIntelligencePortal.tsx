@@ -3,6 +3,7 @@ import { AlertTriangle, Bell, BookOpenCheck, CalendarClock, HeartPulse, MessageS
 
 import { Alert } from '@components/Alert';
 import { LoadingSpinner } from '@components/LoadingSpinner';
+import { ParentStudentPicker, PickStudentPrompt, useIsParentPortalAdmin, useParentPortalAdminStudent } from '@components/ParentStudentPicker';
 import { useAuth } from '@/contexts/AuthProvider';
 import { apiService, getRequestErrorMessage } from '@services/api';
 import type { ParentAlert, ParentChildDashboard, ParentInsight } from '@types';
@@ -12,6 +13,9 @@ const cardClass = 'rounded-3xl border border-slate-200 bg-white p-5 shadow-sm';
 export default function ParentIntelligencePortal() {
   const { authReady, sessionReady, schoolContextReady, session } = useAuth();
   const canRunRequests = authReady && sessionReady && schoolContextReady && !!session;
+  const adminMode = useIsParentPortalAdmin();
+  const [adminStudent, setAdminStudent] = useParentPortalAdminStudent();
+  const adminStudentId = adminMode ? adminStudent?.student_id : undefined;
 
   const [children, setChildren] = useState<ParentChildDashboard[]>([]);
   const [insights, setInsights] = useState<ParentInsight[]>([]);
@@ -24,18 +28,32 @@ export default function ParentIntelligencePortal() {
   useEffect(() => {
     if (!canRunRequests) return;
     void loadPortal();
-  }, [canRunRequests]);
+  }, [canRunRequests, adminMode, adminStudentId]);
 
   const loadPortal = async () => {
+    if (adminMode && !adminStudentId) {
+      setChildren([]);
+      setInsights([]);
+      setAlerts([]);
+      setError('');
+      setLoading(false);
+      return;
+    }
     try {
       setLoading(true);
       setError('');
-      const riskRes = await apiService.getParentIntelligenceRiskScore();
+      setChildren([]);
+      setInsights([]);
+      setAlerts([]);
+      const riskRes = await apiService.getParentIntelligenceRiskScore(adminStudentId);
       const items = Array.isArray(riskRes.data?.children) ? (riskRes.data.children as ParentChildDashboard[]) : [];
       setChildren(items);
       setInsights(items.flatMap((child) => child.insights || []));
       setAlerts(items.flatMap((child) => child.alerts || []));
     } catch (requestError) {
+      setChildren([]);
+      setInsights([]);
+      setAlerts([]);
       setError(getRequestErrorMessage(requestError, 'Could not load the parent portal.'));
     } finally {
       setLoading(false);
@@ -44,10 +62,16 @@ export default function ParentIntelligencePortal() {
 
   const summary = useMemo(() => {
     const totalChildren = children.length || 1;
-    const average = (key: 'attendance_score' | 'test_performance_score' | 'learning_consistency_score' | 'engagement_score') =>
+    const average = (key: 'test_performance_score' | 'learning_consistency_score' | 'engagement_score') =>
       children.reduce((sum, child) => sum + Number(child[key] || 0), 0) / totalChildren;
+    const attendanceScores = children
+      .map((child) => child.attendance_score)
+      .filter((score): score is number => score !== null && score !== undefined);
+    const attendanceAverage = attendanceScores.length > 0
+      ? (attendanceScores.reduce((sum, score) => sum + Number(score), 0) / attendanceScores.length).toFixed(1)
+      : 'No data';
     return {
-      attendance: average('attendance_score').toFixed(1),
+      attendance: attendanceAverage,
       tests: average('test_performance_score').toFixed(1),
       consistency: average('learning_consistency_score').toFixed(1),
       engagement: average('engagement_score').toFixed(1),
@@ -118,13 +142,33 @@ export default function ParentIntelligencePortal() {
     return <LoadingSpinner message="Loading parent portal..." />;
   }
 
+  if (adminMode && !adminStudentId) {
+    return (
+      <div className="space-y-6 p-4 md:p-6">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h1 className="text-2xl font-bold text-slate-900">Parent Intelligence Portal</h1>
+            <p className="mt-1 text-sm text-slate-600">
+              Attendance, tests, course progress, live classes, assignments and alerts in one place.
+            </p>
+          </div>
+          <ParentStudentPicker value={adminStudent} onChange={setAdminStudent} />
+        </div>
+        <PickStudentPrompt />
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6 p-4 md:p-6">
-      <div>
-        <h1 className="text-2xl font-bold text-slate-900">Parent Intelligence Portal</h1>
-        <p className="mt-1 text-sm text-slate-600">
-          Attendance, tests, course progress, live classes, assignments and alerts in one place.
-        </p>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-900">Parent Intelligence Portal</h1>
+          <p className="mt-1 text-sm text-slate-600">
+            Attendance, tests, course progress, live classes, assignments and alerts in one place.
+          </p>
+        </div>
+        {adminMode ? <ParentStudentPicker value={adminStudent} onChange={setAdminStudent} /> : null}
       </div>
 
       {banner ? <Alert type="success" message={banner} onClose={() => setBanner('')} /> : null}
@@ -357,7 +401,7 @@ function ChildHealthCard({
 
       <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
         <InfoCell label="Academic Health" value={Number(child.academic_health_score || 0).toFixed(1)} />
-        <InfoCell label="Attendance" value={Number(child.attendance_score || 0).toFixed(1)} />
+        <InfoCell label="Attendance" value={child.attendance_score === null || child.attendance_score === undefined ? 'No data' : Number(child.attendance_score).toFixed(1)} />
         <InfoCell label="Tests" value={Number(child.test_performance_score || 0).toFixed(1)} />
         <InfoCell label="Engagement" value={Number(child.engagement_score || 0).toFixed(1)} />
       </div>

@@ -559,6 +559,16 @@ async function buildAppUserFromSession(
       throw new Error('No linked students found for this parent account.');
     }
 
+    const parentMembership = membershipList.find((item) => item.school_id === guardianData.school_id);
+    let parentPermissions: string[] = [];
+    if (parentMembership?.role_id) {
+      try {
+        parentPermissions = await fetchRolePermissions(parentMembership.role_id);
+      } catch (permissionError) {
+        console.warn('[auth-memberships] parent permissions could not be read', permissionError);
+      }
+    }
+
     return {
       id: profile.id,
       email: profile.email || session.user.email || '',
@@ -566,7 +576,7 @@ async function buildAppUserFromSession(
       role: 'parent' as const,
       role_key: 'parent',
       user_type: 'non_teaching' as const,
-      permissions: [],
+      permissions: parentPermissions,
       school_id: guardianData.school_id,
       membership_id: undefined,
       default_school_id: profile.default_school_id,

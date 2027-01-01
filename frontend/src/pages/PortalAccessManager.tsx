@@ -1112,6 +1112,12 @@ export default function PortalAccessManager() {
   useEffect(() => setListPage('parent', 0), [parentSearch, parentScope, parentBatchId]);
   useEffect(() => setListPage('teacher', 0), [teacherSearch]);
   useEffect(() => setListPage('staff', 0), [staffSearch]);
+  // Open a list tab on its first page so a previously opened page never shows an empty slice.
+  useEffect(() => {
+    if (['student', 'parent', 'teacher', 'staff'].includes(activeTab)) {
+      setPages((current) => ({ ...current, [activeTab]: 0 }));
+    }
+  }, [activeTab]);
 
   const studentRecords = useMemo(() => {
     const rows = studentOverview?.records || [];
@@ -1165,7 +1171,10 @@ export default function PortalAccessManager() {
     const studentTotal = studentOverview?.summary.total_records || 0;
     const studentPending = studentOverview?.summary.accounts_pending || 0;
     const studentActive = studentOverview?.summary.portal_active || 0;
+    const parentTotalRaw = parentOverview?.summary.parent_total;
+    const parentTotal = typeof parentTotalRaw === 'number' ? parentTotalRaw : parentOverview?.summary.total_records || 0;
     const parentActive = parentOverview?.summary.portal_active || 0;
+    const parentPending = parentOverview?.summary.accounts_pending || 0;
     const teacherTotal = teacherOverview?.summary.total_records || 0;
     const staffTotal = staffOverview?.summary.total_records || 0;
     const platformAdminTotal = platformAdminUsers.filter((user) => user.is_active).length;
@@ -1174,14 +1183,16 @@ export default function PortalAccessManager() {
       studentTotal,
       studentPending,
       studentActive,
+      parentTotal,
       parentActive,
+      parentPending,
       teacherTotal,
       staffTotal,
       platformAdminTotal,
       schoolAdminTotal,
       totalStaff: teacherTotal + staffTotal,
     };
-  }, [parentOverview?.summary.portal_active, platformAdminUsers, schoolAdminUsers, staffOverview?.summary.total_records, studentOverview?.summary.accounts_pending, studentOverview?.summary.portal_active, studentOverview?.summary.total_records, teacherOverview?.summary.total_records]);
+  }, [parentOverview?.summary.parent_total, parentOverview?.summary.total_records, parentOverview?.summary.portal_active, parentOverview?.summary.accounts_pending, platformAdminUsers, schoolAdminUsers, staffOverview?.summary.total_records, studentOverview?.summary.accounts_pending, studentOverview?.summary.portal_active, studentOverview?.summary.total_records, teacherOverview?.summary.total_records]);
 
   const toggleSelection = (value: string, selected: string[], setter: React.Dispatch<React.SetStateAction<string[]>>) => {
     setter(selected.includes(value) ? selected.filter((item) => item !== value) : [...selected, value]);
@@ -1787,7 +1798,7 @@ export default function PortalAccessManager() {
 
         <section className="mt-6 grid gap-4 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-6">
           <SummaryCard title="Students" value={summary.studentTotal} helper={`${summary.studentPending} Pending • ${summary.studentActive} Active`} />
-          <SummaryCard title="Parents" value={summary.parentActive} helper="Active" />
+          <SummaryCard title="Parents" value={summary.parentTotal} helper={`${summary.parentActive} active • ${summary.parentPending} without login`} />
           <SummaryCard title="Teaching Staff" value={summary.teacherTotal} helper="Total" />
           <SummaryCard title="Non-Teaching Staff" value={summary.staffTotal} helper={`Combined staff ${summary.totalStaff}`} />
           <SummaryCard title="Platform Administrators" value={summary.platformAdminTotal} helper="Global read-only" />

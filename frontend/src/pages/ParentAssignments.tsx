@@ -50,6 +50,8 @@ export default function ParentAssignments() {
     try {
       setLoading(true);
       setError('');
+      setChildren([]);
+      setSelectedChildId('');
       if (adminMode && !adminStudentId) {
         // Admin: nothing to load until a student is searched and picked.
         setChildren([]);
@@ -66,6 +68,8 @@ export default function ParentAssignments() {
       setLoading(false);
     } catch (err) {
       if (!mountedRef.current) return;
+      setChildren([]);
+      setSelectedChildId('');
       setError(getRequestErrorMessage(err, 'Assignments load failed.'));
       setLoading(false);
     }
@@ -121,7 +125,7 @@ export default function ParentAssignments() {
                     <div key={a.id} className={`flex flex-col gap-2 rounded-2xl border px-4 py-3 sm:flex-row sm:items-center sm:justify-between ${sc}`}>
                       <div>
                         <p className="text-sm font-semibold">{a.title}</p>
-                        <p className="text-xs opacity-70">{a.course_name}</p>
+                        {a.course_name ? <p className="text-xs opacity-70">{a.course_name}</p> : null}
                       </div>
                       <div className="flex items-center gap-4 text-xs">
                         {a.due_date && (

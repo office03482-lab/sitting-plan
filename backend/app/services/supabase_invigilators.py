@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from typing import Any
+from uuid import UUID
 
 from fastapi import HTTPException
 
@@ -21,6 +22,49 @@ _preferred_invigilator_assignment_table = "invigilator_assignments"
 
 def _normalize(value: Any) -> str:
     return str(value or "").strip()
+
+
+def _normalize_uuid(value: Any, *, field_label: str) -> str:
+    text = _normalize(value)
+    if not text:
+        raise HTTPException(status_code=400, detail=f"{field_label} is required")
+    try:
+        return str(UUID(text))
+    except (ValueError, AttributeError, TypeError) as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid {field_label}: must be a valid UUID",
+        ) from exc
+
+
+def _normalize_optional_uuid(value: Any, *, field_label: str) -> str | None:
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return None
+    return _normalize_uuid(value, field_label=field_label)
+
+
+def _room_display_name(school_id: str, room_id: Any) -> str:
+    room_text = _normalize(room_id)
+    if not room_text:
+        return ""
+    try:
+        response = (
+            get_supabase_admin_client()
+            .table("rooms")
+            .select("id, name")
+            .eq("id", room_text)
+            .eq("school_id", school_id)
+            .limit(1)
+            .execute()
+        )
+    except Exception:
+        return room_text
+    rows = list(response.data or [])
+    if rows:
+        name = _normalize((rows[0] or {}).get("name"))
+        if name:
+            return name
+    return room_text
 
 
 def _normalize_date(value: Any) -> str | None:
@@ -179,7 +223,9 @@ def _load_invigilator_map(school_id: str, invigilator_ids: list[str]) -> dict[st
     if not ids:
         return {}
     response = (
-        _base_query()
+        get_supabase_admin_client()
+        .table("staff_members")
+        .select("*")
         .eq("school_id", school_id)
         .in_("id", ids)
         .execute()
@@ -241,6 +287,7 @@ def list_invigilators(
     skip: int = 0,
     limit: int = 100,
 ) -> list[dict[str, Any]]:
+    school_id = _normalize_uuid(school_id, field_label="school_id")
     query = _base_query().eq("school_id", school_id)
     if is_active is not None:
         query = query.eq("is_active", is_active)
@@ -256,6 +303,8 @@ def list_invigilators(
 
 
 def get_invigilator(school_id: str, invigilator_id: str | int) -> dict[str, Any]:
+    school_id = _normalize_uuid(school_id, field_label="school_id")
+    invigilator_id = _normalize_uuid(invigilator_id, field_label="invigilator_id")
     response = (
         _base_query()
         .eq("school_id", school_id)
@@ -270,6 +319,7 @@ def get_invigilator(school_id: str, invigilator_id: str | int) -> dict[str, Any]
 
 
 def create_invigilator(school_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    school_id = _normalize_uuid(school_id, field_label="school_id")
     staff_id = _normalize(payload.get("staff_id")) or _normalize(payload.get("employee_code"))
     if not staff_id:
         raise HTTPException(status_code=400, detail="Staff ID is required")
@@ -278,7 +328,9 @@ def create_invigilator(school_id: str, payload: dict[str, Any]) -> dict[str, Any
         raise HTTPException(status_code=400, detail="Invigilator name is required")
 
     existing = (
-        _base_query(extra_select="id")
+        get_supabase_admin_client()
+        .table("staff_members")
+        .select("id")
         .eq("school_id", school_id)
         .eq("employee_code", staff_id)
         .limit(1)
@@ -287,7 +339,7 @@ def create_invigilator(school_id: str, payload: dict[str, Any]) -> dict[str, Any
     if list(existing.data or []):
         raise HTTPException(
             status_code=400,
-            detail=f"Invigilator with staff ID '{staff_id}' already exists",
+            detail=f"Staff ID '{staff_id}' already exists",
         )
 
     designation = _normalize(payload.get("designation")) or None
@@ -315,7 +367,16 @@ def create_invigilator(school_id: str, payload: dict[str, Any]) -> dict[str, Any
         "metadata": metadata,
         "is_active": bool(payload.get("is_active", True)),
     }
-    response = get_supabase_admin_client().table("staff_members").insert(row).execute()
+    try:
+        response = get_supabase_admin_client().table("staff_members").insert(row).execute()
+    except Exception as exc:
+        message = str(exc).lower()
+        if "duplicate key" in message or "23505" in message:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Staff ID '{staff_id}' already exists",
+            ) from exc
+        raise
     rows = list(response.data or [])
     if not rows:
         raise HTTPException(status_code=500, detail="Failed to create invigilator")
@@ -327,6 +388,7 @@ def update_invigilator(
     school_id: str, invigilator_id: str | int, payload: dict[str, Any]
 ) -> dict[str, Any]:
     current = get_invigilator(school_id, invigilator_id)
+    invigilator_id = _normalize(current.get("id")) or invigilator_id
 
     update_payload: dict[str, Any] = {}
     metadata = _get_metadata(current)
@@ -336,7 +398,9 @@ def update_invigilator(
         if not next_staff_id:
             raise HTTPException(status_code=400, detail="Staff ID cannot be empty")
         existing = (
-            _base_query(extra_select="id")
+            get_supabase_admin_client()
+            .table("staff_members")
+            .select("id")
             .eq("school_id", school_id)
             .eq("employee_code", next_staff_id)
             .neq("id", invigilator_id)
@@ -346,7 +410,7 @@ def update_invigilator(
         if list(existing.data or []):
             raise HTTPException(
                 status_code=400,
-                detail=f"Invigilator with staff ID '{next_staff_id}' already exists",
+                detail=f"Staff ID '{next_staff_id}' already exists",
             )
         update_payload["employee_code"] = next_staff_id
 
@@ -406,6 +470,8 @@ def update_invigilator(
 
 
 def delete_invigilator(school_id: str, invigilator_id: str | int) -> dict[str, Any]:
+    school_id = _normalize_uuid(school_id, field_label="school_id")
+    invigilator_id = _normalize_uuid(invigilator_id, field_label="invigilator_id")
     get_invigilator(school_id, invigilator_id)
     _execute_assignment_query(
         lambda table_name: (
@@ -441,6 +507,9 @@ def get_room_assignments(
     limit: int = 100,
     room_map: dict[str, dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
+    school_id = _normalize_uuid(school_id, field_label="school_id")
+    room_id = _normalize_optional_uuid(room_id, field_label="room_id")
+    invigilator_id = _normalize_optional_uuid(invigilator_id, field_label="invigilator_id")
     response = _execute_assignment_query(
         lambda table_name: (
             _build_assignment_query(
@@ -458,20 +527,41 @@ def get_room_assignments(
     return _hydrate_assignment_relations(school_id, rows, room_map=room_map)
 
 
+def _get_assignable_staff(school_id: str, staff_member_id: str | int) -> dict[str, Any]:
+    school_id = _normalize_uuid(school_id, field_label="school_id")
+    staff_member_id = _normalize_uuid(staff_member_id, field_label="invigilator_id")
+    response = (
+        get_supabase_admin_client()
+        .table("staff_members")
+        .select("*")
+        .eq("school_id", school_id)
+        .eq("id", staff_member_id)
+        .in_("staff_type", ["invigilator", "teaching"])
+        .limit(1)
+        .execute()
+    )
+    rows = list(response.data or [])
+    if not rows:
+        raise HTTPException(status_code=404, detail="Invigilator not found")
+    return _serialize_invigilator(rows[0])
+
+
 def create_room_assignment(school_id: str, payload: dict[str, Any]) -> dict[str, Any]:
-    room_id = payload.get("room_id")
-    invigilator_id = payload.get("invigilator_id")
+    school_id = _normalize_uuid(school_id, field_label="school_id")
+    room_id = _normalize_optional_uuid(payload.get("room_id"), field_label="room_id")
+    invigilator_id = _normalize_optional_uuid(payload.get("invigilator_id"), field_label="invigilator_id")
+    exam_id = _normalize_optional_uuid(payload.get("exam_id"), field_label="exam_id")
 
     if not room_id or not invigilator_id:
         raise HTTPException(status_code=400, detail="room_id and invigilator_id are required")
 
     room_resp = (
-        get_supabase_admin_client().table("rooms").select("id").eq("id", room_id).eq("school_id", school_id).limit(1).execute()
+        get_supabase_admin_client().table("rooms").select("id, name").eq("id", room_id).eq("school_id", school_id).limit(1).execute()
     )
     if not list(room_resp.data or []):
         raise HTTPException(status_code=404, detail="Room not found")
 
-    get_invigilator(school_id, invigilator_id)
+    _get_assignable_staff(school_id, invigilator_id)
 
     invigilator_id_str = str(invigilator_id)
 
@@ -488,9 +578,10 @@ def create_room_assignment(school_id: str, payload: dict[str, Any]) -> dict[str,
     existing_inv_rows = list(existing_for_invigilator.data or [])
     for row in existing_inv_rows:
         if str(row.get("room_id")) != str(room_id):
+            room_name = _room_display_name(school_id, row.get("room_id"))
             raise HTTPException(
                 status_code=400,
-                detail=f"This invigilator is already assigned to room {row.get('room_id')}",
+                detail=f"This invigilator is already assigned to room {room_name}",
             )
 
     existing_for_room = _execute_assignment_query(
@@ -509,7 +600,7 @@ def create_room_assignment(school_id: str, payload: dict[str, Any]) -> dict[str,
         existing = existing_room_rows[0]
         update_data: dict[str, Any] = {}
         if "exam_id" in payload:
-            update_data["exam_id"] = payload["exam_id"]
+            update_data["exam_id"] = exam_id
         if "notes" in payload:
             update_data["notes"] = payload["notes"]
         if update_data:
@@ -531,7 +622,7 @@ def create_room_assignment(school_id: str, payload: dict[str, Any]) -> dict[str,
         "school_id": school_id,
         "room_id": room_id,
         "staff_member_id": invigilator_id,
-        "exam_id": payload.get("exam_id"),
+        "exam_id": exam_id,
         "assignment_role": "invigilator",
         "notes": payload.get("notes"),
         "is_active": True,
@@ -551,6 +642,8 @@ def create_room_assignment(school_id: str, payload: dict[str, Any]) -> dict[str,
 
 
 def get_room_invigilators(school_id: str, room_id: str | int) -> list[dict[str, Any]]:
+    school_id = _normalize_uuid(school_id, field_label="school_id")
+    room_id = _normalize_uuid(room_id, field_label="room_id")
     response = _execute_assignment_query(
         lambda table_name: (
             _build_assignment_query(
@@ -577,6 +670,8 @@ def get_room_invigilators(school_id: str, room_id: str | int) -> list[dict[str, 
 def update_room_assignment(
     school_id: str, assignment_id: str | int, payload: dict[str, Any]
 ) -> dict[str, Any]:
+    school_id = _normalize_uuid(school_id, field_label="school_id")
+    assignment_id = _normalize_uuid(assignment_id, field_label="assignment_id")
     response = _execute_assignment_query(
         lambda table_name: (
             _build_assignment_query(
@@ -594,8 +689,8 @@ def update_room_assignment(
     update_payload: dict[str, Any] = {}
 
     if "invigilator_id" in payload and payload["invigilator_id"] is not None:
-        new_invigilator_id = payload["invigilator_id"]
-        get_invigilator(school_id, new_invigilator_id)
+        new_invigilator_id = _normalize_uuid(payload["invigilator_id"], field_label="invigilator_id")
+        _get_assignable_staff(school_id, new_invigilator_id)
         dup_check = _execute_assignment_query(
             lambda table_name: (
                 get_supabase_admin_client()
@@ -618,7 +713,7 @@ def update_room_assignment(
         update_payload["staff_member_id"] = new_invigilator_id
 
     if "exam_id" in payload:
-        update_payload["exam_id"] = payload["exam_id"]
+        update_payload["exam_id"] = _normalize_optional_uuid(payload["exam_id"], field_label="exam_id")
     if "notes" in payload:
         update_payload["notes"] = payload["notes"]
     if "is_active" in payload:
@@ -643,6 +738,8 @@ def update_room_assignment(
 
 
 def delete_room_assignment(school_id: str, assignment_id: str | int) -> dict[str, Any]:
+    school_id = _normalize_uuid(school_id, field_label="school_id")
+    assignment_id = _normalize_uuid(assignment_id, field_label="assignment_id")
     response = _execute_assignment_query(
         lambda table_name: (
             _build_assignment_query(
@@ -669,6 +766,7 @@ def delete_room_assignment(school_id: str, assignment_id: str | int) -> dict[str
 
 
 def delete_all_room_assignments(school_id: str) -> dict[str, Any]:
+    school_id = _normalize_uuid(school_id, field_label="school_id")
     response = _execute_assignment_query(
         lambda table_name: (
             get_supabase_admin_client()
@@ -702,6 +800,8 @@ def delete_all_room_assignments(school_id: str) -> dict[str, Any]:
 
 def get_invigilator_with_rooms(school_id: str, invigilator_id: str | int) -> dict[str, Any]:
     invigilator = get_invigilator(school_id, invigilator_id)
+    school_id = _normalize_uuid(school_id, field_label="school_id")
+    invigilator_id = _normalize(invigilator.get("id")) or _normalize(invigilator_id)
 
     response = _execute_assignment_query(
         lambda table_name: (

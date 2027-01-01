@@ -64,6 +64,8 @@ export default function ParentAttendance() {
     }
     setLoading(true);
     setError('');
+    setChildren([]);
+    setSelectedChildId('');
     timeoutRef.current = setTimeout(() => {
       controller.abort();
       if (mountedRef.current) {
@@ -87,6 +89,8 @@ export default function ParentAttendance() {
       if (axios.isCancel(err)) {
         return;
       }
+      setChildren([]);
+      setSelectedChildId('');
       setError(getRequestErrorMessage(err, 'Attendance data load failed.'));
       setLoading(false);
     }
@@ -135,8 +139,9 @@ export default function ParentAttendance() {
               sub="Total" color="emerald" />
             <MetricCard icon={CalendarDays} label="Absent Days" value={String(child.overall.absent_days)}
               sub="Total" color="rose" />
-            <MetricCard icon={CalendarCheck} label="Attendance" value={`${child.overall.attendance_percentage}%`}
-              sub="Overall" color="sky" />
+            <MetricCard icon={CalendarCheck} label="Attendance"
+              value={child.overall.attendance_percentage === null ? 'No data' : `${child.overall.attendance_percentage}%`}
+              sub={child.overall.total_days > 0 ? 'Overall' : 'No attendance recorded'} color="sky" />
           </section>
 
           <section className={cardClass}>
@@ -145,7 +150,7 @@ export default function ParentAttendance() {
               <StatBox label="Days" value={String(child.current_month.total_days)} />
               <StatBox label="Present" value={String(child.current_month.present_days)} color="emerald" />
               <StatBox label="Absent" value={String(child.current_month.absent_days)} color="rose" />
-              <StatBox label="Rate" value={`${child.current_month.attendance_percentage}%`} />
+              <StatBox label="Rate" value={child.current_month.attendance_percentage === null ? 'N/A' : `${child.current_month.attendance_percentage}%`} />
             </div>
           </section>
 

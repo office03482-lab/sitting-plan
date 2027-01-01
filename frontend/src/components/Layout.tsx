@@ -455,7 +455,8 @@ export default function Layout({ children }: LayoutProps) {
         { name: 'Progress', path: '/parent/progress', permission: 'parent_intelligence.view' },
         { name: 'Assignments', path: '/parent/assignments', permission: 'parent_intelligence.view' },
         { name: 'Tests', path: '/parent/tests', permission: 'parent_intelligence.view' },
-                { name: 'Fees', path: '/parent/fees', permission: 'edupay.parent_portal' },
+        { name: 'Alerts', path: '/parent/alerts', permission: 'parent_intelligence.view' },
+        { name: 'Fees', path: '/parent/fees', permission: 'edupay.parent_portal' },
       ],
     },
     {

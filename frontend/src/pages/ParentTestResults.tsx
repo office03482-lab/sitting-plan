@@ -50,6 +50,8 @@ export default function ParentTestResults() {
     try {
       setLoading(true);
       setError('');
+      setChildren([]);
+      setSelectedChildId('');
       if (adminMode && !adminStudentId) {
         // Admin: nothing to load until a student is searched and picked.
         setChildren([]);
@@ -66,6 +68,8 @@ export default function ParentTestResults() {
       setLoading(false);
     } catch (err) {
       if (!mountedRef.current) return;
+      setChildren([]);
+      setSelectedChildId('');
       setError(getRequestErrorMessage(err, 'Test results load failed.'));
       setLoading(false);
     }
@@ -99,7 +103,7 @@ export default function ParentTestResults() {
       {child && (
         <>
           <section className="grid gap-4 sm:grid-cols-4">
-            <MetricCard icon={BarChart3} label="Average" value={`${child.average_percentage}%`} color="sky" />
+            <MetricCard icon={BarChart3} label="Average" value={child.total_tests > 0 ? `${child.average_percentage}%` : 'No data'} color="sky" />
             <MetricCard icon={Award} label="Best Rank" value={child.best_rank ? `#${child.best_rank}` : 'N/A'} color="amber" />
             <MetricCard icon={ClipboardCheck} label="Tests Taken" value={String(child.total_tests)} color="violet" />
             <MetricCard icon={child.improvement_trend === 'improving' ? TrendingUp : child.improvement_trend === 'declining' ? TrendingDown : Minus}

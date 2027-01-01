@@ -258,7 +258,7 @@ def _attendance_summary(attendance_rows: list[dict[str, Any]]) -> dict[str, Any]
     present = len([item for item in attendance_rows if _normalize(item.get("status")).lower() == "present"])
     late = len([item for item in attendance_rows if _normalize(item.get("status")).lower() == "late"])
     absent = max(total - present - late, 0)
-    percentage = _safe_percentage(present + (late * 0.5), max(total, 1))
+    percentage = _safe_percentage(present + (late * 0.5), total) if total > 0 else None
     return {
         "total_days": total,
         "present_days": present,
@@ -398,7 +398,7 @@ def _replace_parent_insights(
                 "is_active": True,
             }
         )
-        _analytics_table("parent_insights").insert(payload).execute()
+    _analytics_table("parent_insights").insert(payload).execute()
 
 
 def _upsert_student_risk_score(
@@ -484,7 +484,7 @@ def _replace_parent_alerts(
                 "is_active": True,
             }
         )
-        _analytics_table("parent_alerts").insert(payload).execute()
+    _analytics_table("parent_alerts").insert(payload).execute()
 
 
 def _load_student_attendance_rows_batch(school_id: str, student_ids: list[str], *, days: int) -> dict[str, list[dict[str, Any]]]:
@@ -622,6 +622,7 @@ def _batch_student_parent_payloads(
     students: list[dict[str, Any]],
     *,
     parent_profile_id: str | None,
+    persist: bool = False,
 ) -> list[dict[str, Any]]:
     if not students:
         return []
@@ -665,6 +666,7 @@ def _batch_student_parent_payloads(
             _study_plans=study_plans_map.get(sid, []),
             _discipline_rows=discipline_map.get(sid, []),
             _hostel_status=hostel_map.get(sid),
+            persist=persist,
         )
         for student, sid in zip(students, student_ids)
     ]
@@ -681,6 +683,7 @@ def _student_parent_payload(
     _study_plans: list[dict[str, Any]] | None = None,
     _discipline_rows: list[dict[str, Any]] | None = None,
     _hostel_status: dict[str, Any] | None = None,
+    persist: bool = False,
 ) -> dict[str, Any]:
     student_id = _normalize(student.get("id"))
     attendance_rows = _attendance_rows if _attendance_rows is not None else _load_student_attendance_rows(school_id, student_id, days=90)
@@ -715,7 +718,8 @@ def _student_parent_payload(
         assignments=assignments,
         study_plans=study_plans,
     )
-    attendance_score = round(_safe_float(attendance_summary.get("attendance_percentage")), 2)
+    attendance_has_data = _safe_int(attendance_summary.get("total_days") or 0) > 0
+    attendance_score = round(_safe_float(attendance_summary.get("attendance_percentage")), 2) if attendance_has_data else None
     test_performance_score = round(_safe_float(analytics.get("overall_percentage") or _average_result_percentage(result_rows)), 2)
     learning_consistency_score = round(
         (
@@ -740,21 +744,23 @@ def _student_parent_payload(
             hostel_score = 40.0
         elif status_value in {"pending", "waiting"}:
             hostel_score = 70.0
+    component_weights = [
+        (attendance_score, 0.25),
+        (test_performance_score, 0.30),
+        (learning_consistency_score, 0.20),
+        (engagement_score, 0.20),
+        (hostel_score, 0.05),
+    ]
+    available_weight = sum(weight for score, weight in component_weights if score is not None)
     academic_health_score = round(
-        (
-            attendance_score * 0.25
-            + test_performance_score * 0.30
-            + learning_consistency_score * 0.20
-            + engagement_score * 0.20
-            + hostel_score * 0.05
-        ),
+        sum(_safe_float(score) * weight for score, weight in component_weights if score is not None) / max(available_weight, 0.01),
         2,
     )
     trend_7d = _trend_metrics(attendance_rows=attendance_rows, result_rows=result_rows, live_rows=live_rows, days=7)
     trend_30d = _trend_metrics(attendance_rows=attendance_rows, result_rows=result_rows, live_rows=live_rows, days=30)
     trend_90d = _trend_metrics(attendance_rows=attendance_rows, result_rows=result_rows, live_rows=live_rows, days=90)
     risk_factors: list[str] = []
-    if attendance_score < 75:
+    if attendance_has_data and attendance_score is not None and attendance_score < 75:
         risk_factors.append("low_attendance")
     if test_performance_score < 60:
         risk_factors.append("falling_marks")
@@ -819,7 +825,7 @@ def _student_parent_payload(
         )
 
     alerts: list[dict[str, Any]] = []
-    if attendance_score < 75:
+    if attendance_has_data and attendance_score is not None and attendance_score < 75:
         alerts.append(
             {
                 "alert_type": "attendance_warning",
@@ -888,28 +894,29 @@ def _student_parent_payload(
             }
         )
 
-    _replace_parent_insights(school_id, parent_profile_id=parent_profile_id, student_id=student_id, insights=insights)
-    _replace_parent_alerts(school_id, parent_profile_id=parent_profile_id, student_id=student_id, alerts=alerts)
-    _upsert_student_risk_score(
-        school_id,
-        parent_profile_id=parent_profile_id,
-        student_id=student_id,
-        payload={
-            "attendance_score": attendance_score,
-            "test_performance_score": test_performance_score,
-            "learning_consistency_score": learning_consistency_score,
-            "engagement_score": engagement_score,
-            "hostel_score": hostel_score,
-            "academic_health_score": academic_health_score,
-            "risk_level": risk_level,
-            "risk_factors": risk_factors,
-            "trend_7d": trend_7d,
-            "trend_30d": trend_30d,
-            "trend_90d": trend_90d,
-            "alerts_snapshot": alerts,
-            "metadata": {"discipline_records_count": len(discipline_rows), "timetable_entries_count": len(timetable_rows)},
-        },
-    )
+    if persist:
+        _replace_parent_insights(school_id, parent_profile_id=parent_profile_id, student_id=student_id, insights=insights)
+        _replace_parent_alerts(school_id, parent_profile_id=parent_profile_id, student_id=student_id, alerts=alerts)
+        _upsert_student_risk_score(
+            school_id,
+            parent_profile_id=parent_profile_id,
+            student_id=student_id,
+            payload={
+                "attendance_score": attendance_score,
+                "test_performance_score": test_performance_score,
+                "learning_consistency_score": learning_consistency_score,
+                "engagement_score": engagement_score,
+                "hostel_score": hostel_score,
+                "academic_health_score": academic_health_score,
+                "risk_level": risk_level,
+                "risk_factors": risk_factors,
+                "trend_7d": trend_7d,
+                "trend_30d": trend_30d,
+                "trend_90d": trend_90d,
+                "alerts_snapshot": alerts,
+                "metadata": {"discipline_records_count": len(discipline_rows), "timetable_entries_count": len(timetable_rows)},
+            },
+        )
 
     return {
         "student_id": student_id,

@@ -1,0 +1,26 @@
+{
+  "name": "sitting-plan",
+  "version": "1.0.0",
+  "description": "A comprehensive full-stack application for generating optimized, intelligent exam seating plans with advanced anti-cheating mechanisms, multi-room distribution, and interactive visualizations.",
+  "main": "index.js",
+  "directories": {
+    "doc": "docs"
+  },
+  "scripts": {},
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/office03482-lab/sitting-plan.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/office03482-lab/sitting-plan/issues"
+  },
+  "homepage": "https://github.com/office03482-lab/sitting-plan#readme",
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "@types/node": "^26.6.12"
+  }
+}

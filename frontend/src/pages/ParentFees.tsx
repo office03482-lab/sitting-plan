@@ -50,6 +50,8 @@ export default function ParentFees() {
     try {
       setLoading(true);
       setError('');
+      setChildren([]);
+      setSelectedChildId('');
       if (adminMode && !adminStudentId) {
         // Admin: nothing to load until a student is searched and picked.
         setChildren([]);
@@ -66,6 +68,8 @@ export default function ParentFees() {
       setLoading(false);
     } catch (err) {
       if (!mountedRef.current) return;
+      setChildren([]);
+      setSelectedChildId('');
       setError(getRequestErrorMessage(err, 'Fees load failed.'));
       setLoading(false);
     }
@@ -81,7 +85,7 @@ export default function ParentFees() {
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Fee Status</h1>
-          <p className="mt-1 text-sm text-slate-500">Track your child's fee payments</p>
+          <p className="mt-1 text-sm text-slate-500">Track your child&apos;s fee payments</p>
         </div>
         {adminMode ? <ParentStudentPicker value={adminStudent} onChange={setAdminStudent} /> : children.length > 1 && (
           <select value={selectedChildId} onChange={(e) => setSelectedChildId(e.target.value)}
@@ -130,7 +134,7 @@ export default function ParentFees() {
 
             <div className="mt-4">
               <div className="flex items-center justify-between text-sm text-slate-600">
-                <span>Payment completed</span>
+                <span>{fee.status === 'paid' ? 'Payment completed' : 'Payment progress'}</span>
                 <span>{Math.round(fee.payment_percentage)}%</span>
               </div>
               <div className="mt-2 h-3 w-full overflow-hidden rounded-full bg-slate-100">
@@ -157,7 +161,7 @@ export default function ParentFees() {
             {fee.due_date && (
               <div className="mt-4 flex items-center gap-2 text-sm text-slate-600">
                 <Clock className="h-4 w-4 text-slate-400" />
-                <span>Next due date: {new Date(fee.due_date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</span>
+                <span>{fee.status === 'overdue' ? 'Overdue since' : 'Next due date'}: {new Date(fee.due_date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</span>
               </div>
             )}
           </section>

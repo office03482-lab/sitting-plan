@@ -113,6 +113,14 @@ def update_invigilator_endpoint(
     return update_invigilator(school_id, invigilator_id, update_data.model_dump(exclude_unset=True))
 
 
+@router.delete("/assignments")
+def delete_all_room_assignments_endpoint(
+    tenant: TenantContext = Depends(get_tenant_context),
+):
+    school_id = tenant.school_id
+    return delete_all_room_assignments(school_id)
+
+
 @router.delete("/{invigilator_id}")
 def delete_invigilator_endpoint(
     invigilator_id: str,
@@ -151,14 +159,6 @@ def update_room_assignment_endpoint(
 ):
     school_id = tenant.school_id
     return update_room_assignment(school_id, assignment_id, update_data.model_dump(exclude_unset=True))
-
-
-@router.delete("/assignments")
-def delete_all_room_assignments_endpoint(
-    tenant: TenantContext = Depends(get_tenant_context),
-):
-    school_id = tenant.school_id
-    return delete_all_room_assignments(school_id)
 
 
 @router.delete("/assignments/{assignment_id}")

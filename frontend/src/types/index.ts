@@ -217,6 +217,7 @@ export interface PortalOverviewResponse {
     portal_disabled?: number;
     portal_not_created?: number;
     total_students?: number;
+    parent_total?: number;
     total_schools?: number;
     active_schools?: number;
     disabled_schools?: number;
@@ -1210,7 +1211,7 @@ export interface ParentChildDashboard {
   class_name?: string | null;
   section?: string | null;
   academic_health_score: number;
-  attendance_score: number;
+  attendance_score: number | null;
   test_performance_score: number;
   learning_consistency_score: number;
   engagement_score: number;
@@ -1258,7 +1259,7 @@ export interface ParentRiskScoreResponse {
     student_id: string;
     student_name: string;
     academic_health_score: number;
-    attendance_score: number;
+    attendance_score: number | null;
     test_performance_score: number;
     learning_consistency_score: number;
     engagement_score: number;
@@ -2477,11 +2478,11 @@ export interface ParentPortalChildDashboard {
   student_name: string;
   class_name: string;
   section: string;
-  attendance_percentage: number;
+  attendance_percentage: number | null;
   present_days: number;
   absent_days: number;
   total_days: number;
-  learning_score: number;
+  learning_score: number | null;
   pending_assignments: number;
   submitted_assignments: number;
   upcoming_tests: ParentPortalUpcomingTest[];
@@ -2535,7 +2536,7 @@ export interface ParentPortalAttendanceOverall {
   total_days: number;
   present_days: number;
   absent_days: number;
-  attendance_percentage: number;
+  attendance_percentage: number | null;
 }
 
 export interface ParentPortalMonthlyAttendance {

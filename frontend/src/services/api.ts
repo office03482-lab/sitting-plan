@@ -1183,12 +1183,16 @@ class ApiService {
     return this.api.get<ParentDashboardResponse>('/parent/dashboard');
   }
 
-  async getParentIntelligenceInsights() {
-    return this.api.get<ParentInsightsResponse>('/parent/insights');
+  async getParentIntelligenceInsights(studentId?: string) {
+    return this.api.get<ParentInsightsResponse>('/parent/insights', {
+      params: studentId ? { student_id: studentId } : {},
+    });
   }
 
-  async getParentIntelligenceRiskScore() {
-    return this.api.get<ParentRiskScoreResponse>('/parent/risk-score');
+  async getParentIntelligenceRiskScore(studentId?: string) {
+    return this.api.get<ParentRiskScoreResponse>('/parent/risk-score', {
+      params: studentId ? { student_id: studentId } : {},
+    });
   }
 
   async getParentIntelligenceAlerts() {

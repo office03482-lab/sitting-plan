@@ -6,18 +6,19 @@ import { useRefDataStore } from '@store/referenceData';
 import { useEffectiveSchoolId } from '@hooks/useEffectiveSchoolId';
 import type { Teacher, Invigilator, RoomInvigilator, Room } from '@types';
 import { csvCell } from '@/utils/csvCell';
-
-type StaffType = 'teaching' | 'non_teaching';
+import {
+  assignmentAssigneeId,
+  isKnownTeachingStaffCode,
+  isTeachingMirrorInvigilator,
+  resolveTeachingAssigneeId,
+  shouldLoadRoomAssignmentFallback,
+  teacherStaffCode,
+  type StaffType,
+} from '@/utils/invigilatorHelpers';
 
 const toArray = <T,>(value: unknown): T[] => (Array.isArray(value) ? (value as T[]) : []);
 const isTemporaryAssignmentId = (value: string | number | null | undefined) =>
   String(value ?? '').trim().startsWith('temp-');
-const isTeachingMirrorInvigilator = (staff: Invigilator) =>
-  /^TCH-\d+$/i.test((staff.staff_id || '').trim()) || (staff.designation || '').trim().toLowerCase() === 'teacher';
-const teacherIdFromStaffCode = (staffId?: string) => {
-  const match = (staffId || '').trim().match(/^TCH-(\d+)$/i);
-  return match ? Number(match[1]) : null;
-};
 const formatApiError = (error: any, fallback: string) => {
   const detail = error?.response?.data?.detail;
 
@@ -95,8 +96,6 @@ export default function InvigilatorManagement() {
     void loadData();
   }, [canRunRequests]);
 
-  const teacherStaffCode = (teacher: Teacher) => `TCH-${teacher.id}`;
-
   const loadData = async () => {
     try {
       setLoading(true);
@@ -117,7 +116,7 @@ export default function InvigilatorManagement() {
       setRooms(roomsData);
       setTeachingStaff(teachingData);
 
-      if (assignmentsData.length > 0) {
+      if (!shouldLoadRoomAssignmentFallback(assignRes.status)) {
         setAssignments(assignmentsData);
       } else if (roomsData.length > 0) {
         const fallbackAssignmentResults = await Promise.allSettled(
@@ -186,12 +185,17 @@ export default function InvigilatorManagement() {
   );
   const visibleAssignmentIds = useMemo(
     () =>
-      new Set(
-        invigilators
-          .filter((item) => item.is_active && (isTeachingMirrorInvigilator(item) ? teacherIdFromStaffCode(item.staff_id) !== null : true))
-          .map((item) => item.id)
-      ),
-    [invigilators]
+      new Set([
+        ...invigilators
+          .filter(
+            (item) =>
+              item.is_active &&
+              (!isTeachingMirrorInvigilator(item) || isKnownTeachingStaffCode(item.staff_id, teachingStaff))
+          )
+          .map((item) => item.id),
+        ...teachingStaff.filter((item) => item.is_active).map((item) => item.id),
+      ]),
+    [invigilators, teachingStaff]
   );
   const activeAssignments = useMemo(
     () =>
@@ -230,28 +234,10 @@ export default function InvigilatorManagement() {
       }, {} as Record<string, typeof activeAssignments>),
     [activeAssignments]
   );
-  const assignmentsByStaffCode = useMemo(
-    () =>
-      activeAssignments.reduce<Record<string, typeof activeAssignments>>((acc, item) => {
-        const staffCode = (item.invigilator?.staff_id || '').trim().toLowerCase();
-        if (!staffCode) return acc;
-        if (!acc[staffCode]) {
-          acc[staffCode] = [];
-        }
-        acc[staffCode].push(item);
-        return acc;
-      }, {}),
-    [activeAssignments]
-  );
-  const assignedTeachingKeys = useMemo(
-    () =>
-      new Set(
-        Object.keys(assignmentsByStaffCode)
-          .map((key) => key.trim().toLowerCase())
-          .filter(Boolean)
-      ),
-    [assignmentsByStaffCode]
-  );
+  const teacherAssignmentsFor = (teacher: (typeof teachingStaff)[number]) =>
+    activeAssignments.filter((item) =>
+      isKnownTeachingStaffCode(item.invigilator?.staff_id, [teacher])
+    );
   const assignedNonTeachingIds = useMemo(
     () => new Set(activeAssignments.map((item) => item.invigilator_id)),
     [activeAssignments]
@@ -320,39 +306,16 @@ export default function InvigilatorManagement() {
     }
 
     if (staff_type === 'non_teaching') {
-      return parseInt(assignee_key.replace('inv-', ''), 10);
+      return assignmentAssigneeId(assignee_key);
     }
 
-    const teacherId = parseInt(assignee_key.replace('teach-', ''), 10);
+    const teacherId = assignmentAssigneeId(assignee_key);
     const teacher = teachingStaff.find((member) => String(member.id) === String(teacherId));
     if (!teacher) {
       throw new Error('Selected teaching staff not found');
     }
 
-    const teacherStaffId = teacherStaffCode(teacher).trim();
-    const existing = invigilators.find(
-      (item) => item.staff_id.trim().toLowerCase() === teacherStaffId.toLowerCase()
-    );
-    if (existing) {
-      return existing.id;
-    }
-
-    const created = await apiService.createInvigilator(
-      {
-        staff_id: teacherStaffId,
-        name: teacher.name,
-        email: teacher.email || '',
-        phone: teacher.phone || '',
-        department: teacher.subject || 'Academics',
-        designation: 'Teacher',
-        is_active: teacher.is_active ?? true,
-      },
-      effectiveSchoolId
-    );
-    const createdInvigilator = created.data;
-    setInvigilators((prev) => [createdInvigilator, ...prev]);
-    useRefDataStore.getState().invalidateInvigilators(effectiveSchoolId);
-    return createdInvigilator.id;
+    return resolveTeachingAssigneeId(teacher, invigilators);
   };
 
   const handleAssignToRoom = async (e: React.FormEvent) => {
@@ -362,18 +325,27 @@ export default function InvigilatorManagement() {
       const roomId = assignmentData.room_id;
       const existingRoomAssignment = activeAssignments.find((item) => String(item.room_id) === roomId);
       const selectedInvigilator = invigilators.find((item) => String(item.id) === String(invigilatorId));
-      const selectedStaffCode = (selectedInvigilator?.staff_id || '').trim().toLowerCase();
+      const selectedTeacher = teachingStaff.find((item) => String(item.id) === String(invigilatorId));
+      const selectedStaffCodes = new Set(
+        [
+          selectedInvigilator?.staff_id,
+          selectedTeacher ? teacherStaffCode(selectedTeacher) : '',
+          selectedTeacher ? `TCH-${selectedTeacher.id}` : '',
+        ]
+          .map((code) => (code || '').trim().toLowerCase())
+          .filter(Boolean)
+      );
       const duplicateAssignment = activeAssignments.find((item) => {
         if (existingRoomAssignment && item.id === existingRoomAssignment.id) return false;
         if (String(item.room_id) === String(roomId)) return false;
         if (String(item.invigilator_id) === String(invigilatorId)) return true;
         const currentStaffCode = (item.invigilator?.staff_id || '').trim().toLowerCase();
-        return Boolean(selectedStaffCode) && currentStaffCode === selectedStaffCode;
+        return Boolean(currentStaffCode) && selectedStaffCodes.has(currentStaffCode);
       });
 
       if (duplicateAssignment) {
         throw new Error(
-          `${selectedInvigilator?.name || 'Selected staff'} is already assigned to ${duplicateAssignment.room?.name || `Room ${duplicateAssignment.room_id}`}`
+          `${selectedInvigilator?.name || selectedTeacher?.name || 'Selected staff'} is already assigned to ${duplicateAssignment.room?.name || `Room ${duplicateAssignment.room_id}`}`
         );
       }
 
@@ -520,11 +492,11 @@ export default function InvigilatorManagement() {
                       <div key={teacher.id} className="rounded-md border border-sky-200 bg-white px-3 py-2">
                         <p className="text-sm font-semibold text-gray-900">{teacher.name}</p>
                         <p className="text-xs text-gray-600">{teacherStaffCode(teacher)}</p>
-                        {(assignmentsByStaffCode[teacherStaffCode(teacher).trim().toLowerCase()] || []).length ? (
+                        {teacherAssignmentsFor(teacher).length ? (
                           <div className="mt-2 border-t border-sky-100 pt-2">
                             <p className="text-[11px] font-semibold uppercase tracking-wide text-sky-700">Assigned Rooms</p>
                             <div className="mt-1 flex flex-wrap gap-1">
-                              {(assignmentsByStaffCode[teacherStaffCode(teacher).trim().toLowerCase()] || []).map((assignment) => (
+                              {teacherAssignmentsFor(teacher).map((assignment) => (
                                 <span key={assignment.id} className="rounded-full bg-sky-100 px-2 py-0.5 text-[11px] text-sky-800">
                                   {assignment.room?.name || `Room ${assignment.room_id}`}
                                 </span>
@@ -670,7 +642,7 @@ export default function InvigilatorManagement() {
                         <option
                           key={`teach-${teacher.id}`}
                           value={`teach-${teacher.id}`}
-                          disabled={assignedTeachingKeys.has(teacherStaffCode(teacher).trim().toLowerCase())}
+                          disabled={teacherAssignmentsFor(teacher).length > 0}
                         >
                           {teacher.name} ({teacherStaffCode(teacher)})
                         </option>
